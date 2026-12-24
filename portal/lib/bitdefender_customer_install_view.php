@@ -60,12 +60,6 @@ function bd_install_packages_render(array $packages, ?string $standard, ?string 
     <?php
 }
 
-/** The other antivirus on this computer. Windows turns Microsoft Defender off by itself, so no package decides about it. */
-function bd_install_other_av(array $context): array
-{
-    return array_values(array_diff($context['protection']['other_av'] ?? [], ['Microsoft Defender']));
-}
-
 /** It says what the package does to them. With several to choose from, each of them says it. */
 function bd_install_other_av_render(array $otherAv, array $packages): void
 {

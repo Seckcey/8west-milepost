@@ -14,7 +14,7 @@ require_once __DIR__ . '/bitdefender_incidents.php';
 const MP_BD_COMPUTER_ACTIONS = ['isolate', 'reconnect', 'set_module', 'uninstall', 'collect_logs'];
 /** Bitdefender's modules in the Gateway's order. */
 const MP_BD_CONTROL_MODULES = ['antimalware', 'advanced_threat_control', 'advanced_anti_exploit', 'network_attack_defense', 'firewall', 'content_control',
-    'device_control', 'edr_sensor', 'power_user', 'encryption', 'patch_management', 'integrity_monitoring', 'container_protection'];
+    'antiphishing', 'traffic_scan', 'user_control', 'device_control', 'edr_sensor', 'power_user', 'encryption', 'patch_management', 'integrity_monitoring', 'container_protection'];
 /** The program whose alerts can be excluded, and no other: Milepost's Agent on Windows. */
 const MP_BD_AGENT_PATH = 'C:\Program Files\8 West IT\Agent\EightWestAgent.exe';
 /** The Gateway needs up to 45 seconds for one computer, 80 for the rules and 90 for a change. */
@@ -53,7 +53,7 @@ const MP_BD_ACTION_REASONS = [
     'task_failed' => 'Bitdefender says that it failed on the computer.',
     'task_stopped' => 'Someone stopped it in GravityZone.',
     'other_modules_changed' => 'Other modules changed too. Compare what was on before and after.',
-    'not_confirmed' => 'Bitdefender did not confirm it within a day.',
+    'not_confirmed' => 'Bitdefender did not confirm it in time.',
     'superseded' => 'Someone asked for the opposite before it was done.',
     'connection_changed' => "The client's connection to Bitdefender changed before it was confirmed.",
     'not_listed' => 'The exclusion does not show in the list at Bitdefender.',
@@ -107,9 +107,9 @@ function mp_bd_action_receipt_valid(mixed $a): bool
  * One computer as Bitdefender describes it now. data: computer, modules, can, actions. See the contract, section 2.
  * isolated is null when Bitdefender did not say: that is never "not cut off".
  */
-function mp_bd_control_read(string $slug, string $customer, string $endpoint, array $raw, ?callable $transport = null, ?int $now = null): array
+function mp_bd_control_read(string $slug, string $customer, string $endpoint, array $raw, ?callable $transport = null, ?int $now = null, int $seconds = MP_BD_CONTROL_SECONDS): array
 {
-    $config = mp_bd_actions_reader($slug, $raw, MP_BD_CONTROL_SECONDS);
+    $config = mp_bd_actions_reader($slug, $raw, min($seconds, MP_BD_CONTROL_SECONDS));
     if ($config === null) return ['ok' => false, 'error' => 'disabled'];
     $read = mp_security_gateway_request($slug, 'customer_control', $config, $transport, $now, null, "$customer/$endpoint");
     if (!$read['ok']) return $read;
@@ -155,9 +155,9 @@ function mp_bd_exclusion_valid(mixed $r): bool
 }
 
 /** Every exclusion rule at Bitdefender, read now. A list that can't be read completely is no list. data: the rules */
-function mp_bd_exclusions_read(string $slug, array $raw, ?callable $transport = null, ?int $now = null): array
+function mp_bd_exclusions_read(string $slug, array $raw, ?callable $transport = null, ?int $now = null, int $seconds = MP_BD_EXCLUSIONS_SECONDS): array
 {
-    $config = mp_bd_actions_reader($slug, $raw, MP_BD_EXCLUSIONS_SECONDS);
+    $config = mp_bd_actions_reader($slug, $raw, min($seconds, MP_BD_EXCLUSIONS_SECONDS));
     if ($config === null) return ['ok' => false, 'error' => 'disabled'];
     $read = mp_security_gateway_request($slug, 'exclusions', $config, $transport, $now);
     if (!$read['ok']) return $read;
@@ -223,21 +223,21 @@ function mp_bd_action_send(string $slug, array $config, array $row, ?callable $t
         'action_ref' => $d['rule']['rule_ref'] ?? '', 'result' => isset($d['created']) ? ['created' => $d['created']] : []];
 }
 
-/** What came of a saved change. It only asks: nothing is ever sent again. */
-function mp_bd_action_ask_again(string $slug, array $raw, array $row, ?callable $transport = null, ?int $now = null): array
+/** What came of a saved change. It only asks: nothing is ever sent again. $seconds: how long it may take at most. */
+function mp_bd_action_ask_again(string $slug, array $raw, array $row, ?callable $transport = null, ?int $now = null, ?int $seconds = null): array
 {
-    $now ??= time();
+    $seconds ??= MP_BD_EXCLUSIONS_SECONDS;
     if (in_array($row['kind'], MP_BD_COMPUTER_ACTIONS, true)) {
-        $config = mp_bd_actions_reader($slug, $raw, 15);
+        $config = mp_bd_actions_reader($slug, $raw, min($seconds, 15));
         if ($config === null) return ['outcome' => 'lost'];
         $known = $row['action_ref'] !== '';
         $read = mp_security_gateway_request($slug, $known ? 'customer_action_detail' : 'customer_action_by_key', $config, $transport, $now, null,
             $row['customer_id'] . '/' . ($known ? $row['action_ref'] : $row['idempotency_key']));
         if ($read['ok']) return mp_security_gateway_keys_exact($read['data'], ['action']) ? mp_bd_action_answered($row, $read['data']['action']) : ['outcome' => 'lost'];
-        return !$known && ($read['reason'] ?? '') === 'action_not_found' && strtotime($row['created_at'] . ' UTC') <= $now - MP_BD_ACTION_SENDING_SECONDS
+        return !$known && ($read['reason'] ?? '') === 'action_not_found' && strtotime($row['created_at'] . ' UTC') <= ($now ?? time()) - MP_BD_ACTION_SENDING_SECONDS
             ? ['outcome' => 'refused', 'reason' => 'not_sent'] : ['outcome' => 'lost'];
     }
-    $read = mp_bd_exclusions_read($slug, $raw, $transport, $now);
+    $read = mp_bd_exclusions_read($slug, $raw, $transport, $now, $seconds);
     if (!$read['ok']) return ['outcome' => 'lost'];
     $request = json_decode($row['request_json'], true, 16, JSON_THROW_ON_ERROR);
     $add = $row['kind'] === 'exclusion_add';

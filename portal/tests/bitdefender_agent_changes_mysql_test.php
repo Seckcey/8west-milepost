@@ -84,7 +84,7 @@ $cases = [
 ];
 foreach ($cases as [$kind, $request, $after, $label, $done]) {
     $row = $ask($kind, $request)['row'];
-    ft_same("$label: Bitdefender is working on it.", mp_bd_action_text($row), "$kind while it runs");
+    ft_same("$label: on its way. Bitdefender has not confirmed it yet.", mp_bd_action_text($row), "$kind while it runs");
     $ends($row, 'succeeded', '', $after);
     $row = $check($row);
     ft_same(['done', '', null, true, null], [$row['state'], $row['reason'], $row['open_key'], $row['settled_at'] !== null, $row['held_at']], "$kind is done");
@@ -92,7 +92,8 @@ foreach ($cases as [$kind, $request, $after, $label, $done]) {
     $pass();
     ft_same([["Bitdefender: $label", $done]], array_map(static fn(array $mail): array => array_slice($mail, 0, 2), $mails), "$kind: one email");
     foreach (["What: $label - PC-10", 'Client: Acme', 'Asked for by: The Boss', 'https://portal.example.invalid/agent.php?id=10'] as $line) ft_true(str_contains($mails[0][2], $line), "$kind: $line");
-    ft_same([['bitdefender_change_asked', "client=1 change=$kind state=sending"], ['bitdefender_change_result', "client=1 change=$kind state=done ref={$row['action_ref']}"]],
+    $which = $request === [] ? '' : ' module=' . $request['module'] . ' to=' . ($request['enabled'] ? 'on' : 'off');
+    ft_same([['bitdefender_change_asked', "client=1 change=$kind state=sending$which"], ['bitdefender_change_result', "client=1 change=$kind state=done$which ref={$row['action_ref']}"]],
         $audits(), "$kind is written down");
     $clear();
 }
@@ -104,10 +105,10 @@ $row = $check($row);
 ft_same(['failed', 'other_modules_changed'], [$row['state'], $row['reason']], 'other modules changed too');
 $result = json_decode($row['result_json'], true);
 ft_same(['firewall' => 'disabled', 'device_control' => 'disabled'], array_diff_assoc($result['after']['modules'], $result['before']['modules']), 'which ones is saved');
-ft_same('Switch Firewall off: not done. Other modules changed too. Compare what was on before and after.', mp_bd_action_text($row), 'and said');
+ft_same('Switch Firewall off: not done as asked. Other modules changed too. Compare what was on before and after.', mp_bd_action_text($row), 'and said');
 $pass();
-ft_same(['Bitdefender: Switch Firewall off (not done)', 'This was not done. Other modules changed too. Compare what was on before and after.'], array_slice($mails[0], 0, 2), 'also in the email');
-ft_same("client=1 change=set_module state=failed reason=other_modules_changed ref={$row['action_ref']}", $audits()[1][1], 'and in the audit log');
+ft_same(['Bitdefender: Switch Firewall off (not done as asked)', 'This was not done as asked. Other modules changed too. Compare what was on before and after.'], array_slice($mails[0], 0, 2), 'also in the email');
+ft_same("client=1 change=set_module state=failed module=firewall to=off reason=other_modules_changed ref={$row['action_ref']}", $audits()[1][1], 'and in the audit log');
 $clear();
 $row = $ask('set_module', $off)['row'];
 $ends($row, 'succeeded', '', ['firewall' => 'disabled']);
@@ -128,7 +129,7 @@ foreach ($requests as $kind => $request) {
     $ends($row, 'unknown', 'not_confirmed');
     $row = $check($row);
     ft_same(['unknown', true], [$row['state'], $row['settled_at'] !== null], "$kind: never confirmed");
-    ft_true(str_ends_with(mp_bd_action_text($row), ': Milepost could not find out whether this was done. Bitdefender did not confirm it within a day.'), "$kind says that too");
+    ft_true(str_ends_with(mp_bd_action_text($row), ': Milepost could not find out whether this was done. Bitdefender did not confirm it in time.'), "$kind says that too");
     $pass();
     ft_true(str_ends_with($mails[0][0], ' (not confirmed)'), "$kind: the email does not call it done");
     ft_same(1, count($g->sent), "$kind was sent once");

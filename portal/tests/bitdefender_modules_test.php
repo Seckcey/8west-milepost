@@ -104,6 +104,6 @@ foreach (['antimalware', 'power_user', 'encryption', 'nonsense'] as $name) {
 
 /* What a change is called afterwards */
 $row = static fn(string $module, bool $enabled): array => ['request_json' => json_encode(['computer_name' => 'PC-10', 'module' => $module, 'enabled' => $enabled])];
-mod_same(['label' => 'Switch Firewall off', 'done' => 'now has Firewall switched off'], mp_bd_module_words($row('firewall', false)), 'off');
-mod_same(['label' => 'Switch EDR sensor on', 'done' => 'now has EDR sensor switched on'], mp_bd_module_words($row('edr_sensor', true)), 'on');
+mod_same(['label' => 'Switch Firewall off', 'done' => '%s now has Firewall switched off'], mp_bd_module_words($row('firewall', false)), 'off');
+mod_same(['label' => 'Switch EDR sensor on', 'done' => '%s now has EDR sensor switched on'], mp_bd_module_words($row('edr_sensor', true)), 'on');
 echo "PASS bitdefender modules ($cases checks)\n";

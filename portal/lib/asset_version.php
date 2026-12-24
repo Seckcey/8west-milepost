@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261223-protection-threats');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261224-bitdefender-changes');

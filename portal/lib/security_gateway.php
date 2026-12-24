@@ -11,6 +11,8 @@
 declare(strict_types=1);
 
 const MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES = 1048576;
+// The one list that can be longer: up to 1,000 rules, each with the clients it is for.
+const MP_SECURITY_GATEWAY_MAX_EXCLUSIONS_BYTES = 8388608;
 const MP_SECURITY_GATEWAY_MAX_ENDPOINTS = 500;
 const MP_SECURITY_GATEWAY_MAX_SYNC_RUNS = 100;
 const MP_SECURITY_GATEWAY_MAX_ACTIONS = 100;
@@ -600,12 +602,13 @@ function mp_security_gateway_request(
     if ($route['method'] !== 'GET') $headers[] = 'Content-Type: application/json';
 
     $sender = $transport ?? 'mp_security_gateway_transport';
+    $limit = $resource === 'exclusions' ? MP_SECURITY_GATEWAY_MAX_EXCLUSIONS_BYTES : MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES;
     try {
         $response = $sender(
             (string)$config['base_url'] . $path,
             $headers,
             (int)$config['timeout_seconds'],
-            MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES,
+            $limit,
             $route['method'],
             $requestBody
         );
@@ -651,7 +654,7 @@ function mp_security_gateway_request(
         }
         return $failure;
     }
-    if ($response['body'] === '' || strlen($response['body']) > MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES) {
+    if ($response['body'] === '' || strlen($response['body']) > $limit) {
         return ['ok' => false, 'error' => 'invalid_response'];
     }
     try {

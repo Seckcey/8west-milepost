@@ -396,6 +396,8 @@ function mp_bd_threat_render_details(array $details): void
 /**
  * One threat. Without details and without a refusal the page's script asks for both and puts the answer in this place.
  *
+ * actions is what an administrator can do from here (bitdefender_threat_actions.php), null or absent while nothing is switched on.
+ *
  * @param array{clientId:int,clientName:string,ref:string,incident:?array,checkedAt:?int,agent:?array,details:?array,refusal:?string,now:int} $m incident is
  *   what the saved list knows, details the live answer, refusal why there is none
  */
@@ -412,7 +414,7 @@ function mp_bd_threat_render(array $m): void
     <?php if ($m['refusal'] !== null): ?><p class="bd-notice" role="status"><?= e($m['refusal']) ?></p><?php endif; ?>
     <?php if ($incident !== null): ?>
     <h2><?= e(mp_bd_incident_title($incident)) ?></h2>
-    <p class="bd-notice">This is incident <?= (int)$incident['number'] ?> in GravityZone. To change its status, isolate a computer or stop a program, open it there. Milepost only shows it.</p>
+    <p class="bd-notice">This is incident <?= (int)$incident['number'] ?> in GravityZone. <?= empty($m['actions']['isolation']) ? 'To change its status, isolate a computer or stop a program, open it there. Milepost only shows it.' : 'To change its status or stop a program, open it there.' ?></p>
     <?php if ($details !== null): ?><p class="bd-help">Read from Bitdefender at <?= gmdate('H:i', $m['now']) ?> UTC:</p>
     <?php elseif ($m['checkedAt'] !== null): ?><p class="bd-help">From the last check, <?= e(mp_bd_saved_when($m['checkedAt'], $m['now'])) ?>:</p><?php endif; ?>
     <dl class="bd-facts">
@@ -433,6 +435,7 @@ function mp_bd_threat_render(array $m): void
     <p aria-live="polite" data-bd-checking="Asking Bitdefender how it unfolded…"></p>
     <noscript><a class="btn-primary" href="<?= e($url . '&live=1') ?>">Show the details</a></noscript>
     <?php endif; ?>
+    <?php if (($m['actions'] ?? null) !== null) mp_bd_threat_actions_render($m); ?>
     <?php if ($details !== null) mp_bd_threat_render_details($details); ?>
   </section>
 <?php

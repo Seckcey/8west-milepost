@@ -14,7 +14,7 @@ function bd_test_action(string $customer, string $endpoint, array $set = []): ar
     $modules = array_fill_keys(MP_BD_CONTROL_MODULES, 'enabled');
     return $set + ['action_ref' => 'cac_' . str_repeat('a', 32), 'customer_id' => $customer, 'endpoint_ref' => $endpoint, 'action' => 'isolate', 'module' => '', 'enabled' => null,
         'state' => 'running', 'progress' => 'queued', 'reason' => '', 'final' => false, 'actor' => ['type' => 'milepost_user', 'id' => '1', 'role' => 'admin'], 'correlation_id' => '',
-        'requested_at' => bd_test_time(5), 'sent_at' => bd_test_time(4), 'updated_at' => bd_test_time(1), 'completed_at' => null,
+        'requested_at' => bd_test_time(5), 'sent_at' => bd_test_time(4), 'updated_at' => gmdate('Y-m-d\TH:i:s', time() - 1) . '.123456Z', 'completed_at' => null,
         'before' => ['isolated' => false, 'modules' => $module ? $modules : (object)[]], 'after' => null];
 }
 
@@ -32,7 +32,7 @@ function bd_test_control(array $binding, string $endpoint, array $computer = [],
     $can += ['isolate' => $computer['isolated'] === true ? 'already_so' : '', 'reconnect' => $computer['isolated'] === false ? 'already_so' : '',
         'set_module' => '', 'uninstall' => '', 'collect_logs' => ''];
     return ['binding' => $binding, 'source_mode' => 'live', 'observed_at' => bd_test_time(), 'computer' => $computer,
-        'modules' => array_map(static fn(string $name): array => ['name' => $name, 'state' => 'enabled', 'can_change' => !in_array($name, ['antimalware', 'encryption',
+        'modules' => array_map(static fn(string $name): array => ['name' => $name, 'state' => 'enabled', 'can_change' => !in_array($name, ['antimalware', 'antiphishing', 'traffic_scan', 'user_control', 'encryption',
             'patch_management', 'integrity_monitoring', 'container_protection'], true)], MP_BD_CONTROL_MODULES),
         'can' => $can, 'actions' => []];
 }

@@ -99,5 +99,5 @@ function mp_bd_module_words(array $row): array
     $request = json_decode($row['request_json'], true, 16, JSON_THROW_ON_ERROR);
     $name = mp_bd_module_labels()[$request['module']];
     $to = $request['enabled'] ? 'on' : 'off';
-    return ['label' => "Switch $name $to", 'done' => "now has $name switched $to"];
+    return ['label' => "Switch $name $to", 'done' => "%s now has $name switched $to"];
 }

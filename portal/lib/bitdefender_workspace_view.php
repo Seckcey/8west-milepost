@@ -328,6 +328,7 @@ function mp_bd_workspace_render(array $m): void
 <?php mp_bd_workspace_results($m); ?>
     <?php else: mp_bd_saved_render($m['list'], $m['view'], $clientId, $m['clientNames'], $m['csrf'], $m['now']); endif; ?>
   <?php elseif ($tab === 'threats'): ?>
+    <?php if ($m['exclusions'] ?? false): ?><p><a href="bitdefender_exclusions.php">Excluded alerts</a></p><?php endif; ?>
 <?php mp_bd_saved_section('threats', $clientId, mp_bd_threats_heading($clientId, $m['clientNames']),
     mp_bd_threats_url($clientId, $m['view'], (int)($m['computer']['id'] ?? 0), true), $m['csrf'], static fn() => mp_bd_workspace_results($m)); ?>
   <?php elseif ($tab === 'products'): ?>
