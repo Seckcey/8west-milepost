@@ -154,6 +154,7 @@
 /* Threats. Names and commands are an attacker's text and can be very long: they wrap and never widen the page. */
 .bd-threats :is(td,.bd-device-name){overflow-wrap:anywhere}
 .bd-threats td[data-label="Last change"]{color:var(--slate)}
+@media(max-width:860px){.bd-threats tr{grid-template-columns:auto minmax(0,1fr);column-gap:20px}.bd-threats td{grid-column:1/-1}.bd-threats td[data-label="Blocked"]{grid-column:1}.bd-threats td[data-label="Status"]{grid-column:2}.bd-threats td:first-child small{display:inline;margin:0 0 0 8px}.bd-threats .tag{white-space:normal}}
 .bd-computer-directory .bd-row-threats{display:inline-block;margin-top:6px;font-size:13px;font-weight:600}
 #bd-threat{padding:20px;overflow-wrap:anywhere}
 #bd-threat h2{font-size:19px;line-height:1.35;font-weight:650;margin:0}
@@ -162,6 +163,7 @@
 #bd-threat>.bd-help{margin:10px 0 0}
 #bd-threat>.bd-notice{margin:16px 0 0}
 #bd-threat>.bd-notice:first-child{margin-top:0}
+@media(min-width:601px){#bd-threat .bd-facts>div{display:grid;grid-template-columns:180px minmax(0,1fr)}#bd-threat .bd-facts dd{text-align:left}}
 #bd-threat>:is(.btn-ghost,noscript){margin-top:12px}
 .bd-story{font-size:14px;line-height:1.6;max-width:80ch}
 .bd-unfold,.bd-found{list-style:none;margin:12px 0 0;padding:0}

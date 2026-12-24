@@ -59,7 +59,7 @@ if (!mp_bd_customer_uuid_valid($client['suite_customer_id'])) {
         audit((int)$user['id'], null, 'bitdefender_threat_viewed', "client=$clientId incident=" . $details['incident']['number']);
     } else {
         $refusal = match (true) {
-            ($read['reason'] ?? '') === 'incident_not_listed' => 'Bitdefender no longer lists this threat for this client.',
+            ($read['reason'] ?? '') === 'incident_not_listed' => 'Bitdefender no longer lists this threat for this client. It may have been closed or removed in GravityZone. Go back to Threats to see what is open now.',
             ($read['reason'] ?? '') === 'incidents_refused' => "Bitdefender doesn't let Milepost read this client's threats.",
             mp_bd_customer_failure($read) === 'not_mapped' => 'This client is not connected to a Bitdefender company.',
             default => null,
@@ -72,7 +72,7 @@ if (!mp_bd_customer_uuid_valid($client['suite_customer_id'])) {
 }
 $incident = $details['incident'] ?? $known;
 $model = ['clientId' => $clientId, 'clientName' => (string)$client['name'], 'ref' => $ref, 'incident' => $incident, 'checkedAt' => $known === null ? null : $saved['checked_at'],
-    'agent' => $computers[$incident['computer']['endpoint_ref'] ?? ''] ?? null, 'details' => $details, 'refusal' => $refusal, 'now' => $now];
+    'agent' => $computers[$incident['computer']['endpoint_ref'] ?? ''] ?? null, 'details' => $details, 'refusal' => $refusal, 'now' => $live ? time() : $now];
 if ($fragment) {
     security_headers();
     // The page's script reads this and puts it into the page. Opened by itself it is an attacker's text without the page's

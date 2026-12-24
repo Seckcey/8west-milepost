@@ -171,7 +171,7 @@ layout_header('Needs attention', $user);
 <?php if ($queueNotice !== ''): ?><p class="alert" role="status"><?= e($queueNotice) ?></p><?php endif; ?>
 <?php westy_render_intake_notices(db(),$user); ?>
 <?php foreach ($threatNotes as $threatNote): ?>
-<div class="alert alert-warning" role="status"><p><?= e($threatNote['text']) ?></p><div class="row-actions"><a class="btn-sm btn-ghost" href="<?= e($threatNote['href']) ?>">Open threats</a></div></div>
+<div class="alert alert-warning" role="status"><p><?= e($threatNote['text']) ?></p><div class="row-actions"><a class="btn-sm btn-ghost" href="<?= e($threatNote['href']) ?>">Show threats</a></div></div>
 <?php endforeach; ?>
 <?php if ($automaticStatus !== null): ?>
 <div class="attention-callout" role="status">

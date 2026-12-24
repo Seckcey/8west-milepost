@@ -35,7 +35,7 @@ $list = ['rows' => [$row(bd_test_incident(123, ['score' => 88, 'action' => 'part
         $row(bd_test_incident(124, ['name' => $hostile, 'attack_types' => ["Type <i>$hostile"], 'score' => 51, 'computer' => ['endpoint_ref' => 'ep_' . str_repeat('a', 32), 'name' => $hostile]])),
         $row(bd_test_extended(125, ['name' => '', 'attack_types' => [], 'score' => null]))],
     'counts' => ['open' => 3, 'all' => 9], 'matches' => 3, 'page' => 1, 'pages' => 1, 'answered' => 1, 'total' => 1, 'covered' => 1, 'oldest' => $now - 360, 'newest' => $now - 360, 'expired' => null,
-    'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'refused' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'more' => false, 'agent' => null, 'placed' => true, 'since' => null, 'matched_at' => null];
+    'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'refused' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'more' => false, 'agent' => null, 'placed' => true, 'since' => null, 'matched_at' => null, 'refused_at' => null];
 $names = [21 => 'Dune & Co', 22 => 'Harbor <b>', 23 => 'Alder', 24 => 'Bay', 25 => 'Cove', 26 => 'Dock', 27 => 'Echo'];
 $draw = static function (array $change = [], array $view = [], int $client = 21) use ($list, $names, $now): string {
     ob_start();
@@ -45,13 +45,15 @@ $draw = static function (array $change = [], array $view = [], int $client = 21)
 $html = $draw();
 tv_check(substr_count($html, 'data-bd-threat-row') === 3 && str_contains($html, 'Checked 6 minutes ago ('), 'every threat with the age of the answer');
 tv_check(str_contains($html, '<span class="tag tag-sev-critical">High</span><small>Score 88 of 100</small>') && str_contains($html, '<span class="tag tag-sev-warning">Medium</span>') && str_contains($html, '<span class="tag">Not rated</span>'), 'how bad in words and as a number');
-tv_check(str_contains($html, 'href="bitdefender_threat.php?client_id=21&amp;incident=' . bd_test_incident_ref(123) . '">Sample.Detection.123</a>') && str_contains($html, 'Incident 123'), 'what it was, with a link to it');
-tv_check(str_contains($html, 'href="agent.php?id=5">Front &lt;desk&gt;</a>') && substr_count($html, 'Not linked') === 1, 'a computer Milepost knows is a link, another one says that it is not linked');
+tv_check(str_contains($html, 'href="bitdefender_threat.php?client_id=21&amp;incident=' . bd_test_incident_ref(123) . '">Sample.<wbr>Detection.<wbr>123</a>') && str_contains($html, 'Incident 123'), 'what it was, with a link to it: a long name breaks after a dot');
+tv_check(str_contains($html, 'href="agent.php?id=5">Front &lt;desk&gt;</a>') && substr_count($html, '<small>No matching computer known in Milepost</small>') === 1, 'a computer Milepost knows is a link, of another one it says that it knows no match');
 tv_check(str_contains($html, '>Suspicious activity</a>') && str_contains($html, '3 computers'), 'one that has no name and touched several computers');
 $unnamed = $draw(['rows' => [$row(bd_test_incident(126, ['computer' => null]))]]);
 tv_check(str_contains($unnamed, '>Bitdefender does not name the computer</td>') && !str_contains($unnamed, 'agent.php'), 'one whose computer Bitdefender does not name');
-tv_check(str_contains($html, 'Partly blocked') && str_contains($html, 'In progress') && str_contains($html, 'Dec 21, 2026 09:30 UTC'), 'what was done, where it stands and the last change');
-tv_check(substr_count($html, $safe) >= 3 && !str_contains($html, '<img') && !str_contains($html, 'href="https://bad') && !str_contains($html, '<i>'), 'a hostile name is only text');
+tv_check(str_contains($html, 'Partly blocked') && str_contains($html, '<span class="tag tag-st-acked">In progress</span>') && str_contains($html, 'Dec 21, 2026 09:30&nbsp;UTC'), 'what was done, where it stands and the last change');
+tv_check(array_map('mp_bd_threat_status_tag', MP_BD_INCIDENT_STATUSES) === ['<span class="tag tag-st-open">Open</span>', '<span class="tag tag-st-acked">In progress</span>', '<span class="tag tag-st-resolved">Closed</span>',
+    '<span class="tag tag-st-resolved">False alarm</span>', '<span class="tag tag-st-resolved">Closed by Bitdefender</span>', '<span class="tag">Not known</span>'], 'each status in the color of an alert in that state');
+tv_check(substr_count($html, $safe) >= 2 && str_contains($html, str_replace('.', '.<wbr>', $safe)) && !str_contains($html, '<img') && !str_contains($html, 'href="https://bad') && !str_contains($html, '<i>'), 'a hostile name is only text');
 tv_check(!str_contains($html, 'Dune') && str_contains($draw(client: 0), 'data-label="Client">Dune &amp; Co'), 'the client only where there are several');
 tv_check(str_contains($html, 'Open <small>3</small>') && str_contains($html, 'All <small>9</small>'), 'both filters with their counts');
 tv_check(preg_match('/customer/i', $html) === 0, 'staff pages say client');
@@ -66,6 +68,7 @@ foreach (['not_connected' => 'This client is not connected to a Bitdefender comp
     $html = $draw($unknown([$why => [21]]) + $silent);
     tv_check(str_contains($html, $said) && !str_contains($html, 'No open threats') && !str_contains($html, 'No threats'), "one client: $why");
 }
+tv_check(str_contains($draw($unknown(['refused' => [21]]) + ['refused_at' => $now - 60] + $silent), 'Check the plan in GravityZone. Last asked 1 minute ago (14:30 UTC).'), 'and when it was refused last');
 $html = $draw($unknown(['expired' => [21]]) + ['expired' => $now - 90000] + $silent);
 tv_check(str_contains($html, 'That is too long ago to show.') && !str_contains($html, 'No open threats'), 'one client: too old');
 $html = $draw($unknown(['not_connected' => [22, 23, 24, 25, 26, 27], 'refused' => [23], 'unread' => [24], 'expired' => [25]]) + $none, client: 0);
@@ -129,10 +132,15 @@ $html = $page();
 tv_check(str_contains($html, 'data-bd-panel-src="bitdefender_threat.php?client_id=21&amp;incident=' . $incident['incident_ref'] . '&amp;fragment=1"') && str_contains($html, 'data-bd-panel="bitdefender-threat"')
     && str_contains($html, '<p aria-live="polite" data-bd-checking="Asking Bitdefender how it unfolded…"></p>') && str_contains($html, '<noscript>'), 'it opens before Bitdefender answers');
 tv_check(!str_contains(strip_tags($html), 'Asking Bitdefender'), 'and does not say that it asks before its script does');
-tv_check(str_contains($html, 'Sample.Detection.123') && str_contains($html, 'From the last check, 6 minutes ago') && str_contains($html, 'Incident 123 in GravityZone') && str_contains($html, 'href="agent.php?id=5"'), 'with what the saved list knows');
+tv_check(str_contains($html, 'Sample.Detection.123') && str_contains($html, 'From the last check, 6 minutes ago') && str_contains($html, 'This is incident 123 in GravityZone.') && str_contains($html, 'href="agent.php?id=5"'), 'with what the saved list knows');
 tv_check(str_contains($page(['incident' => null, 'agent' => null]), 'data-bd-panel-src'), 'also when the list does not hold it');
 $html = $page(['refusal' => 'Bitdefender no longer lists this threat for this client.']);
 tv_check(str_contains($html, 'Bitdefender no longer lists this threat for this client.') && !str_contains($html, 'data-bd-panel-src') && str_contains($html, 'From the last check'), 'a refusal in plain words beside what was known');
+foreach ([[['computer_count' => 3], 'Computers', '3 computers. GravityZone names them under incident 125.'], [['computer_count' => null], 'Computers', 'Several computers. GravityZone names them under incident 125.'],
+    [['computer_count' => 1], 'Computer', '1 computer. GravityZone names it under incident 125.']] as [$over, $label, $said]) {
+    tv_check(str_contains($page(['incident' => bd_test_extended(125, $over), 'agent' => null]), "<dt>$label</dt><dd>$said</dd>"), $said);
+}
+tv_check(str_contains($page(['incident' => bd_test_incident(123, ['action' => 'reported'])]), 'Only reported. Bitdefender did not block it.') && !str_contains($page(['incident' => bd_test_incident(123, ['action' => 'blocked'])]), 'did not block'), 'what "only reported" means');
 $details = bd_test_incident_detail($binding, $incident, ['summary' => ["Story $hostile"], 'cause' => ['Because.'], 'techniques' => [['tactic' => 'Execution', 'code' => 'T1059', 'name' => 'Scripting <x>']],
     'nodes' => [bd_test_incident_node(1, ['name' => 'explorer.exe']), bd_test_incident_node(2, ['name' => $hostile, 'trigger' => true, 'command' => "run $hostile", 'path' => "C:\\$hostile", 'parent' => 'explorer.exe',
             'user' => 'EXAMPLE\\<pat>', 'pid' => 0, 'size' => 1234567, 'sha256' => str_repeat('a', 64), 'done' => ['quarantined', 'stop_failed', 'stopped']]),
@@ -140,16 +148,16 @@ $details = bd_test_incident_detail($binding, $incident, ['summary' => ["Story $h
         bd_test_incident_node(4, ['kind' => 'registry', 'what' => 'registry', 'name' => 'Run', 'registry_path' => 'HKLM\\Software', 'registry_value' => 'Run', 'registry_data' => $hostile, 'at' => null])],
     'links' => [$link(1, 2), $link(2, 3)], 'detections' => [['name' => "Found $hostile", 'by' => 'Advanced Threat Control', 'at' => '2026-12-21T09:00:05Z', 'nodes' => ['n2', 'n77']]], 'cut' => ['nodes', 'text']]);
 $html = $page(['details' => $details]);
-tv_check(!str_contains($html, 'data-bd-panel-src') && !str_contains($html, 'From the last check') && preg_match('/^\s*<section id="bd-threat"/', $html) === 1, 'the live answer takes the place of the saved one');
+tv_check(!str_contains($html, 'data-bd-panel-src') && !str_contains($html, 'From the last check') && str_contains($html, 'Read from Bitdefender at 14:31 UTC:') && preg_match('/^\s*<section id="bd-threat"/', $html) === 1, 'the live answer takes the place of the saved one');
 tv_check(!str_contains($html, '<img') && !str_contains($html, '<x>') && !str_contains($html, '<pat>') && !str_contains($html, 'href="https://bad') && substr_count($html, $safe) >= 6, 'whatever the attacker wrote is only text');
 preg_match_all('/href="([^"]*)"/', $html, $links);
 tv_check(array_filter($links[1], static fn(string $href): bool => preg_match('/^(?:agent\.php\?id=\d+|bitdefender_threat\.php\?client_id=\d+&amp;incident=inc_[a-f0-9]{32})$/D', $href) !== 1) === [], 'the only links are Milepost\'s own');
 tv_check(preg_match('/<[^>]*\s[a-z-]+=(?!")/', preg_replace('/&[a-z#0-9]+;/', '', $html)) === 0, 'every attribute has its quotes');
 tv_check(str_contains($html, '<pre class="bd-command"><code id="bd-command-n2">run ' . $safe . '</code></pre>') && str_contains($html, 'data-copy="bd-command-n2"'), 'a command in a block of its own, to copy');
-tv_check(str_contains($html, 'Started here') && str_contains($html, 'Quarantined') && str_contains($html, 'Stopped') && str_contains($html, 'Could not be stopped'), 'where it began and what was done');
+tv_check(str_contains($html, 'Raised the alarm') && str_contains($html, 'File quarantined') && str_contains($html, 'Program stopped') && str_contains($html, 'Program could not be stopped') && str_contains($html, '>Level 3.<'), 'what Bitdefender noticed first and what was done');
 tv_check(str_contains($html, 'bd-depth-2') && strpos($html, 'Also part of this threat') > strpos($html, 'bad.example.invalid') && str_contains($html, '1,234,567 bytes') && str_contains($html, 'EXAMPLE\\&lt;pat&gt;'), 'the order it unfolded in, and the rest below it');
 tv_check(str_contains($html, 'T1059') && str_contains($html, 'Scripting &lt;x&gt;') && str_contains($html, 'Dec 21, 2026 09:00:05 UTC') && str_contains($html, 'Because.'), 'the detections, the techniques and the story');
-tv_check(str_contains($html, 'Bitdefender has more entries than are shown here.') && str_contains($html, 'Long texts are shortened'), 'what was cut');
+tv_check(str_contains($html, 'Bitdefender has more entries than are shown here. Open incident 123 in GravityZone to see everything.') && str_contains($html, 'Long texts are shortened'), 'what was cut');
 tv_check(!str_contains($page(['details' => ['cut' => [], 'nodes' => [], 'links' => [], 'detections' => []] + $details]), 'How it unfolded'), 'an incident without entries has no empty heading');
 $deep = $page(['details' => ['nodes' => array_map('bd_test_incident_node', range(1, 200)), 'links' => array_map(static fn(int $n): array => $link($n, $n + 1), range(1, 199))] + $details]);
 tv_check(substr_count($deep, 'class="bd-node ') === 200 && !str_contains($deep, 'bd-depth-7'), '200 entries, none pushed off the page');

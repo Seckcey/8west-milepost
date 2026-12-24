@@ -38,9 +38,10 @@ function mp_bd_threat_alert_severity(array $incident): ?string
 function mp_bd_threat_alert_message(array $incident): string
 {
     $action = match ($incident['action']) {
-        'blocked' => 'blocked', 'partially_blocked' => 'partly blocked', 'reported' => 'not blocked', default => 'not known if blocked',
+        'blocked' => 'blocked', 'partially_blocked' => 'partly blocked', 'reported' => 'not blocked', default => 'not known whether it was blocked',
     };
-    return 'Bitdefender found a threat on this computer: ' . mp_bd_incident_severity($incident['score']) . ", $action. Incident {$incident['number']}.";
+    $severity = $incident['score'] === null ? 'not rated' : mp_bd_incident_severity($incident['score']);
+    return "Bitdefender found a threat on this computer. Severity $severity, $action. Incident {$incident['number']} in GravityZone.";
 }
 
 /** Still to be looked at. One whose status is not known neither opens an alert nor closes one. */
@@ -199,14 +200,14 @@ function mp_bd_threat_alert_notes(PDO $pdo, array $raw, ?int $now = null): array
         'href' => 'bitdefender.php?' . http_build_query(['tab' => 'threats', 'client_id' => count(array_unique($clients)) === 1 ? $clients[0] : 0])];
     $notes = [];
     $n = count($without);
-    if ($n > 0) $notes[] = $note($n . ($n === 1 ? " open threat can't become an alert" : " open threats can't become alerts")
-        . ", because the computer isn't linked in Milepost or several computers are involved.", $without);
+    if ($n > 0) $notes[] = $note($n === 1 ? "1 open threat has no alert, because its computer isn't linked in Milepost or it is on several computers."
+        : "$n open threats have no alert, because their computers aren't linked in Milepost or they are on several computers.", $without);
     $n = count($unmatched);
-    if ($n > 0) $notes[] = $note($n === 1 ? "1 open threat can't become an alert yet, because its client's computers could not be read from Bitdefender."
-        : "$n open threats can't become alerts yet, because their clients' computers could not be read from Bitdefender.", $unmatched);
+    if ($n > 0) $notes[] = $note($n === 1 ? "1 open threat has no alert yet, because Milepost could not read its client's computers from Bitdefender. Milepost keeps trying."
+        : "$n open threats have no alert yet, because Milepost could not read their clients' computers from Bitdefender. Milepost keeps trying.", $unmatched);
     $n = count($misplaced);
-    if ($n > 0) $notes[] = $note($n === 1 ? 'The alert of 1 open threat is on the wrong computer, because the answer about its Bitdefender record was changed.'
-        : "The alerts of $n open threats are on the wrong computers, because the answers about their Bitdefender records were changed.", $misplaced);
+    if ($n > 0) $notes[] = $note($n === 1 ? 'The alert of 1 open threat is on the wrong computer. Its Bitdefender record is an old one or belongs to another computer now. The alert does not move by itself.'
+        : "The alerts of $n open threats are on the wrong computers. Their Bitdefender records are old ones or belong to other computers now. The alerts do not move by themselves.", $misplaced);
     foreach ([['have not been checked in the last day.', $unchecked], ['could not be checked yet.', $never]] as [$what, $clients]) {
         $n = count($clients);
         if ($n > 0) $notes[] = $note("Bitdefender threats of $n " . ($n === 1 ? 'client' : 'clients') . " $what", $clients);

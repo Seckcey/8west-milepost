@@ -179,7 +179,7 @@ function mp_bd_incident_status(string $status): string
 {
     return match ($status) {
         'open' => 'Open', 'in_progress' => 'In progress', 'closed' => 'Closed', 'false_positive' => 'False alarm',
-        'closed_mdr_reviewed' => 'Closed by MDR', default => 'Not known',
+        'closed_mdr_reviewed' => 'Closed by Bitdefender', default => 'Not known',
     };
 }
 

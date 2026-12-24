@@ -258,7 +258,7 @@ foreach ([1, 3] as $uid) {
     foreach ([0, 1, 3, 4] as $client) {
         [$status, $html, $headers] = $send($uid, "bitdefender.php?tab=threats&client_id=$client");
         ft_check($status === 200 && str_ends_with(trim($html), '</html>') && str_contains($html, 'data-tab="threats" aria-current="page"') && str_starts_with($headers['cache-control'] ?? '', 'no-store'), "threats of client $client for user $uid");
-        ft_same($client <= 1, str_contains($html, 'Bad &lt;script&gt;.Name'), "the threat where it belongs: $client");
+        ft_same($client <= 1, str_contains($html, 'Bad &lt;script&gt;.<wbr>Name'), "the threat where it belongs: $client");
         ft_check(!str_contains($html, 'No open threats.'), 'not every client is known');
         [, $part, $headers] = $send($uid, "bitdefender.php?tab=threats&client_id=$client&fragment=threats");
         ft_check(($headers['x-milepost-fragment'] ?? '') === 'bitdefender-threats' && str_contains($html, trim($part)), 'the part alone is what the page shows');
@@ -288,7 +288,7 @@ $before = $pdo->query("SELECT payload FROM bitdefender_saved_status WHERE kind='
 ft_same([200, 'bitdefender-threat', ['GET 1 ' . $incident['incident_ref']]], [$status, $headers['x-milepost-fragment'] ?? '', $asked()], 'the details: one question');
 ft_same(["default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'no-referrer'], [$headers['content-security-policy'] ?? '', $headers['referrer-policy'] ?? ''],
     'opened by itself it runs, loads, sends and frames nothing, and tells nobody its address');
-ft_check(str_starts_with(trim($part), '<section id="bd-threat"') && str_ends_with(trim($part), '</section>') && str_contains($part, 'PRIVATE-COMMAND &lt;b&gt;') && str_starts_with($headers['cache-control'] ?? '', 'no-store'), 'one section, never cached');
+ft_check(str_starts_with(trim($part), '<section id="bd-threat"') && str_ends_with(trim($part), '</section>') && str_contains($part, 'PRIVATE-COMMAND &lt;b&gt;') && preg_match('~Read from Bitdefender at \d\d:\d\d UTC:~', $part) === 1 && str_starts_with($headers['cache-control'] ?? '', 'no-store'), 'one section with the time it was read, never cached');
 ft_same(['3|client=1 incident=501'], $viewed(), 'one line in the audit log, without what it said');
 ft_same([$before, false], [$pdo->query("SELECT payload FROM bitdefender_saved_status WHERE kind='incidents' AND scope_id=1")->fetchColumn(), str_contains($before, 'PRIVATE')], 'and nothing is kept');
 $whole = $send(1, "$threat&live=1");

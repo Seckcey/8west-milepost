@@ -71,6 +71,7 @@ function mp_bd_threat_computers(PDO $pdo, array $answers, int $clientId): array
  * since is null while every list shown is current. Otherwise it is the oldest time one of them stands for that may not be true
  * any more, and then nothing here means "none". placed: whether the record of $agent is known, without which nothing can be
  * said about it. matched_at: the time of the list of computers that says which records are $agent's, while it is not current.
+ * refused_at: when Bitdefender last said that it doesn't let Milepost read them.
  *
  * oldest, newest, expired, late, failed, covered and total are what mp_bd_saved_words() takes, counted in clients.
  *
@@ -78,7 +79,7 @@ function mp_bd_threat_computers(PDO $pdo, array $answers, int $clientId): array
  * @param ?array $agent only the threats on this computer
  * @return array{rows:list<array{incident:array,client_id:int,client:string,agent:?array}>,counts:array{open:int,all:int},matches:int,page:int,pages:int,
  *   answered:int,total:int,covered:int,oldest:?int,newest:?int,expired:?int,late:int,failed:array<int,array>,unknown:array<string,list<int>>,
- *   cut:array<int,array{0:int,1:int}>,more:bool,agent:?array,placed:bool,since:?int,matched_at:?int}
+ *   cut:array<int,array{0:int,1:int}>,more:bool,agent:?array,placed:bool,since:?int,matched_at:?int,refused_at:?int}
  */
 function mp_bd_threats(PDO $pdo, string $source, array $clients, int $clientId, array $view, ?array $agent = null, ?int $now = null): array
 {
@@ -86,7 +87,7 @@ function mp_bd_threats(PDO $pdo, string $source, array $clients, int $clientId, 
     $computers = mp_bd_threat_computers($pdo, array_filter($answers, static fn(array $answer): bool => $agent !== null || ($answer['incidents']['payload']['items'] ?? []) !== []), $clientId);
     $out = ['counts' => ['open' => 0, 'all' => 0], 'answered' => 0, 'total' => 0, 'covered' => 0, 'oldest' => null, 'newest' => null, 'expired' => null, 'late' => 0,
         'failed' => [], 'unknown' => ['not_connected' => [], 'refused' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'more' => false, 'agent' => $agent,
-        'placed' => $agent === null || in_array((int)$agent['id'], array_map('intval', array_column($computers[$clientId] ?? [], 'id')), true), 'since' => null, 'matched_at' => null];
+        'placed' => $agent === null || in_array((int)$agent['id'], array_map('intval', array_column($computers[$clientId] ?? [], 'id')), true), 'since' => null, 'matched_at' => null, 'refused_at' => null];
     $rows = [];
     foreach ($clients as $client) {
         $id = (int)$client['id'];
@@ -103,6 +104,7 @@ function mp_bd_threats(PDO $pdo, string $source, array $clients, int $clientId, 
         if ($why !== 'not_connected' && ($answer['failed_at'] ?? null) !== null) $out['failed'][$id] = ['at' => $answer['failed_at'], 'code' => $answer['failure_code'], 'shown' => $shown];
         if ($why !== null) {
             $out['unknown'][$why][] = $id;
+            if ($why === 'refused') $out['refused_at'] = $answer['checked_at'];
             if ($why === 'expired') {
                 $out['total']++;
                 $out['expired'] = max($out['expired'] ?? 0, $answer['checked_at']);
@@ -153,22 +155,33 @@ function mp_bd_threat_severity_tag(?int $score): string
     return '<span class="tag' . $class . '">' . e($word) . '</span>';
 }
 
-/** Where it was: a computer Milepost knows as a link, another one by Bitdefender's name for it, or how many there were. */
+/** Where it stands, in the colors that the status of an alert has. */
+function mp_bd_threat_status_tag(string $status): string
+{
+    $class = ['open' => ' tag-st-open', 'in_progress' => ' tag-st-acked', 'unknown' => ''][$status] ?? ' tag-st-resolved';
+    return '<span class="tag' . $class . '">' . e(mp_bd_incident_status($status)) . '</span>';
+}
+
+/**
+ * Where it was: a computer Milepost knows as a link, another one by Bitdefender's name for it, or how many there were.
+ * Without a match the words must also be true while Milepost can't read whose record it is.
+ */
 function mp_bd_threat_place(array $incident, ?array $agent): string
 {
     if ($agent !== null) return '<a href="agent.php?id=' . (int)$agent['id'] . '">' . e((string)($agent['display_name'] ?: $agent['hostname'])) . '</a>';
-    if ($incident['computer'] !== null) return e(trim($incident['computer']['name']) ?: 'A computer without a name') . ' <small>Not linked to a computer in Milepost</small>';
+    if ($incident['computer'] !== null) return e(trim($incident['computer']['name']) ?: 'A computer without a name') . ' <small>No matching computer known in Milepost</small>';
     if ($incident['kind'] === 'endpoint') return 'Bitdefender does not name the computer';
     return $incident['computer_count'] === null ? 'Several computers' : ($incident['computer_count'] === 1 ? '1 computer' : (int)$incident['computer_count'] . ' computers');
 }
 
 /** Whose threats are not known, and why. Without this an empty list would look like good news. */
-function mp_bd_threats_render_unknown(array $unknown, int $clientId, array $clientNames): void
+function mp_bd_threats_render_unknown(array $unknown, int $clientId, array $clientNames, ?int $refusedAt, int $now): void
 {
     if ($clientId > 0) {
         $said = match (true) {
             $unknown['not_connected'] !== [] => 'This client is not connected to a Bitdefender company yet.',
-            $unknown['refused'] !== [] => "Bitdefender doesn't let Milepost read this client's threats. Its plan may not include EDR. GravityZone shows whether it does.",
+            $unknown['refused'] !== [] => "Bitdefender doesn't let Milepost read this client's threats. Its Bitdefender plan may not include threat detection (EDR). Check the plan in GravityZone."
+                . ($refusedAt === null ? '' : ' Last asked ' . mp_bd_saved_when($refusedAt, $now) . '.'),
             $unknown['unread'] !== [] => "This client's threats have not been read yet. Milepost checks every client in the background.",
             default => '',   // too old: the line with the time says so
         };
@@ -201,7 +214,7 @@ function mp_bd_threats_nothing(array $list, array $view, int $clientId, int $now
         $view['q'] !== '' => 'No threats match your search.',
         // Not a word about when there were none: this is not the time of a check for threats.
         $list['matched_at'] !== null => "$none are listed for this computer. Milepost last read this client's computers "
-            . mp_bd_saved_when($list['matched_at'], $now) . ', so this may be incomplete.',
+            . mp_bd_saved_when($list['matched_at'], $now) . ', so a threat may be missing here. To be sure, choose Show all of this client.',
         $list['since'] !== null => $clientId > 0 ? "$none at the last check that worked, " . mp_bd_saved_when($list['since'], $now) . '.'
             : "$none in the lists shown here. Not every list is up to date.",
         $list['agent'] !== null => "$none are listed for this computer.",
@@ -218,7 +231,7 @@ function mp_bd_threats_render_results(array $list, array $view, int $clientId, a
     ?>
 <div data-bd-saved-results>
 <?php mp_bd_saved_render_words(mp_bd_saved_words($list, $clientId, $clientNames, $now)); ?>
-<?php mp_bd_threats_render_unknown($list['unknown'], $clientId, $clientNames); ?>
+<?php mp_bd_threats_render_unknown($list['unknown'], $clientId, $clientNames, $list['refused_at'], $now); ?>
     <?php if ($list['answered'] > 0 && !$list['placed']): ?>
       <p class="bd-notice">Milepost doesn&#039;t know which Bitdefender record belongs to <?= e((string)($list['agent']['display_name'] ?: $list['agent']['hostname'])) ?>, so it can&#039;t say which threats are on it. <a href="<?= e(mp_bd_threats_url($clientId)) ?>#bd-saved-title">Show all threats of this client</a></p>
     <?php elseif ($list['answered'] > 0): ?>
@@ -252,13 +265,13 @@ function mp_bd_threats_render_results(array $list, array $view, int $clientId, a
       <?php foreach ($list['rows'] as $row): $incident = $row['incident']; ?>
         <tr data-bd-threat-row>
           <td><?= mp_bd_threat_severity_tag($incident['score']) ?><?php if ($incident['score'] !== null): ?><small>Score <?= (int)$incident['score'] ?> of 100</small><?php endif; ?></td>
-          <td><a class="bd-device-name" href="<?= e(mp_bd_threat_url($row['client_id'], $incident['incident_ref'])) ?>"><?= e(mp_bd_incident_title($incident)) ?></a><small>Incident <?= (int)$incident['number'] ?><?php
+          <td><a class="bd-device-name" href="<?= e(mp_bd_threat_url($row['client_id'], $incident['incident_ref'])) ?>"><?= str_replace('.', '.<wbr>', e(mp_bd_incident_title($incident))) ?></a><small>Incident <?= (int)$incident['number'] ?><?php
               if (trim($incident['name']) !== '' && $incident['attack_types'] !== []) echo ' · ', e(implode(', ', $incident['attack_types'])); ?></small></td>
           <?php if ($clientId === 0): ?><td data-label="Client"><?= e($row['client']) ?></td><?php endif; ?>
           <td data-label="Computer"><?= mp_bd_threat_place($incident, $row['agent']) ?></td>
           <td data-label="Blocked"><?= e(mp_bd_incident_action($incident['action'])) ?></td>
-          <td data-label="Status"><?= e(mp_bd_incident_status($incident['status'])) ?></td>
-          <td data-label="Last change"><?= e(mp_bd_workspace_time($incident['changed_at'])) ?></td></tr>
+          <td data-label="Status"><?= mp_bd_threat_status_tag($incident['status']) ?></td>
+          <td data-label="Last change"><?= str_replace(' UTC', '&nbsp;UTC', e(mp_bd_workspace_time($incident['changed_at']))) ?></td></tr>
       <?php endforeach; ?>
     </tbody></table></div>
     <?php if ($list['pages'] > 1): ?>
@@ -314,16 +327,16 @@ function mp_bd_threat_time(?string $at): string
 function mp_bd_threat_render_node(array $node, int $depth): void
 {
     $kinds = ['computer' => 'Computer', 'process' => 'Program', 'file' => 'File', 'address' => 'Address', 'registry' => 'Registry entry', 'user' => 'User', 'email' => 'Email', 'group' => 'Group'];
-    $done = ['quarantined' => ['Quarantined', 'tag-st-resolved'], 'stopped' => ['Stopped', 'tag-st-resolved'], 'stop_failed' => ['Could not be stopped', 'tag-st-open']];
+    $done = ['quarantined' => ['File quarantined', 'tag-st-resolved'], 'stopped' => ['Program stopped', 'tag-st-resolved'], 'stop_failed' => ['Program could not be stopped', 'tag-st-open']];
     $facts = array_filter(['Path' => $node['path'], 'User' => $node['user'], 'Started by' => $node['parent'], 'Address' => $node['address'], 'Port' => $node['port'],
         'Registry key' => $node['registry_path'], 'Registry value' => $node['registry_value'], 'Registry data' => $node['registry_data'], 'Process ID' => $node['pid'],
         'Size' => $node['size'] === null ? null : number_format($node['size']) . ' bytes', 'SHA-256' => $node['sha256']], static fn(int|string|null $value): bool => $value !== null && $value !== '');
     $id = 'bd-command-' . $node['id'];
     ?>
       <li class="bd-node bd-depth-<?= min($depth, MP_BD_THREAT_DEPTH) ?>">
-        <?php if ($depth > 0): ?><span class="sr-only">Step <?= $depth + 1 ?>.</span><?php endif; ?>
+        <?php if ($depth > 0): ?><span class="sr-only">Level <?= $depth + 1 ?>.</span><?php endif; ?>
         <p class="bd-node-head"><span class="bd-node-kind"><?= e($kinds[$node['kind']] ?? 'Entry') ?></span> <strong><?= e(trim($node['name']) ?: 'No name') ?></strong>
-          <?php if ($node['trigger']): ?><span class="tag tag-st-acked">Started here</span><?php endif; ?>
+          <?php if ($node['trigger']): ?><span class="tag tag-st-acked">Raised the alarm</span><?php endif; ?>
           <?php foreach ($node['done'] as $what): ?><span class="tag <?= $done[$what][1] ?>"><?= e($done[$what][0]) ?></span><?php endforeach; ?>
           <?php if ($node['at'] !== null): ?><small><?= e(mp_bd_threat_time($node['at'])) ?></small><?php endif; ?></p>
         <?php if ($node['command'] !== ''): ?>
@@ -347,11 +360,11 @@ function mp_bd_threat_render_details(array $details): void
         foreach ($texts as $text) echo '<p class="bd-story">', e($text), '</p>';
     }
     ?>
-    <?php if ($more !== []): ?><p class="bd-notice">Bitdefender has more <?= e(implode(' and ', array_filter([implode(', ', array_slice($more, 0, -1)), (string)end($more)]))) ?> than are shown here. Open the incident in GravityZone to see everything.</p><?php endif; ?>
+    <?php if ($more !== []): ?><p class="bd-notice">Bitdefender has more <?= e(implode(' and ', array_filter([implode(', ', array_slice($more, 0, -1)), (string)end($more)]))) ?> than are shown here. Open incident <?= (int)$details['incident']['number'] ?> in GravityZone to see everything.</p><?php endif; ?>
     <?php if (in_array('text', $details['cut'], true)): ?><p class="bd-help">Long texts are shortened. A shortened text ends with “…”.</p><?php endif; ?>
     <?php if ($order['tree'] !== []): ?>
     <h3>How it unfolded</h3>
-    <p class="bd-help">Each entry stands under the one that led to it.</p>
+    <p class="bd-help">Read from top to bottom. Each entry is indented under the one that led to it.</p>
     <ol class="bd-unfold">
 <?php foreach ($order['tree'] as [$depth, $id]) mp_bd_threat_render_node($nodes[$id], $depth); ?>
     </ol>
@@ -371,7 +384,8 @@ function mp_bd_threat_render_details(array $details): void
     </ul>
     <?php endif; ?>
     <?php if ($details['techniques'] !== []): ?>
-    <h3>Techniques</h3>
+    <h3>Techniques the attacker used</h3>
+    <p class="bd-help">The codes are from MITRE ATT&amp;CK, a public list of attack methods.</p>
     <ul class="bd-found">
       <?php foreach ($details['techniques'] as $technique): ?><li><strong><?= e(trim($technique['name']) ?: 'Technique without a name') ?></strong><small><?= e(implode(' · ', array_filter([$technique['code'], $technique['tactic']]))) ?></small></li><?php endforeach; ?>
     </ul>
@@ -391,18 +405,22 @@ function mp_bd_threat_render(array $m): void
     $incident = $details['incident'] ?? $m['incident'];
     $url = mp_bd_threat_url($m['clientId'], $m['ref']);
     $asking = $details === null && $m['refusal'] === null;
+    $several = $incident !== null && $incident['kind'] !== 'endpoint';
+    $one = !$several || $incident['computer_count'] === 1;
     ?>
   <section id="bd-threat" class="bd-package"<?php if ($asking): ?> data-bd-panel-src="<?= e($url . '&fragment=1') ?>" data-bd-panel="bitdefender-threat" data-bd-failure="Milepost could not read the details from Bitdefender just now ({time} UTC)."<?php endif; ?>>
     <?php if ($m['refusal'] !== null): ?><p class="bd-notice" role="status"><?= e($m['refusal']) ?></p><?php endif; ?>
     <?php if ($incident !== null): ?>
     <h2><?= e(mp_bd_incident_title($incident)) ?></h2>
-    <?php if ($details === null && $m['checkedAt'] !== null): ?><p class="bd-help">From the last check, <?= e(mp_bd_saved_when($m['checkedAt'], $m['now'])) ?>:</p><?php endif; ?>
+    <p class="bd-notice">This is incident <?= (int)$incident['number'] ?> in GravityZone. To change its status, isolate a computer or stop a program, open it there. Milepost only shows it.</p>
+    <?php if ($details !== null): ?><p class="bd-help">Read from Bitdefender at <?= gmdate('H:i', $m['now']) ?> UTC:</p>
+    <?php elseif ($m['checkedAt'] !== null): ?><p class="bd-help">From the last check, <?= e(mp_bd_saved_when($m['checkedAt'], $m['now'])) ?>:</p><?php endif; ?>
     <dl class="bd-facts">
       <div><dt>Severity</dt><dd><?= mp_bd_threat_severity_tag($incident['score']) ?><?= $incident['score'] === null ? '' : ' Score ' . (int)$incident['score'] . ' of 100' ?></dd></div>
-      <div><dt>Status</dt><dd><?= e(mp_bd_incident_status($incident['status'])) ?></dd></div>
-      <div><dt>Blocked</dt><dd><?= e(mp_bd_incident_action($incident['action'])) ?></dd></div>
+      <div><dt>Status</dt><dd><?= mp_bd_threat_status_tag($incident['status']) ?></dd></div>
+      <div><dt>Blocked</dt><dd><?= e(mp_bd_incident_action($incident['action'])) ?><?= $incident['action'] === 'reported' ? '. Bitdefender did not block it.' : '' ?></dd></div>
       <div><dt>Client</dt><dd><?= e($m['clientName']) ?></dd></div>
-      <div><dt>Computer</dt><dd><?= mp_bd_threat_place($incident, $m['agent']) ?></dd></div>
+      <div><dt><?= $one ? 'Computer' : 'Computers' ?></dt><dd><?= mp_bd_threat_place($incident, $m['agent']) ?><?php if ($several): ?>. GravityZone names <?= $one ? 'it' : 'them' ?> under incident <?= (int)$incident['number'] ?>.<?php endif; ?></dd></div>
       <?php if ($incident['attack_types'] !== []): ?><div><dt>Kind of attack</dt><dd><?= e(implode(', ', $incident['attack_types'])) ?></dd></div><?php endif; ?>
       <?php if ($incident['priority'] !== 'unknown'): ?><div><dt>Priority in GravityZone</dt><dd><?= e(ucfirst($incident['priority'])) ?></dd></div><?php endif; ?>
       <div><dt>First seen</dt><dd><?= e(mp_bd_workspace_time($incident['created_at'])) ?></dd></div>
@@ -410,7 +428,6 @@ function mp_bd_threat_render(array $m): void
       <?php if ($incident['closed_at'] !== null): ?><div><dt>Closed</dt><dd><?= e(mp_bd_workspace_time($incident['closed_at'])) ?></dd></div><?php endif; ?>
       <?php foreach ($incident['part_of'] as $ref): ?><div><dt>Part of</dt><dd><a href="<?= e(mp_bd_threat_url($m['clientId'], $ref)) ?>">A threat on several computers</a></dd></div><?php endforeach; ?>
     </dl>
-    <p class="bd-help">Incident <?= (int)$incident['number'] ?> in GravityZone. To change its status, isolate a computer or stop a program, open it there.</p>
     <?php endif; ?>
     <?php if ($asking): ?>
     <p aria-live="polite" data-bd-checking="Asking Bitdefender how it unfolded…"></p>

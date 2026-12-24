@@ -91,10 +91,10 @@ ft_same([], $notes(['incident_alerts_since' => null] + $raw), 'nor a line about 
 $pdo->prepare("INSERT INTO alert_ignores(tenant_id,scope,agent_id,rule_key,created_by) VALUES(1,'device',20,?,1)")->execute([$key(20)]);
 ft_same([6, 0, 0], $sweep(), 'six of them');
 ft_same(['agent_id' => 10, 'rule_key' => $key(10), 'metric_key' => 'bitdefender_threat', 'instance' => bd_test_incident_ref(10),
-    'severity' => 'critical', 'status' => 'open', 'message' => 'Bitdefender found a threat on this computer: High, not blocked. Incident 10.'], $alert(10), 'High and not blocked');
+    'severity' => 'critical', 'status' => 'open', 'message' => 'Bitdefender found a threat on this computer. Severity High, not blocked. Incident 10 in GravityZone.'], $alert(10), 'High and not blocked');
 ft_same(['open warning', 'open critical', 'open warning', 'open warning', 'open warning'], array_map($state, [11, 12, 13, 14, 15]), 'blocked, partly blocked, Medium, Medium and blocked, without a score');
-ft_same(['Bitdefender found a threat on this computer: High, blocked. Incident 11.', 'Bitdefender found a threat on this computer: High, partly blocked. Incident 12.',
-    'Bitdefender found a threat on this computer: Not rated, not blocked. Incident 15.'], [$alert(11)['message'], $alert(12)['message'], $alert(15)['message']], 'each in its words');
+ft_same(['Bitdefender found a threat on this computer. Severity High, blocked. Incident 11 in GravityZone.', 'Bitdefender found a threat on this computer. Severity High, partly blocked. Incident 12 in GravityZone.',
+    'Bitdefender found a threat on this computer. Severity not rated, not blocked. Incident 15 in GravityZone.'], [$alert(11)['message'], $alert(12)['message'], $alert(15)['message']], 'each in its words');
 foreach ([16 => 'Low', 17 => 'Low and blocked', 18 => 'closed', 19 => 'created before the start', 39 => 'a computer that is not linked', 30 => 'a computer in quiet hours',
     50 => 'several computers', 51 => 'an incident that names no computer', 20 => 'an ignored one'] as $n => $why) ft_same(null, $alert($n), "none for $why");
 ft_same([['open'], ['opened']], [$events(10), $tickets(10)], 'an e-mail and a ticket');
@@ -107,13 +107,13 @@ core_test_put("$app/cron/alerts_dispatch.php", file_get_contents(__DIR__ . '/../
 require_once "$app/cron/alerts_dispatch.php";
 $row = $rows('SELECT a.*, ag.hostname, ag.display_name, ag.client_id FROM alerts a JOIN agents ag ON ag.id=a.agent_id WHERE a.instance=?', [bd_test_incident_ref(10)])[0];
 [$subject, $body] = alert_email_render($row, 'open', 'https://portal.example.invalid');
-ft_check(str_contains($subject, 'High, not blocked. Incident 10.'), 'the e-mail says it');
+ft_check(str_contains($subject, 'Severity High, not blocked. Incident 10 in GravityZone.'), 'the e-mail says it');
 ft_check(str_contains($body, 'https://portal.example.invalid/bitdefender_threat.php?client_id=1&incident=' . bd_test_incident_ref(10) . "\n"), 'and leads to the threat');
 $page = 'Open in Milepost: https://portal.example.invalid/bitdefender_threat.php?client_id=1&incident=' . bd_test_incident_ref(10);
 ft_check(!str_contains($subject . str_replace($page, '', $body), 'inc_') && !str_contains($subject . $body, 'bitdefender_threat:'), 'no reference in its words, only in that link');
 $ticket = json_decode($rows("SELECT o.payload_json FROM svc_outbox o JOIN alerts a ON a.id=o.alert_id WHERE a.instance=?", [bd_test_incident_ref(10)])[0]['payload_json'], true);
 ft_same(['rule_key' => 'bitdefender_threat', 'metric_key' => 'bitdefender_threat', 'instance' => '', 'severity' => 'critical',
-    'message' => 'Bitdefender found a threat on this computer: High, not blocked. Incident 10.'], $ticket['alert'], 'what the helpdesk gets about the threat');
+    'message' => 'Bitdefender found a threat on this computer. Severity High, not blocked. Incident 10 in GravityZone.'], $ticket['alert'], 'what the helpdesk gets about the threat');
 ft_check(preg_match('/^alert:[1-9][0-9]*$/D', $ticket['external_key']) === 1 && !str_contains(json_encode($ticket), 'inc_'), 'its ticket is found by the number of the alert');
 $sent = $subject . $body . implode('', array_column($rows('SELECT payload_json FROM svc_outbox'), 'payload_json')) . json_encode($rows('SELECT * FROM alerts'));
 ft_check(!str_contains($sent, 'Secret') && !str_contains($sent, 'Malware'), 'no name of a detection in the e-mail, the ticket or the alert');
@@ -150,7 +150,7 @@ ft_same([], $rows('SELECT id FROM jobs'), 'no job was made: no script, no scan a
 $pdo->exec("DELETE FROM alerts WHERE metric_key='host_isolation'");
 
 /* ── What can't be an alert ── */
-ft_same([['text' => "3 open threats can't become alerts, because the computer isn't linked in Milepost or several computers are involved.",
+ft_same([['text' => "3 open threats have no alert, because their computers aren't linked in Milepost or they are on several computers.",
     'href' => 'bitdefender.php?tab=threats&client_id=1']], $notes(), 'the one that is not linked, the one on several computers and the one that names none');
 
 /* ── A later list ── */
@@ -163,7 +163,7 @@ ft_same([1, 1, 2], $sweep($now + 300), 'one opens, one gets worse, two close');
 ft_same(['resolved critical', 'resolved warning', 'resolved critical', 'open critical', 'open warning', 'acked warning', 'open warning'], array_map($state, [10, 11, 12, 13, 14, 15, 16]),
     'closed at Bitdefender, by a person, as a false alarm, worse, not known, unchanged, a score that rose');
 ft_same([['open', 'resolve'], ['opened', 'resolved'], ['open', 'escalate']], [$events(10), $tickets(10), $events(13)], 'each is said');
-ft_same('Bitdefender found a threat on this computer: High, not blocked. Incident 13.', $alert(13)['message'], 'in the new words');
+ft_same('Bitdefender found a threat on this computer. Severity High, not blocked. Incident 13 in GravityZone.', $alert(13)['message'], 'in the new words');
 ft_same([0, 0, 0], $sweep($now + 600), 'the one a person closed stays closed, and nothing gets worse twice');
 
 /* ── Not on the list any more ── */
@@ -201,7 +201,7 @@ ft_same([[], [0, 0, 0]], [array_column($notes(at: $now + 900), 'text'), $sweep($
 ft_same([['text' => 'Bitdefender threats of 1 client have not been checked in the last day.', 'href' => 'bitdefender.php?tab=threats&client_id=1']], $notes(at: $later), 'which is said after a day');
 $save(1, 'incidents', $list([$second[3], ...array_map(static fn(int $n): array => $incident($n, ['created_at' => $stamp($now + ($n - 20) * 40000)]), range(21, 26))]), $later);
 ft_same([0, 0, 0], $sweep($later), 'without the computers nobody knows whose they are');
-ft_same([['text' => "6 open threats can't become alerts yet, because their clients' computers could not be read from Bitdefender.", 'href' => 'bitdefender.php?tab=threats&client_id=1']],
+ft_same([['text' => "6 open threats have no alert yet, because Milepost could not read their clients' computers from Bitdefender. Milepost keeps trying.", 'href' => 'bitdefender.php?tab=threats&client_id=1']],
     $notes(at: $later), 'which is said');
 $save(1, 'computers', $computers(range(10, 39)), $later);
 ft_same([[6, 0, 0], []], [$sweep($later), $notes(at: $later)], 'then each of them gets its alert');
@@ -243,7 +243,7 @@ ft_same([[3, 0, 0], []], [$sweep($later + 540), $notes(at: $later + 540)], 'thre
 $says(35, 'old_record');
 $worse = [$incident(17, ['score' => 90]), $incident(35, ['score' => 90])];
 $save(1, 'incidents', $list([...$worse, $incident(36)]), $later + 550);
-$wrong = [['text' => 'The alert of 1 open threat is on the wrong computer, because the answer about its Bitdefender record was changed.', 'href' => 'bitdefender.php?tab=threats&client_id=1']];
+$wrong = [['text' => 'The alert of 1 open threat is on the wrong computer. Its Bitdefender record is an old one or belongs to another computer now. The alert does not move by itself.', 'href' => 'bitdefender.php?tab=threats&client_id=1']];
 ft_same([[0, 1, 0], 'open critical', 'open warning', $wrong], [$sweep($later + 550), $state(17), $state(35), $notes(at: $later + 550)], 'that alert gets no worse there, and a person hears of it');
 $link(37, 1, 1, 35);
 ft_same([[0, 0, 0], 1, $wrong], [$sweep($later + 550), count($rows('SELECT id FROM alerts WHERE instance=?', [bd_test_incident_ref(35)])), $notes(at: $later + 550)],
@@ -254,7 +254,7 @@ ft_same($wrong, $notes(at: $later + 550), 'nor does closing the wrong one hide t
 $pdo->exec('UPDATE agents SET client_id=3 WHERE id=36');
 ft_same($wrong, $notes(at: $later + 550), 'an alert goes with its computer');
 $link(38, 1, 1, 36);
-$both = [['text' => 'The alerts of 2 open threats are on the wrong computers, because the answers about their Bitdefender records were changed.', 'href' => 'bitdefender.php?tab=threats&client_id=1']];
+$both = [['text' => 'The alerts of 2 open threats are on the wrong computers. Their Bitdefender records are old ones or belong to other computers now. The alerts do not move by themselves.', 'href' => 'bitdefender.php?tab=threats&client_id=1']];
 ft_same($both, $notes(at: $later + 550), 'until its record is known to be another one\'s');
 $pdo->exec("DELETE FROM bitdefender_saved_status WHERE scope_id=1 AND kind='computers'");
 $save(1, 'incidents', $list([...$worse, $incident(36, ['score' => 90])]), $later + 555);
@@ -270,7 +270,7 @@ ft_same([[1, 0, 0], []], [$sweep($later + 600), $notes(at: $later + 600)], 'a th
 $pdo->exec('UPDATE agents SET is_archived=1 WHERE id=29');
 ft_same(1, alerts_resolve_archived($pdo, 1, gmdate('Y-m-d H:i:s', $later + 600)), 'which closes with its computer');
 ft_same([[0, 0, 0], [[29, 'resolved']]], [$sweep($later + 600), $of(29)], 'and opens no other one');
-ft_same(["1 open threat can't become an alert, because the computer isn't linked in Milepost or several computers are involved."], array_column($notes(at: $later + 600), 'text'), 'but the threat is still seen');
+ft_same(["1 open threat has no alert, because its computer isn't linked in Milepost or it is on several computers."], array_column($notes(at: $later + 600), 'text'), 'but the threat is still seen');
 $agent->execute([129, 1, 1, bin2hex(random_bytes(32)), 'PC-29']);
 $link(129, 1, 1, 29);
 ft_same([[1, 0, 0], [[29, 'resolved'], [129, 'open']], []], [$sweep($later + 600), $of(29), $notes(at: $later + 600)], 'the computer that enrolled again has its own alert');

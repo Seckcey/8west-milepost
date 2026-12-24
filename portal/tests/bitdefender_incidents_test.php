@@ -116,7 +116,7 @@ $words = [];
 foreach ([null, 1, 50, 51, 75, 76, 100] as $score) $words[] = mp_bd_incident_severity($score);
 inc_check($words === ['Not rated', 'Low', 'Low', 'Medium', 'Medium', 'High', 'High'], 'how bad: ' . implode(' ', $words));
 inc_check(array_map('mp_bd_incident_action', ['blocked', 'partially_blocked', 'reported', 'unknown']) === ['Blocked', 'Partly blocked', 'Only reported', 'Not known'], 'what was done');
-inc_check(array_map('mp_bd_incident_status', MP_BD_INCIDENT_STATUSES) === ['Open', 'In progress', 'Closed', 'False alarm', 'Closed by MDR', 'Not known'], 'where it stands');
+inc_check(array_map('mp_bd_incident_status', MP_BD_INCIDENT_STATUSES) === ['Open', 'In progress', 'Closed', 'False alarm', 'Closed by Bitdefender', 'Not known'], 'where it stands');
 inc_check(array_map(static fn(string $status): bool => mp_bd_incident_is_open(['status' => $status]), MP_BD_INCIDENT_STATUSES) === [true, true, false, false, false, true], 'one whose status nobody knows is not called done');
 inc_check(mp_bd_incident_title(bd_test_incident(1)) === 'Sample.Detection.1' && mp_bd_incident_title(bd_test_incident(1, ['name' => '', 'attack_types' => ['Malware', '', 'Exploit']])) === 'Malware, Exploit'
     && mp_bd_incident_title(bd_test_incident(1, ['name' => ' ', 'attack_types' => []])) === 'Suspicious activity', 'what it was');

@@ -278,7 +278,7 @@ ft_check(str_contains($drawn($list(1, [], $desk(14)), 1), 'No open threats are l
 $aged = $pdo->prepare("UPDATE bitdefender_saved_status SET checked_at = checked_at + INTERVAL ? SECOND WHERE kind='computers' AND scope_id=1");
 $aged->execute([-7200]);
 $html = $drawn($list(1, [], $desk(14)), 1);
-ft_check(str_contains($html, 'No open threats are listed for this computer. Milepost last read this client&#039;s computers 2 hours ago (') && str_contains($html, '), so this may be incomplete.')
+ft_check(str_contains($html, 'No open threats are listed for this computer. Milepost last read this client&#039;s computers 2 hours ago (') && str_contains($html, '), so a threat may be missing here. To be sure, choose Show all of this client.')
     && !str_contains($html, 'at the last check that worked') && !str_contains($html, 'older than usual'), 'then the page does not say when there were none');
 ft_check(str_contains($drawn($list(1, ['q' => 'nothing like this'], $desk(14)), 1, 'nothing like this'), 'Nothing found among the threats listed here.'), 'nor that a search found everything');
 ft_check(str_contains($drawn($list(1), 1), 'No open threats.'), 'for the whole client the list of computers does not matter');

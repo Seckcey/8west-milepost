@@ -272,16 +272,16 @@ foreach([false,true] as $overview){
 
 // A threat Bitdefender found: its row leads to the threat, it cannot be ticked for Westy, and what cannot be an alert has its line.
 $threat = array_replace($alerts[0], ['id' => 102, 'rule_key' => 'bitdefender_threat:1:00000001:inc_' . str_repeat('a', 32), 'metric_key' => 'bitdefender_threat', 'instance' => 'inc_' . str_repeat('a', 32),
-    'message' => 'Bitdefender found a threat on this computer: High, not blocked. Incident 7.']);
+    'message' => 'Bitdefender found a threat on this computer. Severity High, not blocked. Incident 7 in GravityZone.']);
 $on = ['security_gateway' => ['incident_alerts_since' => '2026-12-24T18:00:00Z']];
 $seen = $run($tech, $sql, [$threat, $alerts[1]], [], true, cfg: $on)['html'];
 queue_check(substr_count($seen, 'href="bitdefender_threat.php?client_id=1&amp;incident=inc_' . str_repeat('a', 32) . '"') === 2, 'title and Review of a threat lead to its page');
 queue_check(substr_count($seen, 'class="westy-alert-select"') === 1 && !str_contains($seen, 'class="westy-alert-select" value="102"'), 'a threat cannot be ticked for a Westy queue');
-queue_check(str_contains($seen, '<p>Two &lt;threats&gt; need a look.</p>') && str_contains($seen, 'href="bitdefender.php?tab=threats&amp;client_id=1"'), 'the lines about other threats lead to the Threats tab');
+queue_check(str_contains($seen, '<p>Two &lt;threats&gt; need a look.</p>') && str_contains($seen, 'href="bitdefender.php?tab=threats&amp;client_id=1">Show threats</a>'), 'the lines about other threats lead to the Threats tab');
 queue_check(!str_contains($run($tech, $sql, $alerts, [], cfg: $on, get: ['view' => 'history'])['html'], 'need a look.</p>'), 'they stand with the current work only');
 queue_check(!str_contains($run($tech, $sql, $alerts, [])['html'], 'Two &lt;threats'), 'and nowhere while alerts for threats are off');
 $viewer = $run(['tenant_id' => 1, 'role' => 'viewer'], $sql, [$threat], [], cfg: $on)['html'];
-queue_check(!str_contains($viewer, 'bitdefender_threat.php') && !str_contains($viewer, 'bitdefender.php') && str_contains($viewer, 'Incident 7.'), 'someone who may not open the Protection pages gets no link to them');
+queue_check(!str_contains($viewer, 'bitdefender_threat.php') && !str_contains($viewer, 'bitdefender.php') && str_contains($viewer, 'Incident 7 in GravityZone.'), 'someone who may not open the Protection pages gets no link to them');
 
 // ── Checks ──
 // A technician in workspace 1, Westy queue not set up: five things, most urgent first.

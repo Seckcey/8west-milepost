@@ -471,6 +471,14 @@ if ($progressSet) {
     }
 }
 
+// Staff said which of Bitdefender's records are these two computers', so a threat on them has a computer to open.
+if ($dataset === 'connected' && !$progressSet) {
+    foreach (['CRD-FRONT-01', 'CRD-OP2'] as $host) {
+        put($pdo, 'bitdefender_match_decisions', ['tenant_id' => 1, 'agent_id' => $agentIds[$host], 'client_id' => 10, 'company_ref' => 'cmp_' . substr(hash('sha256', 'gallery-company-10'), 0, 32),
+            'endpoint_ref' => 'ep_' . substr(hash('sha256', 'gallery-ep-' . $agentIds[$host]), 0, 32), 'decision' => 'same_computer', 'decided_by' => 2, 'decided_at' => at(86400)]);
+    }
+}
+
 // Only the isolated old-command gallery copy has these synthetic histories.
 if ($reviewSet) {
     $host = 'CRD-FRONT-01';
