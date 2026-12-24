@@ -16,6 +16,7 @@ require_once __DIR__ . '/../lib/rustdesk.php';
 require_once __DIR__ . '/../lib/lan.php';
 require_once __DIR__ . '/../lib/bitdefender_deploy_panel.php';
 require_once __DIR__ . '/../lib/bitdefender_isolation.php';
+require_once __DIR__ . '/../lib/bitdefender_agent_view.php';
 enforce_https();
 $user    = require_login();
 $isAdmin = ($user['role'] ?? '') === 'admin';   // raw command + saved scripts are admin-only; quick actions are governed
@@ -1325,6 +1326,16 @@ $render_bitdefender = function () use ($user, $csrf, $agent): void {
             mp_bd_isolation_card($agent, mp_bd_isolation_known(db(), (int)$agent['id']), ($user['role'] ?? '') === 'admin');
         });
     } catch (Throwable $e) { /* The rest of the page does not depend on it. */ }
+    try {
+        tenant_scope((int)$agent['tenant_id'], static function () use ($agent, $user): void {
+            $raw = cfg('security_gateway', []);
+            if (($user['role'] ?? '') !== 'admin' || !is_array($raw)) return;
+            $slug = (string)bd_deploy_tenant_slug(db(), tenant_require());
+            $parts = mp_bd_agent_parts($slug, $raw);
+            $computer = $parts === [] ? null : mp_bd_isolation_computer(db(), (string)$agent['id']);
+            if ($computer !== null) mp_bd_agent_card($agent, mp_bd_agent_known(db(), $computer, $parts, mp_bd_isolation_record(db(), $slug, $raw, $computer)['ref']), $parts);
+        });
+    } catch (Throwable $e) { /* Nor on this one. */ }
 };
 
 $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {

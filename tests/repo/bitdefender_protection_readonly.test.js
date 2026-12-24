@@ -76,7 +76,8 @@ test('only the status check asks the Gateway the cheaper question, whose answer 
 
 test('checking status and drawing it changes nothing at Bitdefender and starts nothing on a computer', () => {
   for (const name of CHANGES) assert.ok(functions.has(name), `${name} is still the name to look for`);
-  for (const file of ['public/bitdefender_refresh.php', 'cron/bitdefender_status_refresh.php', 'lib/bitdefender_saved_refresh.php',
+  // The background check does one thing more, which has a test of its own below.
+  for (const file of ['public/bitdefender_refresh.php', 'lib/bitdefender_saved_refresh.php',
     'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_status.php', 'lib/bitdefender_saved_software.php', 'lib/bitdefender_workspace_view.php',
     'lib/bitdefender_threats.php', 'lib/bitdefender_incidents.php']) {
     const source = code(read(file));
@@ -147,19 +148,66 @@ test('the page of one threat asks once, writes one line without content, and kee
   assert.doesNotMatch(code(read('lib/bitdefender_threats.php')), /\b(?:INSERT|UPDATE|DELETE|REPLACE)\b|error_log|\$_SESSION/);
 });
 
-test('a computer is cut off, and an alert excluded, only when an administrator submits it', () => {
-  const asks = name => ['mp_bd_action_ask', 'mp_bd_action_send'].includes(name);
+const asks = name => ['mp_bd_action_ask', 'mp_bd_action_send'].includes(name);
+/** The one function in lib/ that asks for a change by itself: the logs of a collection an administrator began. */
+const COLLECT = 'mp_bd_agent_logs_collect';
+/** The same search, for a piece of code without that function. */
+const wayElse = (source, fits) => way(source.replaceAll(COLLECT, 'nothing'), fits);
+
+test('the background check moves on what an administrator began, and can ask Bitdefender for nothing but logs', () => {
+  const cron = code(read('cron/bitdefender_status_refresh.php'));
+  const pass = /foreach \(mp_bd_uninstall_follow\(\$pdo\) as [^\n]*\n[\s\S]*?foreach \(mp_bd_agent_work_pass\(\$pdo, mp_bd_agent_logs_collect\(\$pdo, [^\n]*\n[^\n]*\n[^\n]*\n\s*\}\n/;
+  assert.match(cron, pass, 'the two steps were found');
+  assert.equal((cron.match(/mp_bd_agent_work_pass\(|mp_bd_uninstall_follow\(|mp_bd_agent_logs_collect\(/g) ?? []).length, 3, 'each once');
+  // Everything else it does changes nothing at Bitdefender and starts nothing on a computer, as before.
+  const job = name => ['mp_job_insert', 'ft_request_pull', 'ft_create'].includes(name);
+  const rest = cron.replace(pass, '');
+  assert.ok(functions.has('mp_job_insert') && functions.has('ft_create'));
+  for (const fits of [changes, job]) assert.equal(way(rest, fits), '');
+  assert.doesNotMatch(rest, /\bjobs\b|\bmp_job_\w+\s*\(|\b(?:audit|mp_audit_write)\s*\(/);
+  // Of all changes these two steps reach one, by one way: the collector. No library asks for a change but that one.
+  assert.equal(wayElse(cron, changes), '', 'no other way to any change');
+  assert.deepEqual([...functions].filter(([name, body]) => name !== 'mp_bd_action_ask' && [...named(body)].some(asks)).map(([name]) => name), [COLLECT]);
+  const collect = functions.get(COLLECT);
+  assert.equal(wayElse(collect.replace('mp_bd_action_ask(', ''), changes), '');
+  assert.equal((collect.match(/mp_bd_action_ask\(/g) ?? []).length, 1);
+  assert.deepEqual(collect.match(/'kind' => [^,]+/g), ["'kind' => 'collect_logs'"], 'a fixed kind, and nothing it was given');
+  // It asks only for a row that exists. Those begin where an administrator submits a form, or as the check that only looks.
+  const begins = ['lib', 'public', 'cron'].flatMap(folder => fs.readdirSync(path.join(PORTAL, folder), { recursive: true }).map(file => `${folder}/${String(file).replace(/\\/g, '/')}`))
+    .filter(file => file.endsWith('.php')).flatMap(file => [...code(read(file)).matchAll(/(?<!function )mp_bd_agent_work_start\([^;]*?, '(\w+)'/g)].map(([, kind]) => file + ' ' + kind));
+  assert.deepEqual(begins.sort(), ['lib/bitdefender_agent_follow.php removal', 'lib/bitdefender_agent_view.php logs']);
+  assert.equal(way(cron, name => name === 'mp_bd_agent_logs_begin'), '', 'the background check begins no collection');
+  assert.match(functions.get('mp_bd_agent_work_script'), /\$script = mp_bd_agent_script\(\$name,/, 'what runs on the computer is one of the fixed scripts');
+});
+
+test('a computer is changed at Bitdefender, and an alert excluded, only when an administrator submits it', () => {
   const files = ['public', 'cron'].flatMap(folder => fs.readdirSync(path.join(PORTAL, folder), { recursive: true })
     .map(file => `${folder}/${String(file).replace(/\\/g, '/')}`)).filter(file => file.endsWith('.php') && way(code(read(file)), asks));
-  assert.deepEqual(files.sort(), ['public/bitdefender_exclude.php', 'public/bitdefender_exclusions.php', 'public/bitdefender_isolate.php']);
-  for (const file of files) {
+  // The background check is among them only for the logs, as the test above proves.
+  assert.deepEqual(files.sort(), ['cron/bitdefender_status_refresh.php', 'public/bitdefender_agent.php', 'public/bitdefender_exclude.php', 'public/bitdefender_exclusions.php', 'public/bitdefender_isolate.php']);
+  for (const file of files.filter(file => file.startsWith('public/'))) {
     const source = code(read(file));
     const steps = ['enforce_https();', '$user = require_login();', "if ($method === 'POST') {", 'csrf_check();', 'tenant_bind($tenantId);', 'session_write_close();',
-      file.endsWith('exclude.php') ? 'mp_bd_incident_read(' : file.endsWith('isolate.php') ? 'mp_bd_control_read(' : 'mp_bd_exclusions_read(', 'mp_bd_action_ask(', "bd_session_reopen(db(), $user, ['admin']);"];
+      file.endsWith('exclude.php') ? 'mp_bd_incident_read(' : /(?:isolate|agent)\.php$/.test(file) ? 'mp_bd_control_read(' : 'mp_bd_exclusions_read(', 'mp_bd_action_ask(', "bd_session_reopen(db(), $user, ['admin']);"];
     const places = steps.map(step => source.indexOf(step));
     assert.ok(places.every(place => place >= 0), `${file} is missing: ${steps.filter((step, i) => places[i] < 0).join(', ')}`);
     assert.deepEqual(places, [...places].sort((a, b) => a - b), `${file}: read live again before it is sent`);
     assert.equal((source.match(/mp_bd_action_ask\(/g) ?? []).length, 1, file);
+    if (file.endsWith('agent.php')) {
+      // Nobody but an administrator gets past the first check, so there is no second one to look for.
+      assert.match(source.slice(0, places[2]), /\$parts = \$admin \? mp_bd_agent_parts\(\$slug, \$raw\) : \[\];[\s\S]*&& \$parts !== \[\] \? mp_bd_isolation_computer\([\s\S]*if \(\$agent === null\) \{\s*http_response_code\(404\);/);
+      // Which record it is, is looked up again after the last wait too, whatever is asked for.
+      assert.match(source, /mp_bd_agent_refusal\([\s\S]*?if \(\$notice === null && !mp_bd_agent_record_same\(db\(\), \$slug, \$raw, \$agent, \$record\['ref'\]\)\) \$notice = MP_BD_AGENT_MOVED;\s*if \(\$notice === null && \$action === 'uninstall'\)/);
+      // Whether it may be uninstalled is asked again after the last wait, and nothing comes between that and sending it but the answer.
+      assert.match(source, /mp_bd_uninstall_check\(db\(\), \$agent, \$raw\), \$sent\);\s*\$notice = [^;]*;\s*\}\s*if \(\$notice === null\) \{\s*\$answer = mp_bd_action_ask\(/);
+      // Looking at the page moves on only what the same person began, and of all changes that reaches only the logs.
+      const form = source.slice(source.indexOf("\nif ($method === 'POST') {"), source.indexOf('\n}\n', source.indexOf("\nif ($method === 'POST') {")));
+      const looking = source.replace(form, '');
+      assert.equal(wayElse(looking, changes), '');
+      assert.match(looking, /\['requested_by'\] === \$userId\) \{\s*mp_bd_agent_work_step\(db\(\), \$known\[\$part\], mp_bd_agent_logs_collect\(/);
+      assert.equal((looking.match(/mp_bd_agent_work_step\(/g) ?? []).length, 1);
+      continue;
+    }
     assert.match(source.slice(0, places[7]), file.endsWith('exclude.php') ? /\['role'\] \?\? ''\) !== 'admin'\) \{\s*http_response_code\(403\);/ : /if \(!\$admin\) \{\s*http_response_code\(403\);/, file);
   }
   // Whoever is allowed is read from the database again, in the same write as the request.
@@ -171,7 +219,7 @@ test('a computer is cut off, and an alert excluded, only when an administrator s
 test('after Bitdefender answered, a page takes its session back only for the person who asked', () => {
   const store = code(read('lib/bitdefender_deploy_store.php'));
   assert.match(store, /function bd_session_reopen\([^)]*\): void\s*\{\s*session_start_secure\(\);[^}]*if \(bd_request_still_allowed\(\$pdo, \$user, \$roles\)\) return;\s*http_response_code\(403\);\s*exit\('Unavailable'\);\s*\}/);
-  for (const page of ['bitdefender', 'bitdefender_group', 'bitdefender_review', 'bitdefender_provision', 'bitdefender_provision_review', 'bitdefender_threat', 'bitdefender_isolate', 'bitdefender_exclude', 'bitdefender_exclusions']) {
+  for (const page of ['bitdefender', 'bitdefender_group', 'bitdefender_review', 'bitdefender_provision', 'bitdefender_provision_review', 'bitdefender_threat', 'bitdefender_isolate', 'bitdefender_agent', 'bitdefender_exclude', 'bitdefender_exclusions']) {
     const [, closed] = code(read(`public/${page}.php`)).split(/session_write_close\(\);([\s\S]*)/);
     assert.match(closed ?? '', /bd_session_reopen\(db\(\),|bd_group_return\(db\(\),/, page);
     assert.doesNotMatch(closed, /session_start/, page);
