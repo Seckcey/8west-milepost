@@ -384,6 +384,11 @@ const SCREEN_STATES = {
     { state: 'install-same-name', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, own: true, bdSameName: '1003',
       waitFor: 'input[value="bitdefender_match_answer"]', roles: ['tech'] },
     { state: 'install-no-answer', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, waitFor: '#client-installation button:has-text("Try again")', roles: ['tech'] },
+    { state: 'threats', query: 'tab=threats', connected: true },
+    { state: 'threats-one-client', query: 'tab=threats&client_id=10', connected: true, roles: ['tech'] },
+    { state: 'threats-all-of-one-client', query: 'tab=threats&client_id=10&state=all', connected: true, roles: ['tech'] },
+    { state: 'threats-none', query: 'tab=threats&client_id=20', connected: true, roles: ['tech'] },
+    { state: 'threats-not-allowed', query: 'tab=threats&client_id=30', connected: true, roles: ['tech'] },
     { state: 'connected-packages', query: 'tab=products', connected: true },
     { state: 'connected-client-packages', query: 'tab=products&client_id=10', connected: true, roles: ['tech'] },
     { state: 'connected-history', query: 'tab=deployments', dataset: 'progress', connected: true, roles: ['tech'] },
@@ -396,6 +401,10 @@ const SCREEN_STATES = {
   'bitdefender_group.php': [{ state: 'review', connected: true, roles: ['tech'],
     query: 'client_id=10&' + ['bd_sophos', 'bd_other_av', 'bd_consumer', 'bd_no_av', 'server'].map((name) => 'agent_ids%5B%5D={agent.' + name + '}').join('&') }],
   'bitdefender_review.php': [{ state: 'live', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, roles: ['tech'] }],
+  // Made-up incidents of client 10 (mp_gallery_bitdefender_incidents() in screens_gallery_stubs.php), and one that is gone.
+  'bitdefender_threat.php': [{ state: 'how-it-unfolded', query: 'client_id=10&incident=inc_00000000000000000000000000000001', connected: true, waitFor: '.bd-unfold', roles: ['tech'] },
+    { state: 'several-computers', query: 'client_id=10&incident=inc_00000000000000000000000000000002', connected: true, waitFor: '.bd-unfold', roles: ['tech'] },
+    { state: 'gone', query: 'client_id=10&incident=inc_00000000000000000000000000000009', connected: true, waitFor: '#bd-threat [role="status"]', roles: ['tech'] }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
   // Get set up at every point of the first-run path, each a different new MSP.
@@ -661,7 +670,7 @@ function db(): PDO
       deploy_enabled: true, deploy_key_id: 'gallery-packages', deploy_hmac_secret: randomKey(),
       customer_mapping_enabled: true, customer_mapping_key_id: 'gallery-companies', customer_mapping_hmac_secret: randomKey(),
       customer_provisioning_enabled: true, customer_provisioning_key_id: 'gallery-creations', customer_provisioning_hmac_secret: randomKey(),
-      customer_auto_provision_enabled: true },
+      customer_auto_provision_enabled: true, customer_incidents_enabled: true },
   };
   await writeFile(path.join(root, 'config', 'gallery-overrides.json'), JSON.stringify(overrides, null, 2));
   await writeFile(path.join(root, 'config', 'config.php'), `<?php

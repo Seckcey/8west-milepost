@@ -6,13 +6,14 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/computer_read_mysql_fixture.php';
+require_once __DIR__ . '/bitdefender_incident_fixture.php';
 $secret = static fn(): string => bin2hex(random_bytes(32));
 $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'], 'key_id' => 'reader', 'hmac_secret' => $secret(),
     'customer_companies_enabled' => true, 'customer_tenant_slugs' => ['8west'],
     'customer_mapping_enabled' => true, 'customer_mapping_key_id' => 'mapper', 'customer_mapping_hmac_secret' => $secret(),
     'deploy_enabled' => true, 'deploy_key_id' => 'deployer', 'deploy_hmac_secret' => $secret(),
     'customer_provisioning_enabled' => true, 'customer_provisioning_key_id' => 'maker', 'customer_provisioning_hmac_secret' => $secret(),
-    'customer_auto_provision_enabled' => true];
+    'customer_auto_provision_enabled' => true, 'customer_incidents_enabled' => true];
 [$pdo, $app, $cookies] = computer_test_portal(['bitdefender'], ['security_gateway' => $gateway]);
 foreach (glob(__DIR__ . '/../lib/tenant_ai/*.php') as $file) core_test_put("$app/lib/tenant_ai/" . basename($file), file_get_contents($file));
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql', '2026-10-15_customer_benefit_protection.sql',
@@ -22,7 +23,7 @@ $pdo->exec('ALTER TABLE clients ADD suite_customer_id CHAR(36)');
 $pdo->exec('CREATE TABLE agent_metric_samples(agent_id INT UNSIGNED, metric_key VARCHAR(40), instance VARCHAR(64), value DOUBLE, sampled_at DATETIME, PRIMARY KEY(agent_id,metric_key,instance,sampled_at))');
 require_once "$app/lib/bootstrap.php";
 require_once "$app/lib/bitdefender_saved_refresh.php";
-require_once "$app/lib/bitdefender_saved_computers.php";
+require_once "$app/lib/bitdefender_threats.php";
 $raw = cfg('security_gateway');
 $source = mp_bd_saved_source('8west', $raw);
 $ref = static fn(int $n): string => 'ep_' . sprintf('%032d', $n);
@@ -86,10 +87,16 @@ foreach ($listed as $c => $computers) $items["$c status-computers"] = [json_enco
 $package = ['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'Sample', 'description' => 'Fixture', 'platform' => 'windows', 'modules' => $modules,
     'removes_competitors' => 'unknown', 'warnings' => [], 'facts_hash' => str_repeat('c', 64), 'observed_at' => '@now'];
 foreach ($connected as $c) $items["$c packages"] = [json_encode([$package, ['package_ref' => 'pkg_' . str_repeat('b', 32), 'name' => 'Second'] + $package]), 6 + count($connected)];
-$clock = 0;
+// Each connected client has 20 incidents, the largest as many as one list holds.
+$incidents = [];
+foreach ($listed as $c => $computers) {
+    $incidents[$c] = [];
+    for ($i = 1; $i <= ($c === 100 ? 400 : ($computers === [] ? 0 : 20)); $i++) $incidents[$c][] = bd_test_incident($c * 1000 + $i, ['computer' => ['endpoint_ref' => $computers[$i % count($computers)]['endpoint_ref'], 'name' => 'Sample']]);
+}
+$clock = $nextList = 0;
 $calls = 0;
 $plansFail = false;
-$transport = static function (string $url) use (&$clock, &$calls, &$plansFail, $items, $connected, $customer, $company): array {
+$transport = static function (string $url) use (&$clock, &$nextList, &$calls, &$plansFail, $items, $incidents, $connected, $customer, $company): array {
     $route = basename((string)parse_url($url, PHP_URL_PATH));
     $c = preg_match('~/customers/0*(\d+)-~', $url, $m) === 1 ? (int)$m[1] : 0;
     // The Gateway knows itself who is not connected.
@@ -99,6 +106,7 @@ $transport = static function (string $url) use (&$clock, &$calls, &$plansFail, $
     [$body, $made] = match (true) {
         isset($items["$c $route"]) => ['{"binding":' . json_encode(['tenant' => '8west', 'customer_id' => $customer($c), 'company_ref' => $company($c), 'mapping_revision' => 1])
             . ',"source_mode":"live","observed_at":"' . $now . '","items":' . str_replace('@now', $now, $items["$c $route"][0]) . '}', $items["$c $route"][1]],
+        $route === 'incidents' => [json_encode(bd_test_incident_list(['tenant' => '8west', 'customer_id' => $customer($c), 'company_ref' => $company($c), 'mapping_revision' => 1], $incidents[$c])), 2],
         $route === 'subscription' => [json_encode(['binding' => ['tenant' => '8west', 'customer_id' => $customer($c), 'company_ref' => $company($c), 'mapping_revision' => 1], 'source_mode' => 'live',
             'subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false, 'observed_at' => $now], 'changeable_to' => []]), 4 + count($connected)],
         $route === 'provisions' => ['{"operations":[]}', 0],
@@ -115,16 +123,18 @@ $transport = static function (string $url) use (&$clock, &$calls, &$plansFail, $
     };
     $clock += (int)($made * MP_BD_SAVED_SECONDS_PER_CALL * 1e9);
     $calls += $made;
+    // Bitdefender gives one list of incidents every so many seconds, and the Gateway waits for the next one.
+    if ($route === 'incidents') $nextList = ($clock = max($clock, $nextList)) + MP_BD_SAVED_INCIDENT_PACE_SECONDS * 1_000_000_000;
     if ($plansFail && $route === 'subscription') return ['status' => 502, 'error' => '', 'body' => '{"error":{"message":"refused"}}'];
     return ['status' => 200, 'error' => '', 'body' => $body];
 };
 $later = static fn(int $seconds) => $pdo->exec("UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL $seconds SECOND, attempted_at=attempted_at - INTERVAL $seconds SECOND, due_at=due_at - INTERVAL $seconds SECOND");
 $oldest = [];
-$pass = static function () use ($pdo, $raw, $transport, &$clock): array {
-    $clock = 0;
+$pass = static function () use ($pdo, $raw, $transport, &$clock, &$nextList): array {
+    $clock = $nextList = 0;
     return mp_bd_saved_pass($pdo, '8west', $raw, 240 * 1_000_000_000, $transport, static function () use (&$clock): int { return $clock; }, static function (int $ns) use (&$clock): void { $clock += $ns; });
 };
-$computers = static fn(): array => array_map('intval', $pdo->query("SELECT COUNT(checked_at), MAX(TIMESTAMPDIFF(SECOND, checked_at, UTC_TIMESTAMP())) FROM bitdefender_saved_status WHERE kind='computers'")->fetch(PDO::FETCH_NUM));
+$computers = static fn(string $kind = 'computers'): array => array_map('intval', $pdo->query("SELECT COUNT(checked_at), MAX(TIMESTAMPDIFF(SECOND, checked_at, UTC_TIMESTAMP())) FROM bitdefender_saved_status WHERE kind='$kind'")->fetch(PDO::FETCH_NUM));
 $started = hrtime(true);
 for ($round = 1; $round <= 36; $round++) {
     $before = $calls;
@@ -134,12 +144,18 @@ for ($round = 1; $round <= 36; $round++) {
     $later(300);
     [$read, $age] = $computers();
     if ($read === 100) $oldest[$round] = $age;
+    [$read, $age] = $computers('incidents');
+    if ($read === 100) $threatAge = max($threatAge ?? 0, $age);
 }
 $known = $pdo->query("SELECT kind, COUNT(checked_at) FROM bitdefender_saved_status GROUP BY kind")->fetchAll(PDO::FETCH_KEY_PAIR);
 printf("background: %d calls in three hours (simulated in %.0f s); every client's computers read after round %d, never older than %d minutes; packages of %d and plans of %d clients\n",
-    $calls, (hrtime(true) - $started) / 1e9, array_key_first($oldest), max($oldest) / 60, $known['packages'], $known['plan']);
+    $calls, (hrtime(true) - $started) / 1e9, array_key_first($oldest), max($oldest) / 60, $known['packages'], $known['plan'] ?? 0);
 ft_check(array_key_first($oldest) <= 4, 'the first round about every computer');
 ft_check(max($oldest) < MP_BD_SAVED_LATE_SECONDS, 'no client\'s computers are ever older than usual');
+ft_check(isset($threatAge), 'every client\'s threats were read');
+printf("every client's threats never older than %d minutes\n", $threatAge / 60);
+// So many clients at 8 a run take an hour and a run or two. Each one's turn still comes.
+ft_check($threatAge < (intdiv(count($connected), MP_BD_SAVED_INCIDENT_CLIENTS) + 3) * MP_BD_SAVED_RUN_SECONDS, 'every client\'s threats have their turn');
 // For hours no question about a plan was answered. Each is asked again every half hour and costs as much as the computers of five clients.
 $plansFail = true;
 $pdo->exec("INSERT INTO bitdefender_saved_status(tenant_id,scope_id,kind,client_id,customer_id,source_hash,failures,due_at)
@@ -207,7 +223,7 @@ foreach ([100, 150, 195, 199] as $c) {
 $visits = max(1, (int)(getenv('MP_BD_VISITS') ?: 10));
 $unjudged = 0;
 $pages = [];
-foreach (['computers', 'products', 'deployments', 'billing', 'setup'] as $tab) foreach (['all clients' => 0, 'the largest client' => 100] as $who => $c) $pages["$tab, $who"] = "tab=$tab&client_id=$c";
+foreach (['computers', 'threats', 'products', 'deployments', 'billing', 'setup'] as $tab) foreach (['all clients' => 0, 'the largest client' => 100] as $who => $c) $pages["$tab, $who"] = "tab=$tab&client_id=$c";
 $pages += ['the last page' => 'tab=computers&client_id=0&page=20', 'a search' => 'tab=computers&client_id=0&q=client+150', 'one state' => 'tab=computers&client_id=0&state=look',
     'one computer' => 'tab=computers&client_id=100&agent_id=1005', 'newer results' => 'tab=computers&client_id=0&fragment=computers'];
 foreach ($pages as $name => $query) {
@@ -227,11 +243,11 @@ ft_check(!is_file("$app/gateway.log"), 'and no page asked Bitdefender anything')
 
 /* ── The list's own work, which a busy computer does not hide ── */
 $clients = $pdo->query('SELECT id,name,suite_customer_id FROM clients WHERE tenant_id=1 ORDER BY name')->fetchAll(PDO::FETCH_ASSOC);
-foreach (['all clients' => 0, 'the largest client' => 100] as $name => $c) {
+foreach (['computers of all clients' => [0, false], 'computers of the largest client' => [100, false], 'threats of all clients' => [0, true], 'threats of the largest client' => [100, true]] as $name => [$c, $threats]) {
     $work = [];
     for ($i = 0; $i < 10; $i++) {
         $before = getrusage();
-        mp_bd_saved_computers($pdo, $source, $clients, $c, true);
+        $threats ? mp_bd_threats($pdo, $source, $clients, $c, ['state' => '', 'q' => '', 'page' => 1]) : mp_bd_saved_computers($pdo, $source, $clients, $c, true, [], null, true);
         $after = getrusage();
         $work[] = ($after['ru_utime.tv_sec'] - $before['ru_utime.tv_sec']) * 1e3 + ($after['ru_utime.tv_usec'] - $before['ru_utime.tv_usec']) / 1e3;
     }

@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';
 require_once __DIR__ . '/../lib/security_gateway.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
+require_once __DIR__ . '/../lib/bitdefender_incidents.php';
 
 enforce_https();
 $user = require_login();
@@ -331,7 +332,7 @@ layout_header('Detailed reports', $user, false);
     'crumbs' => [['Protection', 'bitdefender.php']],
     'note' => static function () use ($providerName): void { ?><p class="page-sub">These reports cover only the computers in <?= e(($providerName === '' ? 'your company' : $providerName) . "'s") ?> own Bitdefender account. For client computers, open <a href="bitdefender.php">Computers</a>. Select a computer to see what needs a closer look.</p><?php },
 ]); ?>
-<?= mp_tabs('Protection sections', mp_tab_family('protection', $user, [], ['provider' => $providerName]), 'security.php') ?>
+<?= mp_tabs('Protection sections', mp_tab_family('protection', $user, [], ['provider' => $providerName, 'threats' => mp_bd_incidents_config($tenantSlug, $rawConfig) !== null]), 'security.php') ?>
 <p class="security-scope">Current software does not confirm a computer is threat-free. Opening this page does not run a scan or change protection.
   <a href="#security-provider-details">What Milepost can show and do</a></p>
 <?php if (is_array($summary)):

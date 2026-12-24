@@ -516,6 +516,14 @@ try {
   t = await open([], { html: panel, tab: 'panel', fragment: { status: 503 } });
   await t.page.getByText(/^No answer \(\d\d:\d\d\)\.$/).waitFor();
   assert.equal(await t.page.locator('#bitdefender-deploy > .tag').textContent(), "Can't tell", 'there the status is still the panel\'s own');
+
+  // The page of a threat says that it asks only while its script does.
+  const threat = panel.replace('<p aria-live="polite">Checking…</p>', '<p aria-live="polite" data-bd-checking="Asking Bitdefender…"></p>');
+  t = await open([], { html: threat, tab: 'panel', fragment: { status: 503, held: true } });
+  await t.page.getByText('Asking Bitdefender…', { exact: true }).waitFor();
+  t.release();
+  await t.page.getByText(/^No answer \(\d\d:\d\d\)\.$/).waitFor();
+  assert.equal(await t.page.getByText('Asking Bitdefender…').count(), 0);
   assert.deepEqual(errors, []);
   console.log('PASS the Protection page scripts in the browser');
 } finally {

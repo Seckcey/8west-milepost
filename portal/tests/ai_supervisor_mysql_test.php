@@ -266,6 +266,17 @@ function s6_cases(PDO $p,int $resolve,array $foreign):void
     $clean=s6_case($p,14,$resolve);
     $p->exec('SET timestamp='.$point);mp_audit_write($p,2,2,null,'alert_rule_save','policy#12 global','',true);$p->exec('SET timestamp=0');
     $run();s5_check(s6_qa($p,$clean)['reason_code']==='checks_passed','unrelated device rule and foreign global rule ignored');
+    // A threat Bitdefender found on the same computer, before and after the fix, and on three others at that time.
+    $beside=s6_case($p,18,$resolve);
+    foreach([[118,$point],[118,$resolve+60],[101,$point],[102,$point],[103,$point]] as $i=>[$on,$time]){
+        $threat=sprintf('inc_%032d',$i);
+        s6_sql($p,"INSERT INTO alerts(id,agent_id,status,rule_key,metric_key,instance,opened_at) VALUES(?,?,'open',?,'bitdefender_threat',?,?)",
+            [3000+$i,$on,'bitdefender_threat:1:00000001:'.$threat,$threat,ai_supervisor_at($time)]);
+    }
+    $reviewed=array_column($run()['reviews'],'case_id');
+    s5_check($reviewed===[$beside['id']] && s6_qa($p,$beside)['reason_code']==='checks_passed'
+        && (int)$p->query('SELECT COUNT(*) FROM ai_supervisor_reviews WHERE alert_id>=3000')->fetchColumn()===0,
+        'the case of an ordinary alert is reviewed; a threat beside it is neither reviewed nor held against it');
     $self=s6_case($p,15,$resolve);s6_sql($p,'UPDATE westy_alert_workflows SET ai_staff_id=3 WHERE id=?',[$self['id']]);
     $paused=s6_case($p,16,$resolve);
     foreach(['paused','stopped'] as $status){

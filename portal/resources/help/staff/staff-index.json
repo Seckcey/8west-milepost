@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -568,11 +568,13 @@
         "Ignore for this computer",
         "Manage ignored alerts",
         "Restore",
-        "Start Westy"
+        "Start Westy",
+        "Show threats"
       ],
       "related": [
         "mp-work-alert",
-        "mp-westy-troubleshoot"
+        "mp-westy-troubleshoot",
+        "mp-bitdefender-threats"
       ],
       "anchor": "needs-attention",
       "audience_label": "Technician or Administrator",
@@ -580,8 +582,8 @@
       "order": 60,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-24",
+        "commit": "4d7159f47853352a413099c4290a2de124858b48"
       },
       "body": {
         "format": "blocks",
@@ -593,25 +595,25 @@
           {
             "type": "steps",
             "items": [
-              "On **Current work**, choose **Alerts**, **Offline**, **Updates**, or **Commands**. Use **Filter by computer, client or issue** to narrow the list. Choose **Review** on a computer alert to open that computer’s **Activity** tab.",
-              "To hide an alert, open the three-dot menu beside **Review**. Choose **Ignore once** for this alert, **Ignore for this computer** for the same alert type on that computer, or **Ignore for this client** for that type across the client.",
+              "On **Current work**, choose **Alerts**, **Offline**, **Updates**, or **Commands**. Use **Filter by computer, client or issue** to narrow the list. Choose **Review** on a computer alert to open that computer’s **Activity** tab. On an alert for a threat Bitdefender found, **Review** opens the page of that threat.",
+              "To hide an alert, open the three-dot menu beside **Review**. **Ignore once** hides this one alert until it clears. **Ignore for this computer** is for the same alert type on that computer. Only an administrator sees **Ignore for this client**, for that type across the client.",
               "To undo the choice, open **Manage ignored alerts**. Under **Ignored alerts**, find the rule and its computer or client, then choose **Restore**.",
               "To have Westy look into alerts, return to **Current work**. When **Start Westy** is offered, tick up to 50 alerts in the order you want them checked, then choose **Start Westy**. The queue shows what can proceed and what must wait."
             ]
           },
           {
             "type": "paragraph",
-            "text": "**Expected result.** An ignored alert is hidden from the work list. Monitoring and alert history continue. Restoring a rule lets matching open alerts show again. Starting Westy opens the queue where you can follow the work."
+            "text": "**Expected result.** An ignored alert is hidden from the work list. **Ignore for this computer** and **Ignore for this client** also close the matching alerts and stop new ones until somebody restores the rule. Alerts that a person has to resolve stay open while they are hidden. Monitoring continues. After **Restore**, matching alerts can show and open again. Starting Westy opens the queue where you can follow the work."
           },
           {
             "type": "paragraph",
-            "text": "**If you need help.** If **Start Westy** is dim, select an alert. If your team already has a queue, open it from the notice above the list. If you don’t see the queue controls, 8 West IT may need to turn them on. Ask an administrator if you still need help."
+            "text": "**If you need help.** If **Start Westy** is dim, select an alert. If your team already has a queue, open it from the notice above the list. A line above the list with **Show threats** means some open Bitdefender threats have no alert, an alert is on the wrong computer, or a client’s threats could not be checked; choose **Show threats** to review them. If you don’t see the queue controls, 8 West IT may need to turn them on. Ask an administrator if you still need help."
           }
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "opus-5.6",
+        "verdict": "Checked against the Milepost code at 4d7159f4: Review on a threat, lines with Show threats, the three ways to ignore and who has them, what ignoring closes, Restore."
       }
     },
     {
@@ -641,7 +643,8 @@
       ],
       "related": [
         "mp-needs-attention",
-        "mp-alert-rules"
+        "mp-alert-rules",
+        "mp-bitdefender-threats"
       ],
       "anchor": "work-alert",
       "audience_label": "Technician or Administrator",
@@ -649,8 +652,8 @@
       "order": 70,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-24",
+        "commit": "4d7159f47853352a413099c4290a2de124858b48"
       },
       "body": {
         "format": "blocks",
@@ -662,7 +665,7 @@
           {
             "type": "steps",
             "items": [
-              "Open **Technician tools**, then **Alerts**. Under **Open**, use **Priority**, **Client**, **Assigned to**, or **Filter** to find the row. Choose the computer name to open its **Activity** tab. Network alerts list the equipment name instead.",
+              "Open **Technician tools**, then **Alerts**. Under **Open**, use **Priority**, **Client**, **Assigned to**, or **Filter** to find the row. Choose the computer name to open its **Activity** tab. Network alerts list the equipment name instead. For a threat Bitdefender found, choose the alert’s title to open the page of that threat (see Look into a threat Bitdefender found).",
               "Choose **I'm on it** to tell the team you are looking. To name a reviewer, open the row’s three-dot menu. If **Assign to** is shown, pick the teammate or choose **Unassigned** to clear the name.",
               "To quiet messages for this alert, open its menu, choose a duration under **Pause notifications for**, then choose **Pause**. Use **Resume notifications** to end the pause early.",
               "When you have checked a computer and the issue is settled, choose **Mark resolved** on its row or in its menu. A network alert closes only when fresh readings show recovery.",
@@ -680,8 +683,8 @@
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "opus-5.6",
+        "verdict": "Checked against the Milepost code at 4d7159f4: the title of a threat alert opens its page; the other steps did not change since e7b5aded."
       }
     },
     {
@@ -2029,7 +2032,8 @@
       "related": [
         "mp-bitdefender-install",
         "mp-bitdefender-replacement",
-        "mp-computer-page"
+        "mp-computer-page",
+        "mp-bitdefender-threats"
       ],
       "anchor": "bitdefender-protection",
       "audience_label": "Technician or Administrator",
@@ -2037,8 +2041,8 @@
       "order": 232,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-23",
-        "commit": "e8aac235a1e951e7d66b15eb0c697c7d79599964"
+        "date": "2026-12-24",
+        "commit": "4d7159f47853352a413099c4290a2de124858b48"
       },
       "body": {
         "format": "blocks",
@@ -2095,6 +2099,7 @@
             "type": "steps",
             "items": [
               "Show which computers Bitdefender protects, for every client.",
+              "Show the threats Bitdefender found and how they unfolded, for every client whose plan includes EDR.",
               "Connect a client to Bitdefender and create its installation package. An admin does that.",
               "Install Bitdefender on Windows computers, on up to 10 of one client at once. Admins and technicians can do that.",
               "Install on a computer that is offline as soon as it is back, for up to 7 days.",
@@ -2113,7 +2118,8 @@
               "Promise that it works on a Windows server. That has not been tested yet.",
               "Promise that another antivirus is removed. That depends on the package and on that product.",
               "Uninstall Bitdefender.",
-              "Change policies, plans, licenses or existing packages, or show the details of an incident. Use GravityZone for that."
+              "Isolate a computer, stop a program or change an incident. Use GravityZone for that.",
+              "Change policies, plans, licenses or existing packages. Use GravityZone for that."
             ]
           },
           {
@@ -2122,13 +2128,13 @@
           },
           {
             "type": "paragraph",
-            "text": "**Who to ask.** Ask an administrator to connect a client, create an installation package, or check the Bitdefender connection. Use GravityZone for policies, plans, licenses, or incident details. For installation steps, see Install Bitdefender on one or several computers. If reports stay unavailable or an unlinked Bitdefender record is unclear, ask 8 West IT."
+            "text": "**Who to ask.** Ask an admin to connect a client, create a package, or check the connection. Use GravityZone for policies, plans, licenses, or to act on an incident. See Install Bitdefender on one or several computers and Look into a threat Bitdefender found (a client's plan decides whether threats can be read). Ask 8 West IT if reports stay unavailable or an unlinked record is unclear."
           }
         ]
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Every status, button and message checked against the Milepost code at e8aac235: the list, its five statuses, how old results are, failed checks, what Milepost can and cannot do."
+        "verdict": "Changed parts checked against the Milepost code at 4d7159f4: what Milepost can and cannot do with threats, and who to ask. The rest is as approved for e8aac235."
       }
     },
     {
@@ -2173,8 +2179,8 @@
       "order": 233,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-23",
-        "commit": "e8aac235a1e951e7d66b15eb0c697c7d79599964"
+        "date": "2026-12-24",
+        "commit": "78c270f336a95e7769e92d02537c6e77898727b3"
       },
       "body": {
         "format": "blocks",
@@ -2198,13 +2204,133 @@
           },
           {
             "type": "paragraph",
-            "text": "**If you need help.** If you chose the wrong old computer or package before the installation starts, open **Choose another old computer or package** and record it again. If the replacement was later recorded for another new computer, the page says this one was withdrawn; if this is the right computer after all, record it again there. If more than 15 minutes passed, record it again. If another person recorded it, have them install it, or record it again yourself. If the old computer still has Bitdefender, remove it there and try again. Ask an administrator or 8 West IT if the replacement still cannot finish."
+            "text": "**If you need help.** If you chose the wrong old computer or package before the installation starts, open **Choose another old computer or package** and record it again. If the replacement was later recorded for another new computer, the page says this one was withdrawn; if this is the right computer after all, record it again there. If the installation on the new computer failed, its page says so, and you can record the replacement again there. If more than 15 minutes passed, record it again. If another person recorded it, have them install it, or record it again yourself. If the old computer still has Bitdefender, remove it there and try again. Ask an administrator or 8 West IT if the replacement still cannot finish."
           }
         ]
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Every step, label and message checked against the Milepost code at e8aac235: recording, installing, finishing, withdrawing and recording again."
+        "verdict": "Checked against the Milepost code at 78c270f3: after a failed installation the page says so, and the replacement can be recorded again. The other steps did not change."
+      }
+    },
+    {
+      "id": "mp-bitdefender-threats",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Look into a threat Bitdefender found",
+      "summary": "Find threats Bitdefender reported, judge how serious they are, read how an attack unfolded, act in GravityZone, and understand threat alerts.",
+      "keywords": [
+        "EDR",
+        "incident",
+        "GravityZone",
+        "severity",
+        "score",
+        "quarantined",
+        "Blocked",
+        "Partly blocked",
+        "Only reported",
+        "Raised the alarm",
+        "threat alert",
+        "Show threats",
+        "unlinked computer"
+      ],
+      "ui_labels": [
+        "Protection",
+        "Client",
+        "All clients",
+        "View",
+        "Threats",
+        "Computers",
+        "Open",
+        "All",
+        "Search",
+        "High",
+        "Medium",
+        "Low",
+        "Blocked",
+        "Partly blocked",
+        "Only reported",
+        "What happened",
+        "How it unfolded",
+        "Raised the alarm",
+        "File quarantined",
+        "Program stopped",
+        "Program could not be stopped",
+        "Copy",
+        "No matching computer known in Milepost",
+        "A threat on several computers",
+        "Open Client setup",
+        "Show all threats of this client",
+        "Show all of this client",
+        "Needs attention",
+        "Show threats"
+      ],
+      "related": [
+        "mp-bitdefender-protection",
+        "mp-work-alert",
+        "mp-needs-attention"
+      ],
+      "anchor": "bitdefender-threats",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 234,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-24",
+        "commit": "4d7159f47853352a413099c4290a2de124858b48"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What a threat is, and where to find it.** A threat is suspicious activity or an attack that Bitdefender threat detection (EDR) found for a client whose plan includes EDR. Technicians and administrators can find threats in three places. Open **Protection**, pick **All clients** or a client under **Client**, press **View**, and open **Threats** (**Open** shows open threats, **All** adds recent closed ones, and **Search** filters the list). On **Computers** under **Protection**, a computer's row shows a line when it has open threats. On a threat alert, press **Review** on **Needs attention** or choose the alert's title on **Alerts** to open that threat's page."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Is it bad.** Each threat has a score from 1 to 100 and a severity: **Low** (1 to 50), **Medium** (51 to 75), **High** (76 to 100), or **Not rated** when no score was sent. **Blocked** means Bitdefender stopped it. **Partly blocked** means it stopped some parts, not all. **Only reported** means Bitdefender did not block it (the threat's page also says **Bitdefender did not block it.**). **Not known** means it is unclear if it was blocked. Open threats with the highest scores come first. Look first at open **High** threats that were not blocked."
+          },
+          {
+            "type": "paragraph",
+            "text": "**How to read one threat.** Choose a threat's name to open its page. Saved facts appear right away while Milepost reads full details live from Bitdefender without saving them. Read **What happened** and **Why Bitdefender thinks so** (when shown) for the summary. Under **How it unfolded**, read top to bottom; each entry is indented under what led to it (unlinked ones appear under **Also part of this threat** or **What was involved**). **Raised the alarm** marks what triggered the incident. Action tags show what Bitdefender did: **File quarantined**, **Program stopped**, or **Program could not be stopped**. Commands appear with a **Copy** button. Never run, open, or visit anything shown here, because an attacker can control that text. Copy a command only to look it up safely."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What to do now.**"
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Talk to the person at the computer (or their client contact) to check if they expected that program or activity.",
+              "Note the incident number at the top of the threat's page, plus the client and computer name.",
+              "Open that incident in GravityZone to isolate the computer, stop a running program, or close the incident (or mark it as a false alarm) when settled.",
+              "Wait for Milepost's next background check, which usually comes within a few minutes, or open that client on **Threats** and use **Check now**. Reopening the threat's page also reads its live status from Bitdefender. After a fresh, successful check sees it closed in GravityZone, it leaves **Open**, the computer's row updates, and any matching threat alert closes by itself."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Why threats may not be known for a client.** On **All clients**, **Threats are not known for every client.** lists each reason (one client shows its own notice). **Bitdefender doesn't let Milepost read the threats of:** means the plan may not include EDR. Check the plan in GravityZone, or ask an administrator or 8 West IT. **Not read yet:** wait for the background check, or open that client to check sooner. **Read too long ago to show:** refresh that client; if checks keep failing, ask an administrator to check the connection. **Not connected to Bitdefender:** an administrator uses **Open Client setup** to link the client."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Unmatched computers and threats on several computers.** **No matching computer known in Milepost** means Bitdefender named a computer Milepost could not link (not in Milepost, unlinked, or waiting on a match answer). **Bitdefender does not name the computer** means no name was sent. Check unlinked records and match questions on **Computers**, and check the incident in GravityZone. When **Threats** shows only one computer, **Show all of this client** brings back all threats of that client. If Milepost does not know which Bitdefender record belongs to that computer, it says so and offers **Show all threats of this client**. Multi-computer threats show **Several computers** or a count, and a computer's threat can link to them under **Part of** as **A threat on several computers**. Open the incident in GravityZone to see every computer."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Threat alerts.** Alerts for threats can be off; 8 West IT turns them on, and only threats created from then on make an alert. An open threat (**Open** or **In progress**) makes an alert only when it is linked to one active computer, is not **Low**, and the computer is not in maintenance or ignoring that alert. A **High** threat that Bitdefender did not fully block (**Partly blocked**, **Only reported** or **Not known**) makes an **Urgent** alert; **Medium**, **Not rated**, or a **High** threat that was **Blocked** makes a **Can wait** alert. An alert rises to **Urgent** when its threat becomes **High** and was not fully blocked. One threat makes at most one alert, so closing the alert in Milepost does not open another one. An alert closes by itself once a fresh, successful check sees it closed in GravityZone (**Closed**, **False alarm**, or **Closed by Bitdefender**) or gone from a full open list, unless the computer is in maintenance. No automatic fix follows a threat alert, and it cannot be added to a Westy queue. On **Needs attention**, lines with **Show threats** warn about open threats without an alert, alerts on the wrong computer (they do not move by themselves), or unchecked clients; press **Show threats** to review them."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Milepost can't do with a threat.** Milepost only reads and shows threats. It cannot isolate a computer, stop a program, quarantine a file, change an incident, or run an automatic fix. Use GravityZone for those actions. Ask an administrator to connect a client or check the connection, and ask 8 West IT to turn on threat alerts or if threats stay unavailable."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "Every step, label, reason and alert rule checked against the Milepost code at 4d7159f4: list, page of one threat, computers without a match, alerts, Needs attention, limits."
       }
     },
     {

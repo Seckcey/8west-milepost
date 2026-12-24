@@ -227,6 +227,7 @@ try {
     await page.route('**/alerts_data.php*', async (route) => {            // test: the same answer with markup in its text
       const real = await route.fetch(); const data = await real.json();
       for (const a of data.alerts) { a.display_title = nasty; a.display_summary = nasty; a.technical_detail = nasty; a.acked_by = nasty; a.status = 'acked'; }
+      data.alerts[0].page_url = 'bitdefender_threat.php?client_id=1&incident=inc_1';   // what this alert found has a page of its own
       data.agent_alert_total = data.alerts.length + 2;                    // and the server counting two more than it could list
       await route.fulfill({ response: real, json: data });
     });
@@ -237,6 +238,8 @@ try {
     assert.equal(await rows(page).first().locator('.oa-state').textContent(), 'Being reviewed by ' + nasty);
     assert.equal(await page.locator('[data-open-alerts] img, [data-open-alerts] b, [data-open-alerts] script').count(), 0, 'no element was made from it');
     assert.equal(await page.evaluate(() => window.__oaRan), undefined, 'and nothing ran');
+    assert.deepEqual(await page.locator('[data-open-alerts] a', { hasText: 'Open threat' }).evaluateAll((all) => all.map((a) => a.getAttribute('href'))),
+      ['bitdefender_threat.php?client_id=1&incident=inc_1'], 'only the alert with a page of its own leads to it');
     // the server counts more than could be listed: the block says so
     assert.equal((await page.locator('[data-oa-more]').textContent()).trim(), 'Not every open alert could be listed. View alerts');
     assert.equal(await page.locator('[data-oa-more]').isVisible(), true);

@@ -27,9 +27,9 @@ const MP_SECURITY_GATEWAY_REVIEW_REFUSALS = [
 
 /** Why the Gateway refused a customer request. Any other text is dropped, never shown or stored. */
 const MP_SECURITY_GATEWAY_CUSTOMER_REASONS = ['not_mapped', 'authorization_changed', 'package_changed', 'evidence_stale',
-    'connection_required', 'busy', 'conflict', 'provider_timeout', 'service_failure'];
+    'connection_required', 'busy', 'conflict', 'provider_timeout', 'service_failure', 'incidents_refused', 'incident_not_listed'];
 const MP_SECURITY_GATEWAY_CUSTOMER_REASON_ROUTES = ['customer_packages', 'customer_endpoints', 'customer_status_computers', 'customer_installation_link',
-    'customer_companies', 'customer_subscription', 'customer_binding'];
+    'customer_companies', 'customer_subscription', 'customer_binding', 'customer_incidents', 'customer_incident'];
 
 /** Literal-true, default-off release gate. */
 function mp_security_gateway_enabled(?array $raw = null): bool
@@ -445,7 +445,13 @@ function mp_security_gateway_route(string $tenant, string $operation, ?string $r
         return ['method' => 'POST', 'path' => $root . '/customers/' . rawurlencode($parts[0])
             . '/packages/' . rawurlencode($parts[1]) . '/installation-link', 'success_statuses' => [200]];
     }
-    $aboutCustomer = ['customer_packages' => '/packages', 'customer_endpoints' => '/endpoints', 'customer_status_computers' => '/status-computers'];
+    if ($operation === 'customer_incident' && is_string($reference)) {
+        $parts = explode('/', $reference);
+        if (count($parts) !== 2 || !mp_security_gateway_reference_valid($parts[0], 'customer') || !mp_security_gateway_reference_valid($parts[1], 'incident')) return null;
+        return ['method' => 'GET', 'path' => $root . '/customers/' . $parts[0] . '/incidents/' . $parts[1], 'success_statuses' => [200]];
+    }
+    $aboutCustomer = ['customer_packages' => '/packages', 'customer_endpoints' => '/endpoints', 'customer_status_computers' => '/status-computers',
+        'customer_incidents' => '/incidents'];
     if (isset($aboutCustomer[$operation])) {
         if (!mp_security_gateway_reference_valid($reference, 'customer')) return null;
         return ['method' => 'GET', 'path' => $root . '/customers/' . rawurlencode($reference) . $aboutCustomer[$operation], 'success_statuses' => [200]];
@@ -488,6 +494,7 @@ function mp_security_gateway_reference_valid(mixed $value, string $kind): bool
         'action' => '/^act_[a-f0-9]{32}$/D',
         'sync_run' => '/^sync_[a-f0-9]{32}$/D',
         'package' => '/^pkg_[a-f0-9]{32}$/D',
+        'incident' => '/^inc_[a-f0-9]{32}$/D',
         'company' => '/^cmp_[a-f0-9]{32}$/D',
         'customer' => '/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/D',
         default => null,

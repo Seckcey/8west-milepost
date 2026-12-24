@@ -70,6 +70,7 @@ function mp_bd_workspace_results(array $m): void
 {
     match ($m['query']['tab']) {
         'computers' => mp_bd_saved_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now'], !isset($m['query']['agent_id'])),
+        'threats' => mp_bd_threats_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now']),
         'products' => mp_bd_workspace_package_results($m),
         'billing' => mp_bd_workspace_license_results($m),
         'setup' => mp_bd_workspace_setup_results($m),
@@ -254,13 +255,14 @@ function mp_bd_workspace_render_choice(array $m): void
 }
 
 /** What Milepost can and can't do with Bitdefender, for whoever wonders. */
-function mp_bd_workspace_render_abilities(): void
+function mp_bd_workspace_render_abilities(bool $threats = false): void
 {
     ?>
   <details class="bd-abilities"><summary>What Milepost can and can't do with Bitdefender</summary>
     <div>
       <section><h2>Milepost can</h2><ul>
         <li>Show which computers Bitdefender protects, for every client.</li>
+        <?php if ($threats): ?><li>Show the threats Bitdefender found and how they unfolded, for every client whose plan includes EDR.</li><?php endif; ?>
         <li>Connect a client to Bitdefender and create its installation package. An admin does that.</li>
         <li>Install Bitdefender on Windows computers, on up to <?= BD_GROUP_MAX_COMPUTERS ?> of one client at once. Admins and technicians can do that.</li>
         <li>Install on a computer that is offline as soon as it is back, for up to 7 days.</li>
@@ -272,7 +274,9 @@ function mp_bd_workspace_render_abilities(): void
         <li>Promise that it works on a Windows server. That has not been tested yet.</li>
         <li>Promise that another antivirus is removed. That depends on the package and on that product.</li>
         <li>Uninstall Bitdefender.</li>
-        <li>Change policies, plans, licenses or existing packages, or show the details of an incident. Use GravityZone for that.</li>
+        <?php if ($threats): ?><li>Isolate a computer, stop a program or change an incident. Use GravityZone for that.</li>
+        <li>Change policies, plans, licenses or existing packages. Use GravityZone for that.</li>
+        <?php else: ?><li>Change policies, plans, licenses or existing packages, or show the details of an incident. Use GravityZone for that.</li><?php endif; ?>
       </ul></section>
     </div></details>
 <?php
@@ -284,7 +288,7 @@ function mp_bd_workspace_render(array $m): void
     $clientId = $m['clientId'];
     $name = (string)($m['client']['name'] ?? '');
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=16">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
 <div class="bd-workspace">
   <?php /* For one client, the client's crumb and row of tabs (client_dashboard_lead(), the route's), above
            Protection's own head and row; for all clients, nothing. */ ?>
@@ -304,12 +308,12 @@ function mp_bd_workspace_render(array $m): void
       </select><button class="btn-ghost" type="submit">View</button></div>
     </form>
   </div>
-<?php mp_bd_workspace_render_abilities(); ?>
-  <?php /* Protection's five parts (MP_BD_WORKSPACE_TABS) and its detailed reports, in the row of tabs
+<?php mp_bd_workspace_render_abilities($m['threats'] ?? false); ?>
+  <?php /* Protection's parts (MP_BD_WORKSPACE_TABS) and its detailed reports, in the row of tabs
            security.php shows too; the page has already refused anyone else. */ ?>
-  <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId, 'provider' => $m['provider'] ?? '']), $tab) ?>
+  <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId, 'provider' => $m['provider'] ?? '', 'threats' => $m['threats'] ?? false]), $tab) ?>
   <?php /* The heading of the list names the client. */ ?>
-  <?php if ($clientId > 0 && $tab !== 'computers'): ?><p class="bd-scope">Viewing <?= e($name) ?></p><?php endif; ?>
+  <?php if ($clientId > 0 && !in_array($tab, ['computers', 'threats'], true)): ?><p class="bd-scope">Viewing <?= e($name) ?></p><?php endif; ?>
   <?php if ($m['notice'] !== null): ?><p class="bd-notice" role="<?= $m['notice']['ok'] ? 'status' : 'alert' ?>"><?= e($m['notice']['message']) ?></p><?php endif; ?>
   <?php foreach ($m['groupResults'] ?? [] as $result) bd_group_result_render($result); ?>
   <?php if (!$m['connected'] && in_array($tab, ['computers', 'billing'], true)): ?>
@@ -323,6 +327,9 @@ function mp_bd_workspace_render(array $m): void
     <div class="bd-section-head"><h2 id="client-computers"><?= e(mp_bd_saved_list_heading($clientId, $m['clientNames'])) ?></h2></div>
 <?php mp_bd_workspace_results($m); ?>
     <?php else: mp_bd_saved_render($m['list'], $m['view'], $clientId, $m['clientNames'], $m['csrf'], $m['now']); endif; ?>
+  <?php elseif ($tab === 'threats'): ?>
+<?php mp_bd_saved_section('threats', $clientId, mp_bd_threats_heading($clientId, $m['clientNames']),
+    mp_bd_threats_url($clientId, $m['view'], (int)($m['computer']['id'] ?? 0), true), $m['csrf'], static fn() => mp_bd_workspace_results($m)); ?>
   <?php elseif ($tab === 'products'): ?>
     <div class="bd-section-head"><h2>Packages and add-ons</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">View computers</a></div>
     <div class="bd-products">

@@ -71,6 +71,13 @@ sv_check(!str_contains($draw(['failed' => [21 => ['at' => $now, 'code' => 'slow'
 $many = $draw(['failed' => array_fill_keys(array_keys($names), ['at' => $now, 'code' => 'slow', 'shown' => true])], [], 0);
 sv_check(str_contains($many, 'failed for 7 clients: alpha, Bay, Cove, Dock, Dune &amp; Co and 2 more.'), 'failed clients are named, five at most');
 
+/* ── The threats beside a computer ── */
+$beside = static fn(array $threats): string => preg_match('~<a class="bd-row-threats".*?(?=</td>)~s', $draw(['rows' => [$threats + $front]]), $m) === 1 ? $m[0] : '';
+sv_check($beside([]) === '' && $beside(['threats' => 0, 'threats_more' => true, 'threats_at' => $now]) === '', 'none are not mentioned');
+sv_check(str_contains($beside(['threats' => 1, 'threats_more' => false, 'threats_at' => null]), '>1 open threat</a>') && !str_contains($beside(['threats' => 1, 'threats_more' => false, 'threats_at' => null]), 'as of'), 'one, from a current list');
+sv_check(str_contains($beside(['threats' => 2, 'threats_more' => true, 'threats_at' => null]), '>at least 2 open threats</a>'), 'from a list that was cut');
+sv_check(str_contains($beside(['threats' => 2, 'threats_more' => false, 'threats_at' => $now - 72000]), '>2 open threats</a><small>as of 20 hours ago (Dec 21, 18:31 UTC)</small>'), 'from an older one');
+
 /* ── The list ── */
 sv_check(!str_contains($html, '<b>front') && str_contains($html, '&lt;b&gt;front&lt;/b&gt;') && !str_contains($html, '<i>here') && !str_contains($html, '<u>listed') && str_contains($html, 'data-bd-csrf="token&quot;x"'), 'every text is escaped');
 sv_check(substr_count($html, 'data-bd-computer-row') === 4 && substr_count($html, MP_BD_NO_AV) === 1 && str_contains($html, 'of 205 checked'), 'rows and totals');

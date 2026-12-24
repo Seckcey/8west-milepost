@@ -151,3 +151,42 @@
 .bd-unlinked>.bd-table-scroll{padding:0 14px 14px}
 @media(max-width:860px){.bd-computer-directory td[data-label="Last seen"]{white-space:normal}.bd-computer-directory td:last-child .btn-sm{padding:10px 14px;min-height:40px}}
 @media(max-width:600px){.bd-computer-tools{align-items:stretch}.bd-computer-search{max-width:none;flex-basis:100%}.bd-computer-search input{font-size:16px}.bd-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.bd-tiles>.mp-stat:first-child{grid-column:1/-1}.bd-computer-directory :is(a,input){scroll-margin-top:150px}#client-installation[data-bd-panel-src]:is([aria-busy=true],:not(:has(>button))){min-height:540px}}
+/* Threats. Names and commands are an attacker's text and can be very long: they wrap and never widen the page. */
+.bd-threats :is(td,.bd-device-name){overflow-wrap:anywhere}
+.bd-threats td[data-label="Last change"]{color:var(--slate)}
+@media(max-width:860px){.bd-threats tr{grid-template-columns:auto minmax(0,1fr);column-gap:20px}.bd-threats td{grid-column:1/-1}.bd-threats td[data-label="Blocked"]{grid-column:1}.bd-threats td[data-label="Status"]{grid-column:2}.bd-threats td:first-child small{display:inline;margin:0 0 0 8px}.bd-threats .tag{white-space:normal}}
+.bd-computer-directory .bd-row-threats{display:inline-block;margin-top:6px;font-size:13px;font-weight:600}
+#bd-threat{padding:20px;overflow-wrap:anywhere}
+#bd-threat h2{font-size:19px;line-height:1.35;font-weight:650;margin:0}
+#bd-threat>*+h2{margin-top:16px}
+#bd-threat h3{font-size:16px;font-weight:650;margin:28px 0 6px}
+#bd-threat>.bd-help{margin:10px 0 0}
+#bd-threat>.bd-notice{margin:16px 0 0}
+#bd-threat>.bd-notice:first-child{margin-top:0}
+@media(min-width:601px){#bd-threat .bd-facts>div{display:grid;grid-template-columns:180px minmax(0,1fr)}#bd-threat .bd-facts dd{text-align:left}}
+#bd-threat>:is(.btn-ghost,noscript){margin-top:12px}
+.bd-story{font-size:14px;line-height:1.6;max-width:80ch}
+.bd-unfold,.bd-found{list-style:none;margin:12px 0 0;padding:0}
+.bd-node{--bd-step:26px;margin:0 0 10px;padding:12px 14px;border:1px solid var(--line);border-left:3px solid var(--line-strong);border-radius:8px;background:var(--surface);font-size:14px}
+.bd-depth-1{margin-left:var(--bd-step)}
+.bd-depth-2{margin-left:calc(var(--bd-step)*2)}
+.bd-depth-3{margin-left:calc(var(--bd-step)*3)}
+.bd-depth-4{margin-left:calc(var(--bd-step)*4)}
+.bd-depth-5{margin-left:calc(var(--bd-step)*5)}
+.bd-depth-6{margin-left:calc(var(--bd-step)*6)}
+.bd-node-head{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin:0}
+.bd-node-head strong{min-width:0;font-weight:650}
+.bd-node-head :is(small,.bd-node-kind),.bd-found small{color:var(--slate);font-size:12px}
+.bd-node-head small{margin-left:auto}
+.bd-command-box{display:flex;align-items:flex-start;gap:8px;margin-top:10px}
+.bd-command{flex:1;min-width:0;max-height:240px;overflow:auto;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);font-size:12.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.bd-command code{padding:0;background:none;font-size:inherit}
+.bd-command-box .btn-sm{flex:none}
+.bd-node dl{display:grid;gap:4px;margin:10px 0 0;font-size:13px}
+.bd-node dl>div{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px}
+.bd-node dt{color:var(--slate)}
+.bd-node dd{margin:0}
+.bd-found li{padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.bd-found li:last-child{border-bottom:0}
+.bd-found small{display:block;margin-top:3px}
+@media(max-width:600px){#bd-threat{padding:16px}.bd-node{--bd-step:8px;padding:12px}.bd-node-head small{margin-left:0;flex-basis:100%}.bd-command-box{flex-direction:column}.bd-command{width:100%;box-sizing:border-box}.bd-node dl>div{grid-template-columns:minmax(0,1fr);gap:0}}

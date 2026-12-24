@@ -628,6 +628,7 @@ foreach ([
     'cpu_pct' => 'Processor use too high', 'disk_pct:C:' => 'Disk C: almost full', 'disk_free_gb:D:' => 'Disk D: low on free space', 'offline' => 'Computer offline',
     'patch_reboot' => 'Restart needed to finish updates', 'svc_running:Spooler' => 'Service stopped: Spooler', 'svc_running' => 'A watched service stopped',
     'av_rtp_enabled' => 'Antivirus real-time protection off', 'custom_backup_age:nas' => 'Custom check: backup age nas', 'brand_new_rule' => 'Brand new rule',
+    'bitdefender_threat' => 'Threat found by Bitdefender',
 ] as $key => $name) {
     words_check(cr_rule_name($key) === $name, "Alert name for $key: " . cr_rule_name($key));
 }

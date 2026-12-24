@@ -129,7 +129,7 @@ $job = file_get_contents(__DIR__ . '/../cron/bitdefender_status_refresh.php');
 core_test_put("$app/cron/bitdefender_status_refresh.php", $job);
 [$exit, $said] = $run();
 ft_same(0, $exit, 'the job ends well: ' . $said);
-ft_check(preg_match('/^Bitdefender status: software=1 saved=\d+ failed=1 skipped=0 calls=\d+ left=0 failed_tenants=0\n$/D', $said) === 1, 'and says what it did: ' . $said);
+ft_check(preg_match('/^Bitdefender status: software=1 saved=\d+ failed=1 skipped=0 calls=\d+ left=0 incidents=0 failed_tenants=0\n$/D', $said) === 1, 'and says what it did: ' . $said);
 $log = $asked();
 sort($log);
 ft_same(['GET customer-companies', 'GET endpoints', 'GET status-computers', 'GET summary'], $log, 'each question once, all of them reads');
@@ -167,10 +167,23 @@ foreach ([0 => ['8west', 'two'], 300 => ['two', '8west'], 599 => ['two', '8west'
     $said = $run()[1];
     ft_same($order, array_values(array_unique(file("$app/tenants.log", FILE_IGNORE_NEW_LINES))), "after $at seconds: who is asked first ($said)");
 }
+// The alerts for threats break for the tenant that comes first.
+$path = "$app/lib/bitdefender_threat_alerts.php";
+$sweep = file_get_contents($path);
+core_test_put($path, str_replace('function mp_bd_threat_alerts_sweep(', "function mp_bd_threat_alerts_sweep(PDO \$pdo, mixed ...\$any): array { file_put_contents(__DIR__ . '/../swept.log', tenant_require() . \"\\n\", FILE_APPEND);
+    if (tenant_require() === 1) throw new LogicException('private'); return unused_mp_bd_threat_alerts_sweep(\$pdo, ...\$any); }\nfunction unused_mp_bd_threat_alerts_sweep(", $sweep, $count));
+ft_same(1, $count, 'the alerts break');
+core_test_put("$app/cron/bitdefender_status_refresh.php", str_replace('time()', '0', $job));
+$pdo->exec('DELETE FROM bitdefender_saved_status');
+[$exit, $said] = $run();
+ft_same([1, ['1', '2']], [$exit, file("$app/swept.log", FILE_IGNORE_NEW_LINES)], "the other tenant still gets its turn: $said");
+ft_check(str_contains($said, ' failed_tenants=1') && !str_contains($said, 'private'), "and the job says so: $said");
+ft_same(['1', '2'], array_map('strval', $pdo->query('SELECT DISTINCT tenant_id FROM bitdefender_saved_status WHERE checked_at IS NOT NULL ORDER BY tenant_id')->fetchAll(PDO::FETCH_COLUMN)), 'what both tenants asked is saved');
+core_test_put($path, $sweep);
 core_test_put("$app/cron/bitdefender_status_refresh.php", $job);
 $settings['security_gateway']['tenant_slugs'] = ['gone'];
 core_test_put("$app/config/config.php", '<?php return ' . var_export($settings, true) . ';');
-ft_same([0, "Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 failed_tenants=0\n"], $run(), 'nothing to ask for anyone is no problem');
+ft_same([0, "Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 incidents=0 failed_tenants=0\n"], $run(), 'nothing to ask for anyone is no problem');
 core_test_put("$app/config/config.php", $own);
 $asked();
 

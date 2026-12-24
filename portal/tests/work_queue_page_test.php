@@ -24,7 +24,11 @@ foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore', 
 $written = ['public/work_queue.php', 'lib/work_queue.php', 'lib/operator_language.php', 'lib/activity_events.php', 'lib/alert_ignore.php', 'lib/freshness.php', 'lib/suite_preferences.php',
     'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/patch.php', 'lib/westy_workflow.php', 'lib/westy_alert_queue.php', 'lib/ai.php', 'run.php',
     'public/westy.php','lib/westy_intake_notice.php','lib/westy_stop.php','lib/westy_hub.php','lib/westy_desk_findings.php',
-    'lib/auth.php', 'public/attention_action.php', 'lib/alerts.php', 'public/agent.php'];
+    'lib/auth.php', 'public/attention_action.php', 'lib/alerts.php', 'public/agent.php', 'lib/bitdefender_threat_alerts.php'];
+file_put_contents($root . '/lib/bitdefender_threat_alerts.php', <<<'PHP'
+<?php
+function mp_bd_threat_alert_notes(PDO $p, array $raw): array { return [['text' => 'Two <threats> need a look.', 'href' => 'bitdefender.php?tab=threats&client_id=1']]; }
+PHP);
 file_put_contents($root . '/lib/auth.php', "<?php require_once __DIR__ . '/render.php';");
 foreach(['westy_runbook_queue','westy_opportunities_render','westy_feedback','westy_feedback_render','westy_help_health','westy_help_health_render','native_management',
     'agent_modules','jobs','job_dispatch','update_policy_view','winget','scripts','tools','isolation','rustdesk','lan','bitdefender_deploy_panel'] as $edge){
@@ -58,6 +62,7 @@ require_once __DIR__.'/tenancy.php';
 require_once __DIR__.'/alert_ignore.php';
 require_once __DIR__.'/alerts.php';
 const MP_ASSET_VER = 'synthetic';
+function cfg(string $key, mixed $default = null): mixed { return $GLOBALS['test_cfg'][$key] ?? $default; }
 function enforce_https(): void {}
 function require_login(): array { return $GLOBALS['test_user']; }
 function tools_enabled(): bool { return false; }
@@ -141,7 +146,7 @@ file_put_contents($root . '/run.php', <<<'PHP'
 $input = json_decode(stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);   // stdin: a long fixture does not fit a command line
 $GLOBALS['test_user'] = $input['user'] + ['id' => 1, 'username' => 'synthetic'];
 $GLOBALS['test_sql'] = $input['sql']; $GLOBALS['test_alerts'] = $input['alerts']; $GLOBALS['test_westy'] = $input['westy'];
-$GLOBALS['test_patch'] = null; $GLOBALS['test_network'] = $input['network'];
+$GLOBALS['test_patch'] = null; $GLOBALS['test_network'] = $input['network']; $GLOBALS['test_cfg'] = $input['cfg'];
 if (is_array($input['patch'])) { $GLOBALS['test_patch'] = []; foreach ($input['patch'] as $id => $row) $GLOBALS['test_patch'][(int)$id] = $row; }
 $_SESSION = []; $_GET = $input['get']; $_POST = $input['post'] ?? [];
 $_SERVER['REQUEST_METHOD'] = $input['post'] === null ? 'GET' : 'POST';
@@ -166,8 +171,8 @@ register_shutdown_function(static function ()use($started): void { echo "\n__TES
 if ($input['post'] !== null) { require __DIR__ . '/public/attention_action.php'; return; }
 require __DIR__ . ($input['overview']?'/public/westy.php':'/public/work_queue.php');
 PHP);
-$run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool|string $westy = false, array $get = [], array $network = [],bool $overview=false, ?array $post=null) use ($root): array {
-    $input = json_encode(compact('user', 'sql', 'alerts', 'patch', 'westy', 'get', 'network','overview','post'), JSON_THROW_ON_ERROR);
+$run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool|string $westy = false, array $get = [], array $network = [],bool $overview=false, ?array $post=null, array $cfg=[]) use ($root): array {
+    $input = json_encode(compact('user', 'sql', 'alerts', 'patch', 'westy', 'get', 'network','overview','post','cfg'), JSON_THROW_ON_ERROR);
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -264,6 +269,19 @@ foreach([false,true] as $overview){
         &&(!$overview||$viewer['status']===403),"$page keeps intake notices within the admin and tech roles");
     if(!$overview)queue_check(str_contains($html,'Westy is paused for this client.'),'staff selection shows the client Stop sentence');
 }
+
+// A threat Bitdefender found: its row leads to the threat, it cannot be ticked for Westy, and what cannot be an alert has its line.
+$threat = array_replace($alerts[0], ['id' => 102, 'rule_key' => 'bitdefender_threat:1:00000001:inc_' . str_repeat('a', 32), 'metric_key' => 'bitdefender_threat', 'instance' => 'inc_' . str_repeat('a', 32),
+    'message' => 'Bitdefender found a threat on this computer. Severity High, not blocked. Incident 7 in GravityZone.']);
+$on = ['security_gateway' => ['incident_alerts_since' => '2026-12-24T18:00:00Z']];
+$seen = $run($tech, $sql, [$threat, $alerts[1]], [], true, cfg: $on)['html'];
+queue_check(substr_count($seen, 'href="bitdefender_threat.php?client_id=1&amp;incident=inc_' . str_repeat('a', 32) . '"') === 2, 'title and Review of a threat lead to its page');
+queue_check(substr_count($seen, 'class="westy-alert-select"') === 1 && !str_contains($seen, 'class="westy-alert-select" value="102"'), 'a threat cannot be ticked for a Westy queue');
+queue_check(str_contains($seen, '<p>Two &lt;threats&gt; need a look.</p>') && str_contains($seen, 'href="bitdefender.php?tab=threats&amp;client_id=1">Show threats</a>'), 'the lines about other threats lead to the Threats tab');
+queue_check(!str_contains($run($tech, $sql, $alerts, [], cfg: $on, get: ['view' => 'history'])['html'], 'need a look.</p>'), 'they stand with the current work only');
+queue_check(!str_contains($run($tech, $sql, $alerts, [])['html'], 'Two &lt;threats'), 'and nowhere while alerts for threats are off');
+$viewer = $run(['tenant_id' => 1, 'role' => 'viewer'], $sql, [$threat], [], cfg: $on)['html'];
+queue_check(!str_contains($viewer, 'bitdefender_threat.php') && !str_contains($viewer, 'bitdefender.php') && str_contains($viewer, 'Incident 7 in GravityZone.'), 'someone who may not open the Protection pages gets no link to them');
 
 // ── Checks ──
 // A technician in workspace 1, Westy queue not set up: five things, most urgent first.

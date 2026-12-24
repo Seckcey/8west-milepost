@@ -5,7 +5,7 @@ require_once __DIR__ . '/security_gateway.php';
 
 // The list of computers is the landing view. The keys are the URLs other pages link to: they do not change.
 const MP_BD_WORKSPACE_TABS = [
-    'computers' => 'Computers', 'products' => 'Packages',
+    'computers' => 'Computers', 'threats' => 'Threats', 'products' => 'Packages',
     'deployments' => 'Install history', 'billing' => 'Licenses', 'setup' => 'Client setup',
 ];
 
@@ -22,19 +22,19 @@ function mp_bd_workspace_query(array $query): ?array
 {
     $tab = $query['tab'] ?? 'computers';
     if (!is_string($tab) || !isset(MP_BD_WORKSPACE_TABS[$tab])) return null;
-    $list = $tab === 'computers' && !isset($query['agent_id']) ? ['state', 'q', 'page'] : [];
+    $list = $tab === 'threats' || ($tab === 'computers' && !isset($query['agent_id'])) ? ['state', 'q', 'page'] : [];
     if (array_diff(array_keys($query), ['client_id', 'tab', 'agent_id', 'fragment', ...$list]) !== []) return null;
     $value = $query['client_id'] ?? '0';
     if (!is_string($value) || preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', $value) !== 1) return null;
     $out = ['tab' => $tab, 'client_id' => (int)$value];
     if (isset($query['agent_id'])) {
-        if ($tab !== 'computers' || (int)$value <= 0 || !is_string($query['agent_id'])
+        if (!in_array($tab, ['computers', 'threats'], true) || (int)$value <= 0 || !is_string($query['agent_id'])
             || preg_match('/^[1-9][0-9]{0,9}$/D', $query['agent_id']) !== 1) return null;
         $out['agent_id'] = (int)$query['agent_id'];
     }
     if (isset($query['fragment'])) {
         // Install history is Milepost's own data: it has no saved answers that could get newer.
-        if ($query['fragment'] !== $tab || $tab === 'deployments' || isset($query['agent_id'])) return null;
+        if ($query['fragment'] !== $tab || $tab === 'deployments' || ($tab === 'computers' && isset($query['agent_id']))) return null;
         $out['fragment'] = $tab;
     }
     return $out;
@@ -101,6 +101,26 @@ function mp_bd_workspace_links(array $endpoints, array $links, array $agents, in
         $result[] = $endpoint;
     }
     return $result;
+}
+
+/**
+ * On whose computer a threat is: the records on this client's list that belong to one of its computers for certain, by a
+ * finished installation or an answer from staff. A shared name alone says nothing here, unlike in mp_bd_saved_links().
+ * A computer can have several: Bitdefender keeps the earlier record after a new installation, and a threat on that one
+ * was on this computer too.
+ *
+ * @return array<string,int> endpoint_ref => the computer
+ */
+function mp_bd_threat_links(array $endpoints, array $installations, array $decisions, array $agents, int $tenant): array
+{
+    $claims = array_fill_keys(array_column($endpoints, 'endpoint_ref'), []);
+    foreach (bd_deploy_links_from($installations, $decisions, null) as $link) {
+        if ($link['proven'] && isset($claims[$link['endpoint_ref']])) $claims[$link['endpoint_ref']][$link['agent_id']] = true;
+    }
+    $own = array_column(array_filter($agents, static fn(array $agent): bool => (int)$agent['tenant_id'] === $tenant && (int)$agent['is_archived'] === 0), 'id', 'id');
+    $links = [];
+    foreach ($claims as $ref => $by) if (count($by) === 1 && isset($own[key($by)])) $links[$ref] = key($by);
+    return $links;
 }
 
 function mp_bd_workspace_protection_text(array $endpoint): string

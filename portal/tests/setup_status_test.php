@@ -318,7 +318,7 @@ foreach (['', 'support.8westit.com', '//support.8westit.com', 'ftp://support.8we
 foreach (['palette_data.php', 'deploy.php', '', '*', 'setup_status.php?x', '/setup_status.php', '../setup_status.php', "setup_status.php; script-src *", 'SETUP_STATUS.PHP'] as $i => $file) {
     status_check("a file that is not on the short list ($i) is never named", $src($file, 'https://support.8westit.com', 'support.8westit.com') === '');
 }
-status_check('only the setup-status, script-run and Bitdefender review addresses may be named', MP_SENSITIVE_POLL_ENDPOINTS === ['setup_status.php', 'api/script_runs.php', 'bitdefender_review.php']);
+status_check('only the setup-status, script-run and Bitdefender review and threat addresses may be named', MP_SENSITIVE_POLL_ENDPOINTS === ['setup_status.php', 'api/script_runs.php', 'bitdefender_review.php', 'bitdefender_threat.php']);
 status_check('script runs name only their own API', $src('api/script_runs.php', 'https://support.8westit.com', 'support.8westit.com') === 'https://support.8westit.com/api/script_runs.php');
 status_check('script-run API keeps the configured subdirectory', $src('api/script_runs.php', 'https://portal.example.test:8443/milepost', 'portal.example.test:8443') === 'https://portal.example.test:8443/milepost/api/script_runs.php');
 status_check('script-run API works on the gallery origin', $src('api/script_runs.php', 'http://127.0.0.1:18984', '127.0.0.1:18984', false) === 'http://127.0.0.1:18984/api/script_runs.php');

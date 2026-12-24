@@ -21,7 +21,8 @@
     // The computer page has one panel, the Protection page another. Each comes from its own address and names itself.
     const kind = card.dataset.bdPanel || 'bitdefender-panel';
     const status = card.querySelector('[aria-live]');
-    const checking = status.textContent;
+    // The page of a threat keeps the words here: without a script nobody is asking.
+    const checking = status.dataset.bdChecking || status.textContent;
     const tag = document.createElement('span');
     tag.className = 'tag';
     tag.textContent = "Can't tell";
