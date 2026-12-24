@@ -35,6 +35,9 @@ function mp_operator_alert_language(array $alert): array
     } elseif ($metric === 'custom_print_jobs_stuck') {
         $title = 'Print jobs stuck';
         $summary = 'The scheduled check found print jobs still showing an error or waiting for deletion.';
+    } elseif ($metric === 'bitdefender_threat') {
+        if ($message === '') $title = 'Bitdefender found a threat';
+        $summary = 'Open the threat to see what happened and what Bitdefender did about it.';
     } elseif ($metric === 'offline') {
         $title = 'This computer has not checked in';
         $summary = 'It may be turned off or disconnected. Check with the person using it before troubleshooting.';
@@ -65,6 +68,16 @@ function mp_operator_alert_language(array $alert): array
     }
 
     return ['title' => $title, 'summary' => $summary, 'technical_detail' => $technical, 'review_label' => 'Review alert'];
+}
+
+/**
+ * PURE: the page about what an alert found, when it has one beside the computer's. Admins and technicians may open it.
+ * A threat stays with the client it was found for (its rule key has the number), also when its computer moved since.
+ */
+function mp_operator_alert_page(array $alert): ?string
+{
+    if (($alert['metric_key'] ?? '') !== 'bitdefender_threat' || !preg_match('/^bitdefender_threat:([1-9][0-9]*):(.+)$/D', (string)($alert['rule_key'] ?? ''), $found)) return null;
+    return 'bitdefender_threat.php?' . http_build_query(['client_id' => (int)$found[1], 'incident' => $found[2]]);
 }
 
 /** PURE: strict UTC age. Unknown or future dates stay unknown rather than appearing freshly checked. */

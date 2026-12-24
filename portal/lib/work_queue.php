@@ -124,8 +124,8 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
         $sev  = mp_event_alert_sev($al['severity'] ?? '');   // the shared event-model whitelist
         $copy = mp_operator_alert_language($al);
         $aid   = (int)($al['agent_id'] ?? 0);
-        // Deep-link to the device Timeline tab, where this device's alert events are shown in context.
-        $item = $mk('alert', $sev, $copy['title'], $copy['summary'], $aid, (string)($al['opened_at'] ?? ''), 'agent.php?id=' . $aid . '&tab=timeline', $status);
+        // Deep-link to the device Timeline tab, where this device's alert events are shown in context, unless the page gave the alert's own.
+        $item = $mk('alert', $sev, $copy['title'], $copy['summary'], $aid, (string)($al['opened_at'] ?? ''), $al['page'] ?? 'agent.php?id=' . $aid . '&tab=timeline', $status);
         $item['alert_id'] = (int)($al['id'] ?? 0);
         $item['technical_detail'] = $copy['technical_detail'];
         $item['search'] .= ' ' . strtolower($copy['technical_detail']);

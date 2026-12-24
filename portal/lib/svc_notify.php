@@ -181,6 +181,8 @@ function svc_build_payload(array $row, string $event, array $triage = []): ?arra
             'message'    => (string)($row['message'] ?? ''),
         ],
     ];
+    // The helpdesk makes the ticket's subject from the rule key. The key of a threat is a reference nobody can read.
+    if ($payload['alert']['metric_key'] === 'bitdefender_threat') $payload['alert'] = array_replace($payload['alert'], ['rule_key' => 'bitdefender_threat', 'instance' => '']);
     if ($event === 'opened' && $payload['alert']['rule_key'] === 'offline' && $triage !== []) {
         $payload['alert']['triage'] = $triage;
     }

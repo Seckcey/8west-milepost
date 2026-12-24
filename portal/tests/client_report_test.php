@@ -98,6 +98,9 @@ foreach (['r1', 'r2', 'r3', 'r4', 'r5', 'r6'] as $i => $rk) {
 }
 $r = mp_client_report($CLIENT, $agents, $many, [], [], ['now' => $NOW, 'days' => 30]);
 t('D8: top_rules capped at 5', count($r['alerts']['top_rules']) === 5);
+$found = array_map(static fn(int $n): array => ['agent_id' => 1, 'severity' => 'warning', 'status' => 'open', 'rule_key' => "bitdefender_threat:1:inc_$n", 'opened_at' => '2025-06-01 00:00:00', 'resolved_at' => null], [1, 2]);
+t('D9: threats count as one kind of alert, not one each',
+    mp_client_report($CLIENT, [ag(1, true)], $found, [], [], ['now' => $NOW, 'days' => 30])['alerts']['top_rules'] === [['rule_key' => 'bitdefender_threat', 'count' => 2]]);
 
 /* ── E. Patch: aggregation, honest nulls, off posture. ──────────────────────────────────────── */
 $patchMap = [

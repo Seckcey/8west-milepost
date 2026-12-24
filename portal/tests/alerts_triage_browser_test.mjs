@@ -385,6 +385,15 @@ try {
       }
     }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling');
+    await page.route('**/alerts_data.php?*', async (route) => {           // test: what one alert found has a page of its own
+      const real = await route.fetch(); const data = await real.json();
+      data.alerts[0].page_url = 'bitdefender_threat.php?client_id=1&incident=inc_1';
+      await route.fulfill({ response: real, json: data });
+    });
+    await page.locator('[data-status="all"]').click();
+    await page.locator('.alert-review-title a').first().waitFor();
+    assert.deepEqual(await page.locator('.alert-review-title a').evaluateAll((all) => all.map((a) => a.getAttribute('href'))), ['bitdefender_threat.php?client_id=1&incident=inc_1'], 'its title leads there');
+    await page.unroute('**/alerts_data.php?*');
     const beforeFailure = await rows.count();
     await page.route('**/alerts_data.php?*', (route) => route.fulfill({ status: 503, body: 'unavailable' }));
     await page.locator('[data-status="all"]').click();

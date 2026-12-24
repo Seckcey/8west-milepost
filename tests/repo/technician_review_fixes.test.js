@@ -384,7 +384,7 @@ test('Open alerts on this computer: the block, its words, and one vocabulary for
   for (const [name, page] of [['the computer page', workspace], ['the Mac and Linux page', nativePage]]) {
     assert.match(page, /data-open-alerts[^>]* data-agent-id="<\?= \$id \?>" data-csrf="<\?= e\(\$csrf\) \?>" hidden>/, name + ' has the block, hidden while empty');
     assert.ok(page.includes('Open alerts on this computer') && page.includes(NOTE), name + ' says what the block is and what resolving does');
-    assert.ok(page.includes('assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer'), name + ' loads the script with its own version suffix');
+    assert.ok(page.includes('assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa4" defer'), name + ' loads the script with its own version suffix');
   }
   assert.ok(workspace.indexOf('data-open-alerts') > 0 && workspace.indexOf('data-open-alerts') < workspace.indexOf('mp_computer_activity_feed((int)$id);'), 'above the history on the computer page');
   assert.ok(nativePage.indexOf('data-open-alerts') < nativePage.indexOf('<h2 data-oa-after tabindex="-1">Activity</h2>'), 'above the activity list on the Mac and Linux page');

@@ -293,7 +293,7 @@ function render_agent_workspace(array $ctx): void
 <footer class="ep-footer"><span><?= trim((string)($ctx['agentVersion'] ?? '')) !== '' ? 'Milepost agent ' . e((string)$ctx['agentVersion']) : 'Milepost agent version not reported yet' ?></span></footer>
 </div>
 <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep3" defer></script>
-<script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer></script>
+<script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa4" defer></script>
 <?php // Not deferred: the script below tells its times with this file's clock as the page loads. ?>
 <script src="assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca2"></script>
 <?php // Not deferred either: the script below wires its result panel with this file as the page loads. ?>

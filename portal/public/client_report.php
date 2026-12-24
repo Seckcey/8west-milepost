@@ -146,6 +146,7 @@ function cr_rule_name(string $key): string
     if ($metric === 'custom_restart_overdue_days') return 'Restart overdue';
     if ($metric === 'custom_component_cleanup_due') return 'System drive cleanup due';
     if ($metric === 'custom_print_jobs_stuck') return 'Print jobs stuck';
+    if ($metric === 'bitdefender_threat') return 'Threat found by Bitdefender';
     if (preg_match('/^custom_(.+)$/', $metric, $m) === 1) return 'Custom check: ' . str_replace('_', ' ', $m[1]) . $on;
     // Anything else: the name the Alerts page already uses for this measure, when it has one.
     if (function_exists('alert_metric_label') && ($shared = alert_metric_label($metric, $what)) !== trim($metric . ' ' . $what)) return $shared;

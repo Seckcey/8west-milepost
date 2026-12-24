@@ -54,8 +54,8 @@ test('saved status is only for showing: installation, claim, link and recovery c
     .map(file => `${folder}/${String(file).replace(/\\/g, '/')}`)).filter(file => file.endsWith('.php') && saved.test(code(read(file))));
   assert.deepEqual(files.sort(), ['cron/bitdefender_status_refresh.php', 'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_refresh.php',
     'lib/bitdefender_saved_software.php', 'lib/bitdefender_saved_status.php', 'lib/bitdefender_saved_view.php', 'lib/bitdefender_setup_actions.php',
-    'lib/bitdefender_threats.php', 'lib/bitdefender_workspace_view.php', 'lib/tenancy.php', 'public/bitdefender.php', 'public/bitdefender_provision.php', 'public/bitdefender_refresh.php',
-    'public/bitdefender_threat.php']);
+    'lib/bitdefender_threat_alerts.php', 'lib/bitdefender_threats.php', 'lib/bitdefender_workspace_view.php', 'lib/tenancy.php', 'public/bitdefender.php', 'public/bitdefender_provision.php',
+    'public/bitdefender_refresh.php', 'public/bitdefender_threat.php']);
   assert.doesNotMatch(post, saved, 'nothing submitted is decided from it');
   // After a change these two only ask again, or forget the answers about a client that has a new company.
   for (const file of ['lib/bitdefender_setup_actions.php', 'public/bitdefender_provision.php']) {

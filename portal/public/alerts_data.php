@@ -48,6 +48,7 @@ foreach (alerts_list($status, 300, false, $agentFilter, $clientFilter) as $r) {
         'resource_kind' => 'agent',
         'resource_id' => (int)$r['agent_id'],
         'resource_url' => 'agent.php?id=' . (int)$r['agent_id'],
+        'page_url'    => mp_operator_alert_page($r),   // what the alert found, when that has a page of its own
         'ack_action'  => 'ack',
         'can_resolve' => true,
         'device'      => $device,

@@ -651,6 +651,15 @@ is not asked for incidents. While it is on, each run asks at most 8 clients for 
 longest overdue first, because Bitdefender gives one such list about every 15 seconds for the whole
 key. With more than 8 connected clients the lists are therefore read in turn over several runs.
 
+**Alerts for threats** have one setting, `security_gateway.incident_alerts_since`, a time such as
+`2026-12-24T18:00:00Z`. It is the switch and the start in one: only incidents that Bitdefender created
+at or after it can get an alert, so switching on does not send one for every old threat. Empty or not
+a time means no alerts. It needs `customer_incidents_enabled` and the alerts engine. The background
+status check opens and closes them from the saved lists. An incident gets at most one alert
+on a computer, and only on one that is proven to have the record; only a current list closes one.
+To stop new ones, empty the setting; close the open ones on the Alerts page, because nothing closes
+them by itself while the setting is empty.
+
 To roll back the portal by hand:
 
 1. Switch off `security_gateway.customer_companies_enabled` and `security_gateway.deploy_enabled`.

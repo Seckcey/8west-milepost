@@ -451,7 +451,9 @@ mp_page_head('Alerts', [
       if (clientName) dev.appendChild(el('span', 'alert-client-name muted small', clientName.name));
       tr.appendChild(dev);
       const problem = el('td', 'alert-c-problem');
-      problem.appendChild(el('div', 'alert-review-title', a.display_title || a.message || 'A monitoring rule needs review'));
+      const title = el('div', 'alert-review-title', a.page_url ? null : (a.display_title || a.message || 'A monitoring rule needs review'));
+      if (a.page_url) { const page = el('a', null, a.display_title || a.message); page.href = a.page_url; title.appendChild(page); }
+      problem.appendChild(title);
       if (a.display_summary) problem.appendChild(el('p', 'alert-review-summary', a.display_summary));
       const technical = el('details', 'attention-technical');
       technical.appendChild(el('summary', null, 'Technical details'));
