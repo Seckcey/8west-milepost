@@ -61,8 +61,8 @@ if ($method === 'POST') {
         if ($notice === null) {
             $answer = mp_bd_action_ask(db(), $slug, $raw, $user, ['kind' => $kind, 'client' => ['id' => (int)$agent['client_id'], 'suite_customer_id' => $agent['suite_customer_id']],
                 'agent_id' => $agentId, 'subject' => mp_bd_isolation_name($agent), 'target_ref' => $record['ref'], 'form' => $_POST['form'], 'request' => ['computer_name' => $read['data']['computer']['name']]]);
-            // What came of a saved request is on the page itself.
-            $notice = $answer['row'] === null ? $answer['text'] : null;
+            // What came of a saved request is on the page itself, except when the same form was sent before.
+            $notice = $answer['row'] === null || ($answer['again'] ?? false) ? $answer['text'] : null;
         }
     }
     bd_session_reopen(db(), $user, ['admin']);
@@ -72,7 +72,7 @@ if ($method === 'POST') {
 }
 
 // A request for the record it was linked to before says nothing about this one.
-$row = mp_bd_action_latest(db(), $agentId, MP_BD_ISOLATION_KINDS, $record['ref']);
+$row = $record['ref'] === null ? null : mp_bd_action_latest(db(), $agentId, MP_BD_ISOLATION_KINDS, $record['ref']);
 $csrf = csrf_token();
 $control = $refusal = null;
 if ($live && $record['ref'] !== null) {

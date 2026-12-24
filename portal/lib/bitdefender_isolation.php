@@ -37,16 +37,16 @@ function mp_bd_isolation_name(array $agent): string
  * answer from staff, never by name alone. That only finds the record: the page then shows what Bitdefender says about it now,
  * and the Gateway refuses when it is not this client's or has another name than the person saw.
  *
- * @return array{ref:?string,why:string}
+ * @return array{ref:?string,why:string,linked:?list<string>} linked: every record that is this computer by now, null when Milepost has no list to tell from
  */
 function mp_bd_isolation_record(PDO $pdo, string $slug, array $raw, array $agent): array
 {
     $client = (int)$agent['client_id'];
-    if (!mp_bd_customer_uuid_valid($agent['suite_customer_id'])) return ['ref' => null, 'why' => MP_BD_ACTION_REASONS['not_mapped']];
+    if (!mp_bd_customer_uuid_valid($agent['suite_customer_id'])) return ['ref' => null, 'why' => MP_BD_ACTION_REASONS['not_mapped'], 'linked' => null];
     $answers = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), [$client], ['computers']);
     $saved = $answers[$client]['computers'] ?? null;
     if (!mp_bd_saved_usable($saved) || $saved['payload'] === null) {
-        return ['ref' => null, 'why' => "Milepost has no current list of this client's computers at Bitdefender. It asks every few minutes. Until then, use GravityZone."];
+        return ['ref' => null, 'why' => "Milepost has no current list of this client's computers at Bitdefender. It asks every few minutes. Until then, use GravityZone.", 'linked' => null];
     }
     $mine = array_keys(array_filter(mp_bd_threat_computers($pdo, $answers, $client)[$client] ?? [], static fn(array $computer): bool => (int)$computer['id'] === (int)$agent['id']));
     // After a new installation Bitdefender keeps the earlier record. The one that was seen last is the computer.
@@ -54,20 +54,34 @@ function mp_bd_isolation_record(PDO $pdo, string $slug, array $raw, array $agent
     foreach ($saved['payload'] as $record) if (in_array($record['endpoint_ref'], $mine, true)) $seen[$record['endpoint_ref']] = (int)strtotime((string)($record['last_seen_at'] ?? ''));
     arsort($seen);
     $times = array_values($seen);
-    return match (true) {
+    $linked = array_map('strval', array_keys($seen));
+    return ['linked' => $linked] + match (true) {
         $seen === [] => ['ref' => null, 'why' => 'Milepost does not know which record at Bitdefender is this computer. Link it on its page first, or use GravityZone.'],
         count($seen) > 1 && $times[0] === $times[1] => ['ref' => null, 'why' => 'Bitdefender has more than one record of this computer, and Milepost can not tell which one is current. Use GravityZone.'],
         default => ['ref' => (string)array_key_first($seen), 'why' => ''],
     };
 }
 
-/** The record it has right now, or null when Milepost can't tell. */
-function mp_bd_isolation_ref(PDO $pdo, int $agentId): ?string
+/** mp_bd_isolation_record() for a computer by its number, or null when this is switched off or there is no such computer. */
+function mp_bd_isolation_now(PDO $pdo, int $agentId): ?array
 {
     $raw = cfg('security_gateway', []);
     $slug = (string)bd_deploy_tenant_slug($pdo, tenant_require());
     $agent = is_array($raw) && mp_bd_actions_config($slug, $raw, 'isolation') !== null ? mp_bd_isolation_computer($pdo, (string)$agentId) : null;
-    return $agent === null ? null : mp_bd_isolation_record($pdo, $slug, $raw, $agent)['ref'];
+    return $agent === null ? null : mp_bd_isolation_record($pdo, $slug, $raw, $agent);
+}
+
+/** The record it has right now, or null when Milepost can't tell. */
+function mp_bd_isolation_ref(PDO $pdo, int $agentId): ?string
+{
+    return mp_bd_isolation_now($pdo, $agentId)['ref'] ?? null;
+}
+
+/** Whether a saved request for this record is about this computer. Without a list to tell from it still is; once staff said that the record is not this computer, it is not. */
+function mp_bd_isolation_about(PDO $pdo, int $agentId, string $target): bool
+{
+    $now = mp_bd_isolation_now($pdo, $agentId);
+    return ($now['linked'] ?? null) === null || ($now['ref'] !== null ? $target === $now['ref'] : in_array($target, $now['linked'], true));
 }
 
 /** Bitdefender has taken the last request and is not done with it. */
@@ -122,7 +136,8 @@ function mp_bd_isolation_line(?array $row): string
 /** Milepost's own record of one computer: the last request, and whether it is cut off (mp_bd_cut_off_computers()). */
 function mp_bd_isolation_known(PDO $pdo, int $agentId): array
 {
-    return ['row' => mp_bd_action_latest($pdo, $agentId, MP_BD_ISOLATION_KINDS, mp_bd_isolation_ref($pdo, $agentId)), 'cut' => mp_bd_cut_off_computers($pdo)[$agentId] ?? null];
+    $row = mp_bd_action_latest($pdo, $agentId, MP_BD_ISOLATION_KINDS, mp_bd_isolation_ref($pdo, $agentId));
+    return ['row' => $row !== null && mp_bd_isolation_about($pdo, $agentId, $row['target_ref']) ? $row : null, 'cut' => mp_bd_cut_off_computers($pdo)[$agentId] ?? null];
 }
 
 /** A card with the way in. It asks nobody: the state itself is on the page behind the button. $known: mp_bd_isolation_known() */
@@ -131,7 +146,7 @@ function mp_bd_isolation_card(array $agent, array $known, bool $admin, string $h
     ['row' => $row, 'cut' => $cut] = $known;
     $line = mp_bd_isolation_line($row);
     // The last request may be a reconnect that did not work: it is still cut off.
-    if ($cut !== null && $cut['sure'] && $row['kind'] === 'reconnect') {
+    if ($cut !== null && $cut['sure'] && ($row['kind'] ?? '') === 'reconnect') {
         $line = 'Cut off from the network since ' . mp_bd_workspace_time(gmdate('Y-m-d\TH:i:s\Z', (int)strtotime($cut['since'] . ' UTC'))) . '. ' . $line;
     }
     ?>

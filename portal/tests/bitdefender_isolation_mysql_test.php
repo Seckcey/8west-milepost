@@ -75,7 +75,7 @@ $list([1 => 60]);
 $same(null, $record()['ref'], 'the same name alone is not enough');
 $has($record()['why'], ['does not know which record'], [], 'and the page says why');
 $link(1);
-$same(['ref' => $ep(1), 'why' => ''], $record(), 'linked');
+$same(['linked' => [$ep(1)], 'ref' => $ep(1), 'why' => ''], $record(), 'linked');
 $link(2);
 $list([1 => 9000, 2 => 60]);
 $same($ep(2), $record()['ref'], 'of two records the one last seen');
@@ -180,6 +180,7 @@ $same([['GET receipt', 'GET control'], 'done', null], [$g->asked, ...array_value
 $same([303, 0, 1], [$send(1, $page, ['typed_name' => ''] + $form)[0], count($g->sent), $rows()], 'the same form again, for a computer that is cut off: nothing is sent');
 $g->computers[$ep(1)] = ['isolated' => false];
 $same([303, 0, 1], [$send(1, $page, $form)[0], count($g->sent), $rows()], 'nor after someone reconnected it');
+$has($send(1, $page)[1], ['role="alert">This form was already sent at', 'nothing was sent again'], [], 'and the page says that this was asked before');
 $g->computers[$ep(1)] = ['isolated' => true];
 
 /* ── The change is over, but the computer can't be read ── */
@@ -198,6 +199,14 @@ $same([null, null, []], [...array_values(mp_bd_isolation_known($pdo, 10)), mp_bd
 $has($send(1, 'agent.php?id=10')[1], ['Cut off from the network…'], ['Cut off from the network since', 'Reconnect…'], 'nor on its page');
 $pdo->exec("UPDATE bitdefender_actions SET target_ref = '{$ep(1)}'");
 $same($ep(1), mp_bd_isolation_ref($pdo, 10), 'its record now');
+$knows = static fn(): array => [mp_bd_isolation_ref($pdo, 10), mp_bd_isolation_known($pdo, 10)['row'] !== null, mp_bd_isolation_known($pdo, 10)['cut'] !== null, isset(mp_bd_cut_off_computers($pdo)[10])];
+$same([$ep(1), true, true, true], $knows(), 'its own cut-off');
+$pdo->exec("UPDATE bitdefender_match_decisions SET decision = 'old_record'");
+$same([null, false, false, false], $knows(), 'staff said that it is an old record, and there is no other yet: its cut-off is not this computer\'s');
+$pdo->exec("UPDATE bitdefender_match_decisions SET decision = 'same_computer'");
+$pdo->exec("UPDATE bitdefender_saved_status SET source_hash = REVERSE(source_hash)");
+$same([null, true, true, true], $knows(), 'but without a list to tell from it stays');
+$pdo->exec("UPDATE bitdefender_saved_status SET source_hash = REVERSE(source_hash)");
 $same(null, mp_bd_isolation_ref($pdo, 999), 'no such computer');
 
 /* ── The card ── */

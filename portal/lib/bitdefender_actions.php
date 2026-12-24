@@ -117,7 +117,7 @@ function mp_bd_action_form_valid(mixed $form): bool
  * target_ref (Bitdefender's record or rule, from our own lookup and never from a form), request (what the wire needs beside it), form (mp_bd_action_form(): the
  * form it came with). The same form sent again, from another tab or by reloading, never does it twice: it gets what came of the first.
  *
- * @return array{ok:bool,text:string,row:?array} text is a sentence for the person who asked
+ * @return array{ok:bool,text:string,row:?array,again?:bool} text is a sentence for the person who asked; again: the form was sent before, so this is an answer of then
  */
 function mp_bd_action_ask(PDO $pdo, string $slug, array $raw, array $user, array $spec, ?callable $transport = null): array
 {
@@ -158,7 +158,7 @@ function mp_bd_action_ask(PDO $pdo, string $slug, array $raw, array $user, array
         if ([$row['kind'], $row['target_ref'], (int)$row['agent_id'], $row['request_json']] !== [$spec['kind'], $spec['target_ref'], (int)$spec['agent_id'], $request]) {
             return ['ok' => false, 'text' => 'This form was already used for something else. Nothing was sent. Open the page again.', 'row' => null];
         }
-        return ['ok' => !in_array($row['state'], ['refused', 'failed'], true), 'row' => $row,
+        return ['ok' => !in_array($row['state'], ['refused', 'failed'], true), 'row' => $row, 'again' => true,
             'text' => 'This form was already sent at ' . substr($row['created_at'], 0, 16) . ' UTC, and nothing was sent again. What came of it then: ' . mp_bd_action_text($row)];
     }
     if ($id === 0) return ['ok' => false, 'text' => 'Only an administrator can do this. Nothing was changed.', 'row' => null];
@@ -242,12 +242,20 @@ function mp_bd_action_others(array $request): string
     return $n === 0 ? '' : ($n === 1 ? '1 other company' : "$n other companies");
 }
 
+/** What came of a change that worked. A cut-off that is over is told as something of then: an email about it may be late. */
+function mp_bd_action_done(array $row, string $subject): string
+{
+    return $row['kind'] === 'isolate' && $row['ended_at'] !== null
+        ? "$subject was cut off from the network. It is no longer cut off (known since " . substr($row['ended_at'], 0, 16) . ' UTC).'
+        : sprintf(MP_BD_ACTION_KINDS[$row['kind']]['done'], $subject) . '.';
+}
+
 /** Where one change stands, in one or two sentences. Escape it: the subject comes from a computer or from Bitdefender. */
 function mp_bd_action_text(array $row): string
 {
     $kind = MP_BD_ACTION_KINDS[$row['kind']];
     return match ($row['state']) {
-        'done' => $row['reason'] === MP_BD_ACTION_ALREADY ? $row['subject'] . ' was already excluded for these clients. Nothing was changed.' : sprintf($kind['done'], $row['subject']) . '.',
+        'done' => $row['reason'] === MP_BD_ACTION_ALREADY ? $row['subject'] . ' was already excluded for these clients. Nothing was changed.' : mp_bd_action_done($row, $row['subject']),
         // It takes a name only once, so a rule it did not list yet makes it refuse the next one.
         'refused', 'failed' => $kind['label'] . ': not done. ' . ($row['kind'] === 'exclusion_add' && $row['reason'] === 'refused_by_bitdefender'
             ? 'Bitdefender refused it. The exclusion may already be there: look at the list again in a few minutes.' : mp_bd_action_reason_text($row['reason'])),
@@ -275,7 +283,7 @@ function mp_bd_action_message(array $row, array $clients, string $baseUrl): arra
     $kind = MP_BD_ACTION_KINDS[$row['kind']];
     // Without news it may be done by now.
     [$first, $mark] = match ($row['state'] === 'running' && $row['reason'] === 'no_lookup' ? 'unknown' : $row['state']) {
-        'done' => [sprintf($kind['done'], mp_bd_action_line($row['subject'])) . '.', ''],
+        'done' => [mp_bd_action_done($row, mp_bd_action_line($row['subject'])), ''],
         'failed' => ['This was not done. ' . mp_bd_action_reason_text($row['reason']), ' (not done)'],
         'running' => ['Bitdefender has taken this, but it is not done yet. The computer may be off. Milepost shows what comes of it.', ' (not done yet)'],
         default => ['Milepost could not confirm whether this was done. Look in Milepost or in GravityZone.', ' (not confirmed)'],
@@ -332,14 +340,19 @@ function mp_bd_actions_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?
         $st->execute(['tenant' => tenant_require()] + $bind);
         return $st->fetchAll(PDO::FETCH_ASSOC);
     };
-    $mail = static function (bool $late) use ($pdo, $list, $before, $left, $send, $now, &$count): void {
+    $broken = false;   // the mail service, in this run
+    $mail = static function (bool $late) use ($pdo, $list, $before, $left, $send, $now, &$count, &$broken): void {
+        if ($broken) return;
         $due = $list("mailed_at IS NULL AND mail_tries < " . MP_BD_ACTION_MAIL_TRIES . " AND state <> 'refused' AND reason <> :already AND (settled_at IS NOT NULL" . ($late ? ' OR created_at <= :late' : '') . ')',
             ['already' => MP_BD_ACTION_ALREADY] + ($late ? ['late' => $before(MP_BD_ACTION_MAIL_AFTER_SECONDS)] : []), 'id');
         foreach ($due as $row) {
             if ($left() < 1) break;
             $came = mp_bd_action_mail($pdo, $row, $send, $now);
             if ($came === 'sent') $count['mailed']++;
-            if ($came === 'failed') break;   // the others would wait for the same mail service
+            if ($came === 'failed') {   // the others would wait for the same mail service
+                $broken = true;
+                break;
+            }
         }
     };
     try {
@@ -347,7 +360,7 @@ function mp_bd_actions_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?
         // Computers first: their receipts come at once. The exclusions are one long read from Bitdefender, for all of them together.
         $rules = null;
         foreach ($list('settled_at IS NULL', [], "kind IN ('exclusion_add','exclusion_remove'), checked_at, id") as $row) {
-            if ($left() < 15) break;   // time for the emails about these
+            if ($rules === null && $left() < 15) break;   // time for the emails about these; a list that is there costs none
             $count['checked']++;
             if (in_array($row['kind'], ['exclusion_add', 'exclusion_remove'], true)) $rules ??= mp_bd_exclusions_read($slug, $raw, $transport, $now, $left() - 10);
             if (!mp_bd_action_open(mp_bd_action_check($pdo, $slug, $raw, $row, $transport, $now, $left() - 10, $rules))) $count['settled']++;

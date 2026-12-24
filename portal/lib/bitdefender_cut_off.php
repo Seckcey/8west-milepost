@@ -25,7 +25,7 @@ function mp_bd_cut_off_computers(PDO $pdo): array
     $out = [];
     if ($rows !== []) require_once __DIR__ . '/bitdefender_isolation.php';
     foreach ($rows as $row) {
-        if (!in_array(mp_bd_isolation_ref($pdo, (int)$row['agent_id']), [null, $row['target_ref']], true)) continue;
+        if (!mp_bd_isolation_about($pdo, (int)$row['agent_id'], (string)$row['target_ref'])) continue;
         $out[(int)$row['agent_id']] = $row['state'] === 'done' ? ['since' => (string)$row['settled_at'], 'sure' => true] : ['since' => (string)$row['created_at'], 'sure' => false];
     }
     return $out;

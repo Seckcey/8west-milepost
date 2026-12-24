@@ -175,6 +175,24 @@ $ask('isolate'); $ask('reconnect');
 $tried = 0;
 mp_bd_actions_pass($pdo, '8west', $raw, hrtime(true) + 60_000_000_000, bd_test_action_gateway($g), static function () use (&$tried): bool { $tried++; return false; }, time() + 1000);
 ft_same(1, $tried, 'when the mail service fails, the others wait for the next run');
+$clear();
+foreach (['1', '2', '3'] as $n) $ask('reconnect', ['target_ref' => 'ep_' . str_repeat($n, 32)]);
+foreach ($g->actions as $name => $receipt) $g->actions[$name] = bd_test_action_ended($receipt, 'succeeded', '', false);
+foreach ($pdo->query('SELECT id FROM bitdefender_actions LIMIT 2')->fetchAll(PDO::FETCH_COLUMN) as $id) $check(mp_bd_action_row($pdo, (int)$id));
+$tried = 0;
+mp_bd_actions_pass($pdo, '8west', $raw, hrtime(true) + 60_000_000_000, bd_test_action_gateway($g), static function () use (&$tried): bool { $tried++; return false; });
+ft_same([1, 0], [$tried, (int)$one('SELECT COUNT(*) FROM bitdefender_actions WHERE settled_at IS NULL')], 'one try in a run, also for what settles in it');
+
+/* ── A late email about a cut-off that is over ── */
+$clear();
+$row = $ask('isolate')['row'];
+$g->actions[$row['idempotency_key']] = bd_test_action_ended($g->actions[$row['idempotency_key']], 'succeeded');
+$check($row);
+$back = $ask('reconnect')['row'];
+$g->actions[$back['idempotency_key']] = bd_test_action_ended($g->actions[$back['idempotency_key']], 'succeeded', '', false);
+$check($back);
+$pass();
+ft_same([2, true, true], [count($mails), str_starts_with($mails[0][2], 'PC-10 was cut off from the network. It is no longer cut off'), str_starts_with($mails[1][2], 'PC-10 is connected')], 'says that it is over');
 
 /* ── Cut off again right after a reconnect ── */
 $clear();
@@ -243,6 +261,14 @@ $g->asked = [];
 $pass();
 ft_same(['GET rules'], array_values(array_unique($g->asked)), 'two on their way');
 ft_same(1, count($g->asked), 'are answered by one list');
+$pdo->exec("UPDATE bitdefender_actions SET state = 'unknown', settled_at = NULL WHERE state <> 'refused'");
+$late = $pdo->query('SELECT id FROM bitdefender_actions WHERE settled_at IS NULL')->fetchAll(PDO::FETCH_COLUMN);
+$kept = $g->rules;
+$g->rules = [bd_test_rule(8, 'Example.Alert', [$customer(1), $customer(2)])];
+$slow = bd_test_action_gateway($g);
+mp_bd_actions_pass($pdo, '8west', $raw, hrtime(true) + 17_000_000_000, static function (...$a) use ($slow): array { sleep(4); return $slow(...$a); }, static fn(): bool => true);
+ft_same([3, 0], [count($late), (int)$one('SELECT COUNT(*) FROM bitdefender_actions WHERE settled_at IS NULL')], 'also when it took most of the time');
+$g->rules = $kept;
 $pdo->exec('DELETE FROM bitdefender_actions');
 $g->created = false; $mails = [];
 $answer = $ask('exclusion_add', $rule);
