@@ -8,6 +8,7 @@ define('WESTY_S3_TEST_BOOTSTRAP', true);
 require __DIR__ . '/westy_s1_mysql_test.php';
 require __DIR__ . '/bitdefender_incident_fixture.php';
 require_once $root . '/lib/westy_threat.php';
+require_once $root . '/lib/bitdefender_threats.php';   // as the job does
 require_once $root . '/lib/westy_threat_checks.php';
 
 /** Stands for everything an attacker writes: names, commands, paths. */

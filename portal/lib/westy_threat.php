@@ -337,12 +337,14 @@ function westy_threat_read(PDO $pdo, array $row, string $slug, array $raw, calla
     }
 }
 
-/** The one computer this threat is on, as far as Milepost knows it. It can only refuse the computer a person chose. */
+/**
+ * The one computer this threat is on, as far as Milepost knows it. It can only refuse the computer a person chose.
+ * The job loads bitdefender_threats.php: every page includes this file, and that one leads to code that shows secrets.
+ */
 function westy_threat_named(PDO $pdo, string $slug, array $raw, int $clientId, array $incident): ?int
 {
     $ref = $incident['computer']['endpoint_ref'] ?? null;
     if (($incident['kind'] ?? 'endpoint') !== 'endpoint' || !is_string($ref)) return null;
-    require_once __DIR__ . '/bitdefender_threats.php';
     $answers = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), [$clientId], ['computers'], time());
     $agent = mp_bd_threat_computers($pdo, $answers, $clientId)[$clientId][$ref] ?? null;
     return $agent === null ? null : (int)$agent['id'];

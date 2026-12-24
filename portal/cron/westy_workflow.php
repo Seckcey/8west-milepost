@@ -200,6 +200,7 @@ try {
     if (is_file(__DIR__ . '/../lib/westy_threat.php')) {
         try {
             require_once __DIR__ . '/../lib/westy_threat.php';
+            require_once __DIR__ . '/../lib/bitdefender_threats.php';
             $gateway = cfg('security_gateway', []);
             $threat = westy_threat_run($pdo, is_array($gateway) ? $gateway : [], $startedAt + 50);
         } catch (Throwable $e) {

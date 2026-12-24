@@ -191,6 +191,7 @@
 .bd-found small{display:block;margin-top:3px}
 @media(max-width:600px){:is(#bd-threat,#westy-threat){padding:16px}.bd-node{--bd-step:8px;padding:12px}.bd-node-head small{margin-left:0;flex-basis:100%}.bd-command-box{flex-direction:column}.bd-command{width:100%;box-sizing:border-box}.bd-node dl>div{grid-template-columns:minmax(0,1fr);gap:0}}
 /* Westy's diagnosis. What a model wrote keeps its lines and never widens the page. */
+#westy-threat .tag{white-space:normal}
 #westy-threat>:is(p,dl):not(.sr-only){margin:14px 0 0}
 #westy-threat>.bd-facts{margin:16px 0}
 #westy-threat form{margin-top:16px}
