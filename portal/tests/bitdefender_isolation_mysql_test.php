@@ -54,6 +54,7 @@ require_once "$app/fake_gateway.php";
 require_once "$app/lib/bootstrap.php";
 require_once "$app/lib/bitdefender_threat_actions.php";
 require_once "$app/lib/alerts.php";
+require_once "$app/lib/operator_language.php";
 require_once "$app/bitdefender_action_fixture.php";
 tenant_bind(1);
 $raw = cfg('security_gateway');
@@ -70,11 +71,13 @@ $list = static function (array $seen) use ($pdo, $raw, $ep, $cmp): void {   // t
 };
 $link = static fn(int $n) => $pdo->prepare("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(1,10,1,?,?,'same_computer')")->execute([$cmp, $ep($n)]);
 $has($record()['why'], ['no current list'], [], 'nothing is saved yet');
+mp_bd_saved_finish($pdo, mp_bd_saved_begin($pdo, mp_bd_saved_source('8west', $raw), 1, 'computers'), ['state' => 'not_connected']);
+$has($record()['why'], ['not connected to a Bitdefender company', 'Client setup'], ['every few minutes'], 'waiting does not connect a client');
 $list([1 => 60]);
 $same(null, $record()['ref'], 'the same name alone is not enough');
 $has($record()['why'], ['does not know which record'], [], 'and the page says why');
 $link(1);
-$same(['ref' => $ep(1), 'why' => ''], $record(), 'linked');
+$same(['linked' => [$ep(1)], 'ref' => $ep(1), 'why' => ''], array_diff_key($record(), ['seen' => 0]), 'linked');
 $link(2);
 $list([1 => 9000, 2 => 60]);
 $same($ep(2), $record()['ref'], 'of two records the one last seen');
@@ -150,14 +153,26 @@ $same([503, false], [($answer = $send(1, "$page&fragment=1"))[0], str_contains($
 $g->down = false;
 
 $has($send(1, 'agent.php?id=10')[1], ['id="bitdefender-network"', 'Cut off from the network…', 'href="bitdefender_isolate.php?id=10"'], [], 'the way in is on the page of the computer');
-$has($send(3, 'agent.php?id=10')[1], ['</html>'], ['id="bitdefender-network"'], 'not for a technician, while nothing was asked');
+$has($send(3, 'agent.php?id=10')[1], ['id="bitdefender-network"', 'Check whether it is cut off'], ['Cut off from the network…'], 'a technician can look: someone may have cut it off in GravityZone');
 
 [$status, , $headers] = $send(1, $page, $form);
 $same([303, $page, ['GET control', 'POST act'], 1], [$status, $headers['location'] ?? null, $g->asked, count($g->sent)], 'read again, then sent once');
 $row = mp_bd_action_latest($pdo, 10, MP_BD_ISOLATION_KINDS);
 $same([1, 'isolate', 'running', $ep(1), '<b>Desk</b>'], [$rows(), $row['kind'], $row['state'], $row['target_ref'], $row['subject']], 'and written down');
-$has($send(1, "$page&fragment=1")[1], ['Being cut off', 'data-bd-again="5"', 'id="bd-do-reconnect"', 'name="computer_name" value="PC-10"'], ['id="bd-do-isolate"'], 'on its way, and it can be taken back');
+$has($send(1, "$page&fragment=1")[1], ['Being cut off', 'data-bd-again="5"', 'data-bd-action-src=', 'id="bd-do-reconnect"', 'name="computer_name" value="PC-10"'], ['id="bd-do-isolate"'], 'on its way, and it can be taken back');
 $same(['GET receipt'], $g->asked, 'only the receipt is asked for');
+$drawn = new DOMDocument();
+@$drawn->loadHTML($send(1, "$page&fragment=1")[1]);
+$fields = [];
+foreach ($drawn->getElementsByTagName('input') as $input) $fields[$input->getAttribute('name')] = $input->getAttribute('value');
+$before = [$g, $pdo->query('SELECT * FROM bitdefender_actions')->fetchAll(PDO::FETCH_ASSOC)];
+$same([303, ['GET control', 'POST act'], 'reconnect'], [$send(1, $page, $fields)[0], $g->asked, $g->sent[0]['act']['action'] ?? null], 'the form that is drawn takes it back');
+$send(1, "$page&fragment=1");
+mp_bd_actions_pass($pdo, '8west', $raw, hrtime(true) + 60_000_000_000, bd_test_action_gateway($g), static fn(): bool => true);
+$same([['isolate', 'unknown', 'superseded'], ['reconnect', 'running', '']], $pdo->query('SELECT kind, state, reason FROM bitdefender_actions ORDER BY id')->fetchAll(PDO::FETCH_NUM), 'one request, and the earlier one is over');
+$g = $before[0];
+$pdo->exec("DELETE FROM bitdefender_actions WHERE kind = 'reconnect'");
+$pdo->exec("UPDATE bitdefender_actions SET state = 'running', reason = '', settled_at = NULL, result_json = NULL, mailed_at = NULL, held_at = NULL, ended_at = NULL");
 
 $key = $row['idempotency_key'];
 $g->actions[$key] = bd_test_action_ended($g->actions[$key], 'succeeded');
@@ -167,16 +182,110 @@ $same([['GET receipt', 'GET control'], 'done', null], [$g->asked, ...array_value
 $same([303, 0, 1], [$send(1, $page, ['typed_name' => ''] + $form)[0], count($g->sent), $rows()], 'the same form again, for a computer that is cut off: nothing is sent');
 $g->computers[$ep(1)] = ['isolated' => false];
 $same([303, 0, 1], [$send(1, $page, $form)[0], count($g->sent), $rows()], 'nor after someone reconnected it');
+$has($send(1, $page)[1], ['role="alert">This form was already sent at', 'nothing was sent again'], [], 'and the page says that this was asked before');
 $g->computers[$ep(1)] = ['isolated' => true];
+
+/* ── The change is over, but the computer can't be read ── */
+$pdo->exec("UPDATE bitdefender_actions SET state = 'failed', reason = 'task_failed'");
+$g->fail['control'] = [503, 'busy'];
+[$status, $html] = $send(1, "$page&fragment=1");
+$same(503, $status, 'no answer about the computer');
+$has($html, ['The Security Gateway is busy', '<p role="status">The last request. Cut off from the network: not done.'], ['Being cut off', 'data-bd-again', '<form'], 'what came of the request is still told');
+$pdo->exec("UPDATE bitdefender_actions SET state = 'done', reason = ''");
+$has($send(1, "$page&fragment=1")[1], ['<p role="status">Milepost&#039;s own record: Cut off from the network since'], [], 'also when it worked');
+$pdo->exec("UPDATE bitdefender_actions SET kind = 'reconnect'");
+$has($send(1, "$page&fragment=1")[1], ['The Security Gateway is busy', '<p role="status">The last request. &lt;b&gt;Desk&lt;/b&gt; was connected to the network again.'], [], 'and that it was reconnected');
+$pdo->exec("UPDATE bitdefender_actions SET kind = 'isolate'");
+$g->fail = [];
+
+/* ── Linked to another record by now ── */
+$pdo->exec("UPDATE bitdefender_actions SET target_ref = '{$ep(2)}'");
+$same([null, null, []], [...array_values(mp_bd_isolation_known($pdo, 10)), mp_bd_cut_off_computers($pdo)], 'a cut-off of another record says nothing about this computer');
+$has($send(1, 'agent.php?id=10')[1], ['Cut off from the network…'], ['Cut off from the network since', 'Reconnect…'], 'nor on its page');
+$pdo->exec("UPDATE bitdefender_actions SET target_ref = '{$ep(1)}'");
+$same($ep(1), mp_bd_isolation_ref($pdo, 10), 'its record now');
+$knows = static fn(): array => [mp_bd_isolation_ref($pdo, 10), mp_bd_isolation_known($pdo, 10)['row'] !== null, mp_bd_isolation_known($pdo, 10)['cut'] !== null, isset(mp_bd_cut_off_computers($pdo)[10])];
+$same([$ep(1), true, true, true], $knows(), 'its own cut-off');
+
+/* ── Whether a record counts: staff's answer x the list x the switch ── */
+$settings = $CONFIG['security_gateway'];
+foreach ([   // staff's answer => [with a list, without one]
+    'same_computer' => [true, true],
+    'old_record' => [false, false],
+    'none' => [false, true],   // on the list only a finished installation or an answer links it
+] as $answer => $counts) {
+    $pdo->exec('DELETE FROM bitdefender_match_decisions');
+    if ($answer !== 'none') $link(1);
+    $pdo->prepare('UPDATE bitdefender_match_decisions SET decision = ?')->execute([$answer]);
+    foreach ([true, false] as $hasList) {
+        if (!$hasList) $pdo->exec('UPDATE bitdefender_saved_status SET source_hash = REVERSE(source_hash)');
+        foreach ([true, false] as $on) {
+            $CONFIG['security_gateway'] = ['customer_isolation_enabled' => $on] + $settings;
+            $want = $counts[$hasList ? 0 : 1];
+            $same([$want, $want, $want, $want], [mp_bd_isolation_counts($pdo, 10, $ep(1)), ...array_slice($knows(), 1)],
+                "staff: $answer, list: " . ($hasList ? 'yes' : 'no') . ', switched ' . ($on ? 'on' : 'off'));
+        }
+        if (!$hasList) $pdo->exec('UPDATE bitdefender_saved_status SET source_hash = REVERSE(source_hash)');
+    }
+}
+$CONFIG['security_gateway'] = $settings;
+$pdo->exec('DELETE FROM bitdefender_match_decisions');
+$link(1);
+$pdo->exec("UPDATE bitdefender_match_decisions SET decision = 'old_record'");
+$pdo->exec('UPDATE agents SET client_id = 2 WHERE id = 10');
+$same([null, false, false, false], $knows(), 'nor after the computer moved to a client without a list');
+$pdo->exec('UPDATE agents SET client_id = 1 WHERE id = 10');
+$pdo->exec("UPDATE bitdefender_match_decisions SET decision = 'same_computer'");
+$same([$ep(1), true, true, true], $knows(), 'as before');
+$same(null, mp_bd_isolation_ref($pdo, 999), 'no such computer');
+
+/* ── Asked at 09:57, confirmed at 09:58, read at 10:05: each time says which one it is ── */
+$kept = li_test_row($pdo, 'SELECT * FROM bitdefender_actions', []);
+$clocks = static function (string $result) use ($pdo, $send, $page, $form, $ep, &$g): array {
+    $pdo->prepare("UPDATE bitdefender_actions SET created_at='2026-12-01 09:57:00', settled_at='2026-12-01 10:05:00', result_json=?")->execute([$result]);
+    $known = mp_bd_isolation_known($pdo, 10);
+    ob_start();
+    mp_bd_isolation_card(['id' => 10], $known, true);
+    $card = (string)ob_get_clean();
+    ob_start();   // a reconnect that did not work after it
+    mp_bd_isolation_card(['id' => 10], ['row' => ['kind' => 'reconnect', 'state' => 'failed', 'reason' => 'task_failed', 'created_at' => '2026-12-01 10:30:00', 'settled_at' => '2026-12-01 10:40:00'] + $known['row'], 'cut' => $known['cut']], true);
+    $still = (string)ob_get_clean();
+    $g->computers[$ep(1)] = ['isolated' => false];
+    $send(1, $page, $form);
+    $g->computers[$ep(1)] = ['isolated' => true];
+    return ['card' => $card, 'still' => $still, 'mail' => mp_bd_action_message($known['row'], ['Acme'], '')[1], 'again' => $send(1, $page)[1], 'alert' => (string)mp_bd_cut_off_offline($known['cut'], null)];
+};
+$told = $clocks('{"progress":"","completed_at":"2026-12-01T10:58:00+01:00"}');
+$has($told['card'], ['Cut off from the network since Dec 1, 2026 09:58 UTC, by '], ['10:05', '09:57'], 'the card: confirmed');
+$has($told['still'], ['Cut off from the network since Dec 1, 2026 09:58 UTC. Reconnect to the network: not done.', 'Asked for at Dec 1, 2026 10:30 UTC.'], ['10:05', '10:40'], 'with a request after it: confirmed, and asked');
+$has($told['mail'], ['Bitdefender confirmed it at 2026-12-01 09:58 UTC.', 'Asked for at: 2026-12-01 09:57:00 UTC'], ['10:05'], 'the email: confirmed, and asked');
+$has($told['again'], ['This form was already sent at 2026-12-01 09:57 UTC', 'Bitdefender confirmed it at 2026-12-01 09:58 UTC.'], ['2026-12-01 10:05'], 'the same form again: asked, and confirmed');
+$has($told['alert'], ['on purpose (Dec 1, 09:58 UTC).'], [], 'the offline alert: confirmed');
+$told = $clocks('{"progress":""}');
+$has($told['card'], ['Milepost saw it at Dec 1, 2026 10:05 UTC; when Bitdefender confirmed it is not known'], ['since'], 'without the time of the confirmation: read, and it says so');
+$has($told['still'], ['Milepost saw it at Dec 1, 2026 10:05 UTC; when Bitdefender confirmed it is not known'], ['since'], 'also with a request after it');
+foreach (['mail', 'again'] as $where) $has($told[$where], ['Milepost saw it at 2026-12-01 10:05 UTC. When Bitdefender confirmed it is not known.'], ['Bitdefender confirmed it at'], "also in: $where");
+$has($told['alert'], ['on purpose (Milepost saw it Dec 1, 10:05 UTC; when it was confirmed is not known).'], [], 'and in the offline alert');
+$pdo->prepare('UPDATE bitdefender_actions SET created_at=?, settled_at=?, result_json=?')->execute([$kept['created_at'], $kept['settled_at'], $kept['result_json']]);
+
+/* ── On its way, with and without news ── */
+$draws = static function (string $reason) use ($pdo): string {
+    $row = ['state' => 'running', 'reason' => $reason, 'settled_at' => null, 'result_json' => '{"progress":"queued"}'] + mp_bd_action_latest($pdo, 10, MP_BD_ISOLATION_KINDS);
+    ob_start();
+    mp_bd_isolation_render(['agent' => ['id' => 10, 'os_name' => 'Windows 11'], 'record' => ['ref' => $row['target_ref'], 'why' => ''], 'row' => $row, 'live' => [], 'refusal' => null, 'admin' => false, 'csrf' => 'x', 'now' => time()]);
+    return (string)ob_get_clean();
+};
+$has($draws(''), ['Being cut off', 'The computer has not picked it up yet.'], [], 'its last word');
+$has($draws('no_lookup'), ['Being cut off', "can&#039;t get news about it right now"], ['has not picked it up yet'], 'which may be out of date without news');
 
 /* ── The card ── */
 $card = static function (?array $row, bool $admin, ?array $cut = null): string { ob_start(); mp_bd_isolation_card(['id' => 10], ['row' => $row, 'cut' => $cut], $admin); return (string)ob_get_clean(); };
 $row = mp_bd_action_latest($pdo, 10, MP_BD_ISOLATION_KINDS);
-$same('', $card(null, false), 'nothing for a technician when nothing was asked');
+$has($card(null, false), ['Check whether it is cut off', 'an administrator can have Bitdefender cut'], ['Cut off from the network…'], 'a technician gets the way to its state');
 $cut = mp_bd_isolation_known($pdo, 10)['cut'];
 $same(true, $cut['sure'], 'the record says that it is cut off');
 $has($card(['requested_name' => '<i>x</i>'] + $row, true, $cut), ['Cut off from the network since', '&lt;i&gt;x', 'Reconnect…'], ['<i>x'], 'since when, by whom, and the way back');
-$has($card($row, false, $cut), ['Cut off from the network since', 'See its state'], ['Reconnect…'], 'a technician may look');
+$has($card($row, false, $cut), ['Cut off from the network since', 'Check whether it is cut off'], ['Reconnect…'], 'a technician may look');
 $has($card(['kind' => 'reconnect', 'state' => 'failed', 'reason' => 'task_failed'] + $row, true, $cut), ['Cut off from the network since', 'Reconnect to the network: not done.', 'Reconnect…'], ['Cut off from the network…'], 'a reconnect that did not work: it is still cut off');
 $has($send(1, 'agent.php?id=10')[1], ['id="bitdefender-network"', 'Reconnect…'], [], 'also on the page of the computer');
 $with(['customer_isolation_enabled' => false]);
@@ -195,6 +304,12 @@ alerts_sweep_offline($pdo, gmdate('Y-m-d H:i:s'));
 $alert = static fn(int $id): string => (string)$one("SELECT message FROM alerts WHERE agent_id=? AND rule_key='offline'", [$id]);
 $has($alert(10), ['cut off from the network on purpose'], [], 'the alert says it was cut off on purpose');
 $has($alert(11), ['Offline'], ['cut off'], 'another computer is just offline');
+$words = static fn(string $message): array => mp_operator_alert_language(['rule_key' => 'offline', 'metric_key' => 'offline', 'message' => $message]);
+$same(['This computer was cut off from the network on purpose', 'This computer has not checked in'], [$words($alert(10))['title'], $words($alert(11))['title']], 'also in the words people read first');
+$same(false, str_contains($alert(10), 'Reconnect'), 'an email about the end of it gives no order');
+$has($words($alert(10))['summary'], ['can not check in while it is cut off'], ['Until it is reconnected'], 'which is also true after it was resolved');
+$pending = (string)mp_bd_cut_off_offline(['since' => '2026-12-01 10:00:00', 'sure' => false], null);
+$same(['This computer may be cut off from the network on purpose', true], [$words($pending)['title'], str_contains($pending, 'Dec 1, 10:00 UTC')], 'one that is not confirmed');
 $same(null, mp_bd_cut_off_offline(['since' => '2026-12-01 10:00:00', 'sure' => true], '2026-12-01 12:00:00'), 'nor one that reported long after it was cut off');
 
 $pdo->exec("UPDATE bitdefender_actions SET ended_at = UTC_TIMESTAMP()");

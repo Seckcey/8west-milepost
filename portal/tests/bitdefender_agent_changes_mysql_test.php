@@ -77,10 +77,10 @@ foreach ([['set_module', $off, 'firewall', false], ['set_module', ['module' => '
 
 /* ── Done ── */
 $cases = [
-    ['set_module', $off, ['firewall' => 'disabled'], 'Switch Firewall off', 'PC-10 now has Firewall switched off.'],
-    ['set_module', ['module' => 'edr_sensor', 'enabled' => true], [], 'Switch EDR sensor on', 'PC-10 now has EDR sensor switched on.'],
-    ['uninstall', [], null, 'Uninstall Bitdefender', "PC-10 is off the client's list at Bitdefender, and Bitdefender has made the uninstall task. A computer that is off gets the task later."],
-    ['collect_logs', [], null, "Collect Bitdefender's logs", "PC-10 now has Bitdefender's logs saved on it."],
+    ['set_module', $off, ['firewall' => 'disabled'], 'Switch Firewall off', 'PC-10: Firewall was switched off.'],
+    ['set_module', ['module' => 'edr_sensor', 'enabled' => true], [], 'Switch EDR sensor on', 'PC-10: EDR sensor was switched on.'],
+    ['uninstall', [], null, 'Uninstall Bitdefender', "PC-10 was taken off the client's list at Bitdefender, and Bitdefender made the uninstall task. A computer that is off gets the task later."],
+    ['collect_logs', [], null, "Collect Bitdefender's logs", "Bitdefender's logs were saved on PC-10."],
 ];
 foreach ($cases as [$kind, $request, $after, $label, $done]) {
     $row = $ask($kind, $request)['row'];
@@ -88,6 +88,7 @@ foreach ($cases as [$kind, $request, $after, $label, $done]) {
     $ends($row, 'succeeded', '', $after);
     $row = $check($row);
     ft_same(['done', '', null, true, null], [$row['state'], $row['reason'], $row['open_key'], $row['settled_at'] !== null, $row['held_at']], "$kind is done");
+    $done .= ' Bitdefender confirmed it at ' . substr(mp_bd_action_confirmed($row)[0], 0, 16) . ' UTC.';
     ft_same($done, mp_bd_action_text($row), "$kind: only what the answer proves");
     $pass();
     ft_same([["Bitdefender: $label", $done]], array_map(static fn(array $mail): array => array_slice($mail, 0, 2), $mails), "$kind: one email");

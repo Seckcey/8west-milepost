@@ -89,7 +89,7 @@ if ($fragment) {
 // Drawn as a secret page: no Westy script beside what an attacker wrote, and its script may ask for the details and nothing else.
 layout_header('Threat', $user, false, true, '', 'bitdefender_threat.php');
 ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
   <p><a href="<?= e(mp_bd_threats_url($clientId)) ?>">← Threats</a></p>
   <h1>Threat</h1>

@@ -84,8 +84,14 @@ function bd_test_action_gateway(object $g): callable
         $lost = static fn(array $answer): array => ($g->lose ?? false) ? ['status' => 0, 'error' => 'timeout', 'body' => ''] : $answer;
         $binding = ['tenant' => '8west', 'customer_id' => $customer, 'company_ref' => 'cmp_' . sprintf('%032d', (int)substr($customer, 0, 8)), 'mapping_revision' => 1];
         $endpoint = preg_match('~/endpoints/(ep_[a-f0-9]{32})/~', $path, $m) ? $m[1] : '';
-        if ($route === 'control') return isset($g->computers[$endpoint]) ? $ok(bd_test_control($binding, $endpoint, $g->computers[$endpoint])) : $refuse(404, 'computer_not_listed');
+        // The opposite of one that is still open is always allowed, and ends it.
+        $open = array_filter($g->actions, static fn(array $a): bool => $a['endpoint_ref'] === $endpoint && !$a['final']);
+        $can = in_array('isolate', array_column($open, 'action'), true) ? ['reconnect' => '', 'isolate' => 'in_progress'] : [];
+        if ($route === 'control') return isset($g->computers[$endpoint]) ? $ok(bd_test_control($binding, $endpoint, $g->computers[$endpoint], $can)) : $refuse(404, 'computer_not_listed');
         if ($route === 'act') {
+            foreach ($open as $key => $other) if ([$other['action'], $sent['action']] === ['isolate', 'reconnect'] || [$other['action'], $sent['action']] === ['reconnect', 'isolate']) {
+                $g->actions[$key] = bd_test_action_ended($other, 'unknown', 'superseded');
+            }
             $receipt = bd_test_action($customer, $endpoint, ['action_ref' => 'cac_' . sprintf('%032d', count($g->actions) + 1), 'action' => $sent['action'], 'module' => $sent['module'],
                 'enabled' => $sent['enabled'], 'correlation_id' => $sent['correlation_id'], 'actor' => $sent['actor']] + ($g->next ?? []));
             $g->actions[$sent['idempotency_key']] = $receipt;
@@ -100,6 +106,7 @@ function bd_test_action_gateway(object $g): callable
         if ($route === 'add') {
             $rule = bd_test_rule(count($g->rules) + 1, $sent['alert'], $sent['customers']);
             if ($g->hidden ?? false) return $lost($ok(['state' => 'unknown', 'created' => false, 'rule' => null], 202));
+            if (!($g->created ?? true)) return $ok(['state' => 'succeeded', 'created' => false, 'rule' => $rule]);
             $g->rules[$rule['rule_ref']] = $rule;
             return $lost($ok(['state' => 'succeeded', 'created' => true, 'rule' => $rule], 201));
         }

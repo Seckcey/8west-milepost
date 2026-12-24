@@ -120,7 +120,7 @@ function mp_security_gateway_transport(
     [$tenant, $resource] = [$m[1], $m[2]];
     $now = time();
     $iso = static fn (int $ago): string => gmdate('Y-m-d\TH:i:s\Z', $now - $ago);
-    if ($method === 'GET' && ($resource === 'customer-companies' || str_starts_with($resource, 'customers/'))) {
+    if ($method === 'GET' && (in_array($resource, ['customer-companies', 'exclusions'], true) || str_starts_with($resource, 'customers/'))) {
         return mp_gallery_bitdefender_company($tenant, $resource, $iso);
     }
     $endpoints = mp_gallery_bitdefender_endpoints($tenant, $iso);
@@ -186,10 +186,13 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
             if ($id === 30) return $reply(['error' => ['message' => 'refused', 'reason' => 'incidents_refused']], 409);
             $items = $id === 10 ? mp_gallery_bitdefender_incidents($tenant, $iso) : [];
             $answer = ['binding' => $binding + ['tenant' => $tenant], 'source_mode' => 'live', 'observed_at' => $iso(60)];
-            if ($resource === "customers/$uuid/incidents") return $reply($answer + ['open_total' => $items === [] ? 0 : 4, 'total' => count($items), 'items' => $items]);
+            if ($resource === "customers/$uuid/incidents") return $reply($answer + ['open_total' => count(array_filter($items, static fn(array $item): bool => $item['closed_at'] === null)), 'total' => count($items), 'items' => $items]);
             $found = array_column($items, null, 'incident_ref')[basename($resource)] ?? null;
             return $found === null ? $reply(['error' => ['message' => 'refused', 'reason' => 'incident_not_listed']], 409)
-                : $reply($answer + ['incident' => $found] + mp_gallery_bitdefender_story($iso));
+                : $reply($answer + ['incident' => $found] + mp_gallery_bitdefender_story($iso, $found['number'] === 4106));
+        }
+        if (preg_match("~^customers/$uuid/(?:endpoints/(ep_[a-f0-9]{32})/control|client-actions/cac_[a-f0-9]{32})$~", $resource, $asked) === 1) {
+            return mp_gallery_bitdefender_control($binding + ['tenant' => $tenant], $asked[1] ?? '', basename($resource), mp_gallery_bitdefender_endpoints($tenant, $iso, $id), $reply);
         }
         if (!in_array($resource, ["customers/$uuid/endpoints", "customers/$uuid/status-computers", "customers/$uuid/packages"], true)) continue;
         $modules = array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'enabled');
@@ -219,9 +222,51 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
             'kind' => $kind, 'name' => $kind === 'company' ? 'Sample company' : 'Sample Windows protection', 'state' => $state, 'created_at' => $iso(7200), 'updated_at' => $iso(3600)];
         return $reply(['operations' => in_array($m[1], array_column($bindings, 'customer_id'), true) ? [$made('company', 'succeeded'), $made('package', 'unknown')] : []]);
     }
+    if ($resource === 'exclusions') return mp_gallery_bitdefender_rules(array_column($bindings, 'customer_id'), $reply);
     if ($resource !== 'customer-companies') return $reply([], 409);
     return $reply(['source_mode' => 'live', 'connection' => ['display_name' => 'Sample account', 'verified_at' => $iso(60)],
         'companies' => $companies, 'bindings' => $bindings]);
+}
+
+/**
+ * One computer as it is now: cut off when the last change the seed asked for did that. Or the receipt of a change ($ref),
+ * which the computer has not picked up yet.
+ */
+function mp_gallery_bitdefender_control(array $binding, string $endpoint, string $ref, array $endpoints, callable $reply): array
+{
+    require_once __DIR__ . '/bitdefender_action_fixture.php';
+    $st = tenant_prepare(db(), 'SELECT * FROM bitdefender_actions WHERE tenant_id = :tenant AND customer_id = :customer ORDER BY id DESC');
+    $st->execute(['tenant' => tenant_require(), 'customer' => $binding['customer_id']]);
+    $changes = $st->fetchAll(PDO::FETCH_ASSOC);
+    if ($endpoint === '') {
+        $change = array_column($changes, null, 'action_ref')[$ref] ?? null;
+        return $change === null ? $reply(['error' => ['message' => 'refused', 'reason' => 'action_not_found']], 404)
+            : $reply(['action' => bd_test_action($binding['customer_id'], $change['target_ref'], ['action_ref' => $ref, 'correlation_id' => $change['idempotency_key']])]);
+    }
+    $computer = array_column($endpoints, null, 'endpoint_ref')[$endpoint] ?? null;
+    if ($computer === null) return $reply(['error' => ['message' => 'refused', 'reason' => 'computer_not_listed']], 404);
+    $last = array_column(array_reverse($changes), null, 'target_ref')[$endpoint] ?? null;
+    return $reply(bd_test_control($binding, $endpoint, ['name' => $computer['name'], 'operating_system' => $computer['operating_system'], 'server' => $computer['machine_type'] === 'server',
+        'last_seen_at' => $computer['last_seen_at'], 'isolated' => $last !== null && $last['kind'] === 'isolate' && $last['state'] === 'done']));
+}
+
+/** The exclusions at Bitdefender: made in Milepost and by hand. The cookie mp_gallery_bd_rules empties the list ("none") or gives no answer ("fail"). */
+function mp_gallery_bitdefender_rules(array $customers, callable $reply): array
+{
+    require_once __DIR__ . '/bitdefender_action_fixture.php';
+    $which = $_COOKIE['mp_gallery_bd_rules'] ?? '';
+    if ($which === 'fail') return $reply(['error' => ['message' => 'refused', 'reason' => 'provider_timeout']], 504);
+    $byHand = static fn(int $n, array $set): array => bd_test_rule($n, '', [], $set + ['ours' => false, 'description' => '']);
+    return $reply(bd_test_rules($which === 'none' ? [] : [
+        bd_test_rule(1, 'Suspicious script started by a service', $customers),
+        bd_test_rule(2, 'Sample.Alert.With.A.Very.Long.Detection.Name.That.Has.To.Wrap.On.A.Phone', [$customers[0]], ['other_companies' => 2]),
+        bd_test_rule(3, 'Sample inventory tool', [$customers[1], '6a1bffff-0d1e-4a5b-9c2d-5ca1ab1effff'], ['active' => false]),   // one that Milepost does not know
+        bd_test_rule(6, 'Suspicious script started by a service', [$customers[0]]),   // the first one covers it too
+        $byHand(4, ['name' => 'Sample backup tool', 'description' => 'Backs up the sample file server every night. Added after a call with support.', 'alert' => 'Many files changed', 'customers' => [$customers[1]],
+            'criteria' => [['field' => 'Alert.Name', 'relation' => 'is', 'values' => ['Many files changed']],
+                ['field' => 'Process.FullPathName', 'relation' => 'contains', 'values' => ['C:\Program Files\Sample Backup\backup-service.exe', 'C:\Program Files (x86)\Sample Backup\backup-service.exe']]]]),
+        $byHand(5, ['name' => '<b>text from a person stays text</b>', 'applies_to' => 'tags', 'active' => false, 'criteria' => [['field' => 'File.Name', 'relation' => 'is', 'values' => ['sample.exe']]]]),
+    ]));
 }
 
 /** Client 10's incidents, the latest change first. */
@@ -238,19 +283,30 @@ function mp_gallery_bitdefender_incidents(string $tenant, callable $iso): array
         $incident(1, 900, ['score' => 92, 'action' => 'partially_blocked', 'status' => 'in_progress', 'priority' => 'high', 'name' => 'Sample.Ransom.Demo',
             'attack_types' => ['Ransomware', 'Lateral movement'], 'part_of' => [$ref(2)]]),
         $incident(2, 1800, ['kind' => 'extended', 'score' => 78, 'attack_types' => ['Lateral movement'], 'computer' => null, 'computer_count' => 3]),
+        $incident(6, 3600, ['score' => 55, 'name' => 'Sample.Script.Started.By.Milepost', 'attack_types' => ['Suspicious script'], 'computer' => $on(0)]),
         $incident(3, 7200, ['action' => 'blocked', 'name' => 'Sample.Phishing.Document.With.A.Very.Long.Detection.Name.That.Has.To.Wrap', 'attack_types' => ['Phishing']]),
         $incident(4, 86400, ['score' => null, 'attack_types' => [], 'computer' => ['endpoint_ref' => 'ep_' . str_repeat('f', 32), 'name' => 'OLD-LAPTOP']]),
         $incident(5, 172800, ['score' => 35, 'status' => 'false_positive', 'closed_at' => $iso(172800), 'name' => 'Sample.Tool.Admin']),
     ];
 }
 
-/** How a made-up incident unfolded. */
-function mp_gallery_bitdefender_story(callable $iso): array
+/** How a made-up incident unfolded. $ours: a script of our own started it, and nothing else. */
+function mp_gallery_bitdefender_story(callable $iso, bool $ours = false): array
 {
     $node = static fn(int $n, string $kind, string $what, string $name, array $facts = []): array => $facts + ['id' => "n$n", 'kind' => $kind, 'what' => $what, 'name' => $name, 'trigger' => false,
         'at' => $iso(1500 - $n * 10), 'path' => '', 'parent' => '', 'command' => '', 'user' => '', 'pid' => null, 'size' => null, 'port' => null, 'sha256' => '', 'address' => '',
         'registry_path' => '', 'registry_value' => '', 'registry_data' => '', 'done' => []];
     $link = static fn(int $from, int $to): array => ['from' => "n$from", 'to' => "n$to", 'at' => null];
+    if ($ours) {
+        $system = 'NT AUTHORITY\SYSTEM';
+        return ['summary' => ['A service started a script that reads which programs start with Windows.'], 'cause' => [],
+            'techniques' => [['tactic' => 'Execution', 'code' => 'T1059.001', 'name' => 'PowerShell']],
+            'nodes' => [$node(1, 'process', 'process', 'EightWestAgent.exe', ['path' => MP_BD_AGENT_PATH, 'user' => $system, 'pid' => 3180]),
+                $node(2, 'process', 'process', 'powershell.exe', ['trigger' => true, 'parent' => MP_BD_AGENT_PATH, 'user' => $system, 'pid' => 7212,
+                    'command' => 'powershell.exe -NoProfile -NonInteractive -File C:\ProgramData\Sample\list-startup-programs.ps1'])],
+            'links' => [$link(1, 2)],
+            'detections' => [['name' => 'Suspicious script started by a service', 'by' => 'Advanced Threat Control', 'at' => $iso(1480), 'nodes' => ['n2']]], 'cut' => []];
+    }
     $user = 'EXAMPLE\sample.user';
     $folder = 'C:\Users\sample.user';
     return ['summary' => ['A document started a script. The script downloaded a program that tried to encrypt files. Bitdefender stopped the script and moved the program to quarantine.'],

@@ -91,12 +91,14 @@ function mp_bd_agent_latest_change(PDO $pdo, int $agentId, string $kind, ?string
 
 /**
  * The last change of each kind and what our Agent did. Nothing of an earlier client of this computer, and nothing about another
- * record at Bitdefender than $ref. Without a record an uninstall still counts: it is why there is none.
+ * record at Bitdefender than $record, which is mp_bd_isolation_record(). Without a record an uninstall still counts: it is why there is none. A
+ * confirmed one also counts while there is only another record that Bitdefender has not seen since: that is an earlier one it still lists.
  *
  * @return array{module:?array,uninstall:?array,removal:?array,logs:?array,collect:?array,file:?array,who:string}
  */
-function mp_bd_agent_known(PDO $pdo, array $agent, array $parts, ?string $ref): array
+function mp_bd_agent_known(PDO $pdo, array $agent, array $parts, array $record): array
 {
+    $ref = $record['ref'];
     $id = (int)$agent['id'];
     $mine = static fn(?array $row): ?array => $row !== null && (int)$row['client_id'] === (int)$agent['client_id'] ? $row : null;
     $known = ['module' => null, 'uninstall' => null, 'removal' => null, 'logs' => null, 'collect' => null, 'file' => null, 'who' => ''];
@@ -105,7 +107,9 @@ function mp_bd_agent_known(PDO $pdo, array $agent, array $parts, ?string $ref): 
     }
     if (in_array('uninstall', $parts, true)) {
         // One that was sent counts, also when a second request was refused after it.
-        $row = $mine(mp_bd_agent_latest_change($pdo, $id, 'uninstall', $ref, true));
+        $row = $mine(mp_bd_agent_latest_change($pdo, $id, 'uninstall', null, true));
+        if ($row !== null && $ref !== null && $row['target_ref'] !== $ref
+            && ($row['state'] !== 'done' || ($record['seen'] ?? 0) > strtotime(mp_bd_action_confirmed($row)[0] . ' UTC'))) $row = $mine(mp_bd_agent_latest_change($pdo, $id, 'uninstall', $ref, true));
         if ($row === null || mp_bd_agent_installed_since($pdo, $id, $row['created_at'])) $row = $mine(mp_bd_agent_latest_change($pdo, $id, 'uninstall', $ref));
         if ($row !== null && !mp_bd_agent_installed_since($pdo, $id, $row['created_at'])) {
             $known['uninstall'] = $row;
@@ -331,7 +335,7 @@ function mp_bd_agent_render(array $m): void
     $again = mp_bd_agent_again($known, $m['user']);
     $gone = mp_bd_agent_gone($known['uninstall']);
     ?>
-  <section id="bd-agent"<?php if ($m['asking']): ?> data-bd-action-src="<?= e($url . '&fragment=1') ?>"<?php endif; ?><?php if ($again !== null): ?> data-bd-again="<?= $again ?>"<?php endif; ?>>
+  <section id="bd-agent"<?php if ($m['asking'] || $again !== null): ?> data-bd-action-src="<?= e($url . '&fragment=1') ?>"<?php endif; ?><?php if ($again !== null): ?> data-bd-again="<?= $again ?>"<?php endif; ?>>
     <?php if ($m['asking'] && $m['record']['ref'] !== null): ?>
     <div class="bd-package"><p data-bd-status>Asking Bitdefender about this computer…</p>
     <noscript><a class="btn-primary" href="<?= e($url . '&live=1') ?>">Show it</a></noscript></div>
@@ -415,7 +419,7 @@ function mp_bd_agent_module_result(array $row): void
         echo '    <p class="bd-notice" role="status">', e(mp_bd_action_text($row)), "</p>\n";
         return;
     }
-    echo '    <p', $row['state'] === 'done' ? '' : ' class="bd-notice" role="status"', '>', e(mp_bd_action_text($row)), ' (', e(mp_bd_agent_time((string)$row['settled_at'])), ', ', e($row['requested_name']), ")</p>\n";
+    echo '    <p', $row['state'] === 'done' ? '' : ' class="bd-notice" role="status"', '>', e(mp_bd_action_text($row)), ' Asked for by ', e($row['requested_name']), ', ', e(mp_bd_agent_time($row['created_at'])), ".</p>\n";
     $result = json_decode((string)$row['result_json'], true);
     [$before, $after] = [$result['before']['modules'] ?? [], $result['after']['modules'] ?? []];
     if ($before === [] || $after === []) return;
@@ -537,7 +541,7 @@ function mp_bd_agent_uninstall_render(array $m): void
     <?php endif; ?>
 <?php mp_bd_agent_form_start($m, 'uninstall'); ?>
         <label for="bd-typed-name">Type <?= e($name) ?> to confirm</label>
-        <input id="bd-typed-name" name="typed_name" required autocomplete="off" spellcheck="false">
+        <input class="bd-typed" id="bd-typed-name" name="typed_name" required autocomplete="off" spellcheck="false">
         <div class="bd-mapping-actions"><button class="btn-danger" type="submit" id="bd-do-uninstall">Uninstall Bitdefender</button></div>
       </form>
 <?php

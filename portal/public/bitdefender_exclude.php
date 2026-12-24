@@ -72,13 +72,13 @@ if (!$read['ok']) http_response_code(503);
 // Drawn as a secret page, like the threat itself: no other script beside what Bitdefender reports.
 layout_header('Exclude an alert', $user, false, true);
 ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
   <p><a href="<?= e(mp_bd_threat_url($clientId, $ref)) ?>">← Threat</a></p>
   <h1>Exclude an alert</h1>
   <?php if ($error !== null): ?><p class="bd-notice" role="alert"><?= e($error) ?></p><?php endif; ?>
   <?php if (!$read['ok']): ?><p class="bd-notice" role="alert">Milepost could not read this threat from Bitdefender just now. Nothing was changed. Open this page again in a moment.</p>
-  <?php elseif ($alerts === []): ?><p class="bd-notice">Milepost's own Agent did not set off an alert in this threat, as far as Bitdefender says. Milepost can exclude only alerts from its own Agent.</p>
+  <?php elseif ($alerts === []): ?><p class="bd-notice"><?= e(mp_bd_exclusion_none($read['data'])) ?></p>
   <?php else: mp_bd_exclude_render(['alerts' => $alerts, 'clients' => $clients, 'clientId' => $clientId, 'incident' => $ref, 'chosen' => array_keys($chosen), 'csrf' => $csrf]); endif; ?>
 </div>
 <script src="assets/js/bitdefender-action.js?v=<?= e(MP_ASSET_VER) ?>" defer></script>

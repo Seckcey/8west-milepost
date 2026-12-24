@@ -95,6 +95,7 @@ $same(['One', 'Two'], $alerts([['One', $path], ['Two', strtoupper($path)]]), 'fo
 foreach (["$path.exe", "D:\\copy\\$path", "$path ", "\"$path\"", 'C:\Program Files\8 West IT\EightWestAgent.exe', 'EightWestAgent.exe', ''] as $parent) $same([], $alerts([['One', $parent]]), 'not our Agent: ' . json_encode($parent));
 $same([], mp_bd_exclusion_alerts(['detections' => [['name' => 'One', 'by' => '', 'at' => null, 'nodes' => ['n9']]]] + $threat([['One', $path]])), 'a program that is not in the list');
 $same([], $alerts([['A*', $path], ['<b>', $path], ['Cut short…', $path], ['', $path]]), 'names that no rule is made for');
+$same([true, true], [str_contains(mp_bd_exclusion_none($threat([['Cut short…', $path]])), 'gives its name cut short'), str_contains(mp_bd_exclusion_none($threat([['One', "$path.exe"]])), 'did not set off an alert')], 'and why nothing can be excluded');
 $same([hash('sha256', 'One') => 'One'], mp_bd_exclusion_alerts($threat([['One', $path], ['One', $path], ['Other', 'C:\Tools\other.exe']])), 'the same alert once, another program\'s not at all');
 
 /* ── Which clients ── */
@@ -180,11 +181,14 @@ $row = $rows()[0] ?? null;
 $same([['add' => ['alert' => 'Sample.Script', 'customers' => [$customer(1), $customer(3)], 'correlation_id' => $row['idempotency_key'], 'actor' => ['type' => 'milepost_user', 'id' => '1', 'role' => 'admin']]]],
     $state()['sent'], 'the name comes from Bitdefender\'s answer, with the chosen clients');
 $same([1, 'exclusion_add', 'done', 1, null], [count($rows()), $row['kind'], $row['state'], (int)$row['client_id'], $row['agent_id']], 'one row');
-$has($send(1, 'bitdefender_exclusions.php')[1], ['role="status">Sample.Script is excluded.'], [], 'the list page says that it worked');
-$has($send(1, 'bitdefender_exclusions.php')[1], [], ['is excluded.'], 'once');
+$has($send(1, 'bitdefender_exclusions.php')[1], ['role="status">Sample.Script was excluded.'], [], 'the list page says that it worked');
+$has($send(1, 'bitdefender_exclusions.php')[1], [], ['was excluded.'], 'once');
 $send(1, $url, $post);
 $same([1, 1], [count($state()['sent']), count($rows())], 'the same form again sends nothing');
-$has($send(1, 'bitdefender_exclusions.php')[1], ['role="status">Sample.Script is excluded.'], [], 'and gets the same answer');
+$has($send(1, 'bitdefender_exclusions.php')[1], ['role="status">This form was already sent at', 'What came of it then: Sample.Script was excluded.'], [], 'and gets the same answer, as one of then');
+$send(1, $url, ['clients' => ['1']] + $post);
+$same([1, 1], [count($state()['sent']), count($rows())], 'with other clients it sends nothing either');
+$has($send(1, 'bitdefender_exclusions.php')[1], ['role="alert">This form was already used for something else. Nothing was sent.'], ['was excluded.'], 'and says so');
 
 $pdo->exec('DELETE FROM bitdefender_actions WHERE id <> ' . (int)$row['id']);
 $set();
@@ -206,7 +210,7 @@ $mail = static function () use (&$mails, $pdo, $raw): string {
     mp_bd_actions_pass($pdo, '8west', $raw, hrtime(true) + 60_000_000_000, null, static function (array $to, string $subject, string $body) use (&$mails): bool { $mails[] = $subject; $mails[] = $body; return true; });
     return implode("\n", $mails);
 };
-$has($mail(), ['Bitdefender: Exclude an alert', 'Sample.Script is excluded.', 'Clients: Acme, Birch <img src=x>', '/bitdefender_exclusions.php'], ['Fir', 'Zeta'], 'the email names every chosen client');
+$has($mail(), ['Bitdefender: Exclude an alert', 'Sample.Script was excluded.', 'Clients: Acme, Birch <img src=x>', '/bitdefender_exclusions.php'], ['Fir', 'Zeta'], 'the email names every chosen client');
 
 /* ── The list ── */
 $pdo->exec('DELETE FROM bitdefender_actions');
@@ -250,7 +254,17 @@ foreach ([[503, 'busy'], [502, null]] as $fail) foreach (['fragment', 'live'] as
 $set(['rules' => $rules]);
 $has($send(1, "$list?fragment=1")[1], [], ['Another exclusion in this list'], 'no two rules for the same');
 $set(['rules' => $rules + [$xr(55) => $rule(55, 'Sample.Script', [3], ['other_companies' => 1])]]);
-$has($send(1, "$list?fragment=1")[1], ['Another exclusion in this list is for the same alert', 'Birch &lt;img src=x&gt; and 1 other company'], [], 'what stays when one of two is removed');
+$has($send(1, "$list?fragment=1")[1], ['Another exclusion in this list is for the same alert', 'stays excluded for: Birch', 'Birch &lt;img src=x&gt; and 1 other company'], [], 'what stays when one of two is removed');
+$ask = static function (array $over, array $others = []) use ($rule, $xr): string {
+    $one = $rule(60, 'Sample.Overlap', [1, 2], $over);
+    ob_start();
+    mp_bd_exclusion_rule_render($one, ['rules' => [$one, ...$others], 'names' => [sprintf('%08d-89ab-4def-8123-456789abcdef', 1) => 'Acme', sprintf('%08d-89ab-4def-8123-456789abcdef', 2) => 'Birch'], 'admin' => true, 'csrf' => 'x']);
+    return (string)ob_get_clean();
+};
+$has($ask([]), ['report this alert again for: Acme and Birch</p>'], ['stays excluded'], 'it is reported again for both');
+$has($ask([], [$rule(61, 'Sample.Overlap', [2])]), ['report this alert again for: Acme</p>', 'stays excluded for: Birch</p>'], [], 'each client is named once');
+$has($ask([], [$rule(61, 'Sample.Overlap', [1, 2])]), ['stays excluded for: Acme, Birch</p>'], ['report this alert again'], 'nothing changes for either');
+$has($ask(['active' => false]), ['It is switched off, so Bitdefender reports the same as before'], ['report this alert again'], 'one that is switched off');
 
 /* ── Removing ── */
 $remove = static function (int $n) use ($send, $list, $csrf, $xr, $same): string {
@@ -266,15 +280,17 @@ $nothing(['GET rules', 'GET rules', 'GET rules'], 'not ours, not only for our cl
 $set(['rules' => $rules, 'fail' => ['rules' => [503, 'busy']]]);
 $has($remove(50), ['role="alert">Milepost could not read the exclusions from Bitdefender. Nothing was changed.'], [], 'the list can not be read');
 $nothing(['GET rules'], 'an unread list');
+$set(['rules' => $rules, 'fail' => ['rules' => [409, 'refused_right']]]);
+$has($remove(50), [e(MP_BD_ACTION_REASONS['refused_right']) . ' Nothing was changed.'], ['Try again.</p>'], 'Bitdefender does not let us read it');
 $set(['rules' => $rules]);
-$has($remove(50), ['role="status">This exclusion of Sample.Script is removed.'], [], 'removed');
+$has($remove(50), ['role="status">This exclusion of Sample.Script was removed.'], [], 'removed');
 $row = $rows()[0];
 $same([['GET rules', 'POST remove'], [['remove' => ['correlation_id' => $row['idempotency_key'], 'actor' => ['type' => 'milepost_user', 'id' => '1', 'role' => 'admin']]]]], [$state()['asked'], $state()['sent']], 'the list first, then one change');
 $same([1, $xr(50), 'done', false], [(int)$row['client_id'], $row['target_ref'], $row['state'], isset($state()['rules'][$xr(50)])], 'that rule is gone');
 $has($mail(), ['Bitdefender: Remove an exclusion', 'Clients: Acme, Birch <img src=x>'], ['Zeta'], 'an email about it');
 foreach ([54 => 'By.Hand'] as $n => $alert) {
     $pdo->exec("DELETE FROM audit_log WHERE action LIKE 'bitdefender_change%'");
-    $has($remove($n), ["role=\"status\">This exclusion of $alert is removed."], ['Zeta'], "$alert names no client Milepost knows");
+    $has($remove($n), ["role=\"status\">This exclusion of $alert was removed."], ['Zeta'], "$alert names no client Milepost knows");
     $last = $rows()[count($rows()) - 1];
     $same([null, $alert, 'done', false], [$last['client_id'], $last['subject'], $last['state'], isset($state()['rules'][$xr($n)])], 'it has no client and is gone too');
     $same(["1|change=exclusion_remove state=done alert=$alert for 0 clients: "], $audits('bitdefender_change_result'), 'written down without a client');
@@ -284,7 +300,7 @@ $same(2, count($state()['sent']), 'each was sent once');
 $set(['rules' => [$xr(55) => $rule(55, 'Sample.Script', [3], ['other_companies' => 1])]]);
 $pdo->exec("DELETE FROM audit_log WHERE action LIKE 'bitdefender_change%'");
 $remove(55);
-$same(['1|client=3 change=exclusion_remove state=done alert=Sample.Script for 1 client: 3 and 1 other company'], $audits('bitdefender_change_result'), 'companies that are no client here are counted');
+$same(['1|client=3 change=exclusion_remove state=done alert=Sample.Script for 1 client and 1 other company: 3'], $audits('bitdefender_change_result'), 'companies that are no client here are counted');
 $has($mail(), ['Clients: Birch <img src=x>, 1 other company'], [], 'also in the email');
 
 /* ── On their way ── */
@@ -310,7 +326,7 @@ $has($send(1, "$page&fragment=1")[1], [$link, 'set off an alert here.'], ['did n
 $has($send(3, "$page&fragment=1")[1], ['Sample.Script'], ['bitdefender_exclude.php', 'False alarm from Milepost?'], 'a technician can not');
 $has($send(1, $page)[1], [], ['bitdefender_exclude.php'], 'nor anybody before Bitdefender answered');
 $set($threat([['Sample.Script', "$path.exe"]]));
-$has($send(1, "$page&fragment=1")[1], ["Milepost's own Agent did not set off an alert here"], ['bitdefender_exclude.php'], 'an alert of another program');
+$has($send(1, "$page&fragment=1")[1], ['own Agent did not set off an alert here'], ['bitdefender_exclude.php'], 'an alert of another program');
 $with(['customer_exclusions_enabled' => false]);
 $has($send(1, "$page&fragment=1")[1], ['Sample.Script'], ['bitdefender_exclu'], 'nothing while it is switched off');
 echo "PASS bitdefender exclusions ($checks checks)\n";

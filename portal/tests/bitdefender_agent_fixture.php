@@ -89,8 +89,8 @@ function bd_agent_test_computer(PDO $pdo, int $id, int $tenant = 1, string $show
         VALUES(?,?,?,UUID(),?,?,?,?,'9.9.9','[\"powershell_jobs\",\"file_transfer\"]',UTC_TIMESTAMP(),?)")->execute([$id, $tenant, $tenant, bin2hex(random_bytes(32)), "PC-$id", $shown, $os, $archived]);
 }
 
-/** The saved list of a client's computers at Bitdefender, each linked to ours: record => computer. */
-function bd_agent_test_records(PDO $pdo, string $slug, array $raw, int $client, array $records): void
+/** The saved list of a client's computers at Bitdefender, each linked to ours: record => computer. $ago: seconds since Bitdefender saw a record, a minute without. */
+function bd_agent_test_records(PDO $pdo, string $slug, array $raw, int $client, array $records, array $ago = []): void
 {
     $company = 'cmp_' . sprintf('%032d', $client);
     $pdo->prepare('DELETE FROM bitdefender_match_decisions WHERE tenant_id=?')->execute([tenant_require()]);
@@ -98,7 +98,7 @@ function bd_agent_test_records(PDO $pdo, string $slug, array $raw, int $client, 
         ->execute([tenant_require(), $agent, $client, $company, bd_agent_test_ref($n)]);
     $ticket = mp_bd_saved_begin($pdo, mp_bd_saved_source($slug, $raw), $client, 'computers');
     mp_bd_saved_finish($pdo, $ticket, ['state' => 'ok', 'company_ref' => $company, 'data' => array_map(static fn(int $n): array => ['endpoint_ref' => bd_agent_test_ref($n), 'name' => 'PC-' . $records[$n],
-        'last_seen_at' => gmdate('Y-m-d\TH:i:s\Z', time() - 60)], array_keys($records))]);
+        'last_seen_at' => gmdate('Y-m-d\TH:i:s\Z', time() - ($ago[$n] ?? 60))], array_keys($records))]);
 }
 
 /** While Bitdefender answers, the list is refreshed and says that this computer is another record now. */

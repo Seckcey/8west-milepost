@@ -18,7 +18,7 @@ require_once "$app/bitdefender_action_fixture.php";
 tenant_bind(1);
 foreach ([[10, 1, '<b>Desk</b>', 'Windows 11 Pro', 0], [11, 1, '', 'Windows Server 2022', 0], [12, 1, '', 'Windows 11 Pro', 1], [13, 1, '', 'Windows 11 Pro', 0], [20, 2, '', 'Windows 11 Pro', 0]] as $computer) bd_agent_test_computer($pdo, ...$computer);
 $ref = bd_agent_test_ref(...);
-$records = static fn(array $map) => bd_agent_test_records($pdo, '8west', $gateway, 1, $map);
+$records = static fn(array $map, array $ago = []) => bd_agent_test_records($pdo, '8west', $gateway, 1, $map, $ago);
 $records([1 => 10, 3 => 11]);
 $one = static fn(string $sql, array $args = []): mixed => ($found = li_test_row($pdo, $sql, $args)) === null ? null : reset($found);
 $rows = static fn(): int => (int)$one('SELECT COUNT(*) FROM bitdefender_actions');
@@ -158,10 +158,10 @@ $same(['GET receipt'], $g->asked, 'only the receipt is asked for');
 $has($send(1, 'agent.php?id=10')[1], ['Switch Firewall off: on its way.'], [], 'the card knows it');
 $g->modules = ['firewall' => 'disabled', 'device_control' => 'disabled'];
 bd_agent_test_ends($g, 'succeeded', '', $g->modules + array_fill_keys(MP_BD_CONTROL_MODULES, 'enabled'));
-$has($section(), ['now has Firewall switched off', 'Bitdefender reported before and after: Firewall: On → Off.', 'Changed too, although nobody asked for it:</strong> Device control: On → Off.', 'Avery Quinn'],
+$has($section(), ['Firewall was switched off', 'Bitdefender reported before and after: Firewall: On → Off.', 'Changed too, although nobody asked for it:</strong> Device control: On → Off.', 'Avery Quinn'],
     ['data-bd-again', 'Antimalware: On →'], 'what was reported before and after, only the differences');
 $same(['GET receipt', 'GET control'], $g->asked, 'and the computer is read again');
-$has($send(1, 'agent.php?id=10')[1], ['What you can do with'], ['now has Firewall'], 'what is over is not on the card');
+$has($send(1, 'agent.php?id=10')[1], ['What you can do with'], ['Firewall was'], 'what is over is not on the card');
 $before = $g->actions;
 $pdo->exec("UPDATE bitdefender_actions SET state='running', settled_at=NULL, result_json=NULL, open_key='set_module:x'");
 bd_agent_test_ends($g, 'failed', 'other_modules_changed', $g->modules + array_fill_keys(MP_BD_CONTROL_MODULES, 'enabled'));
@@ -174,7 +174,7 @@ $pdo->exec("UPDATE bitdefender_actions SET state='done', reason=''");
 $insert = $pdo->prepare("INSERT INTO bitdefender_actions(tenant_id,client_id,agent_id,customer_id,kind,subject,target_ref,request_json,idempotency_key,state,reason,requested_by,requested_name,created_at,settled_at)
     SELECT tenant_id,client_id,agent_id,customer_id,kind,subject,?,?,?,?,reason,requested_by,requested_name,created_at,settled_at FROM bitdefender_actions WHERE id=?");
 $insert->execute([$ref(2), json_encode(['computer_name' => 'PC-10', 'module' => 'device_control', 'enabled' => true]), 'mpa_' . $token(), 'done', $row['id']]);
-$has($section(), ['now has Firewall switched off'], ['now has Device control'], 'a newer change of another record');
+$has($section(), ['Firewall was switched off'], ['Device control was'], 'a newer change of another record');
 $clear();
 $g = $fresh();
 
@@ -347,8 +347,14 @@ $has($section(), ['Go on with', 'bitdefender.php', 'New &lt;i&gt;one&lt;/i&gt;']
 $rule('ok');
 $records([3 => 11]);
 $has($section(), ['>Removed</span>'], ['does not know which record', '>Modules</h2>'], 'Bitdefender has no record of it any more: it still says what came of it');
-$records([2 => 10, 3 => 11]);
-$has($section(), ['id="bd-do-uninstall"', '>Modules</h2>'], ['>Removed</span>'], 'another record now: the uninstall says nothing about that one');
+$records([2 => 10, 3 => 11], [2 => 86400]);
+$has($section(), ['>Removed</span>'], ['id="bd-do-uninstall"', '>Modules</h2>'], 'only an earlier record is left, not seen since: it is not taken for the computer');
+$refused(['record' => $ref(2)] + $uninstall(), 'never asks twice', 'and nothing is sent for that one', 1);
+$pdo->exec("UPDATE bitdefender_actions SET state='unknown', reason=''");
+$has($section(), ['id="bd-do-uninstall"', '>Modules</h2>'], ['>Removed</span>'], 'an uninstall nobody confirmed says nothing about another record');
+$pdo->exec("UPDATE bitdefender_actions SET state='done'");
+$records([2 => 10, 3 => 11], [2 => -60]);
+$has($section(), ['id="bd-do-uninstall"', '>Modules</h2>'], ['>Removed</span>'], 'Bitdefender has seen another record since: it was installed again by hand');
 $records([1 => 10, 3 => 11]);
 $pdo->exec("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,state,correlation_id,idempotency_key,requested_by,ticket_hash,created_at,updated_at)
     VALUES(1,10,'pkg_x','x','succeeded','c','k',1,REPEAT('a',64),UTC_TIMESTAMP() + INTERVAL 1 MINUTE,UTC_TIMESTAMP())");

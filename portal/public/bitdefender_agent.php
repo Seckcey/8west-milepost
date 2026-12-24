@@ -61,7 +61,7 @@ if ($method === 'POST') {
         if ($notice === null && !mp_bd_agent_record_same(db(), $slug, $raw, $agent, $record['ref'])) $notice = MP_BD_AGENT_MOVED;
         if ($notice === null && $action === 'uninstall') {
             // Whether it may go can change until this moment: an installation, an order or a replacement may have begun meanwhile.
-            $sent = mp_bd_agent_known(db(), $agent, ['uninstall'], $record['ref'])['uninstall'];
+            $sent = mp_bd_agent_known(db(), $agent, ['uninstall'], $record)['uninstall'];
             $why = mp_bd_agent_uninstall_refusal($read['data'], $agent, mp_bd_uninstall_check(db(), $agent, $raw), $sent);
             $notice = $why === '' ? null : "$why Nothing was sent.";
         }
@@ -69,8 +69,8 @@ if ($method === 'POST') {
             $answer = mp_bd_action_ask(db(), $slug, $raw, $user, ['client' => ['id' => (int)$agent['client_id'], 'suite_customer_id' => $customer], 'agent_id' => $agentId,
                 'subject' => mp_bd_isolation_name($agent), 'target_ref' => $record['ref'], 'form' => $_POST['form'],
                 'request' => ['computer_name' => $read['data']['computer']['name']] + $change['request']] + $change);
-            // What came of a saved request is on the page itself.
-            $notice = $answer['row'] === null ? $answer['text'] : null;
+            // What came of a saved request is on the page itself, except when the same form was sent before.
+            $notice = $answer['row'] === null || ($answer['again'] ?? false) ? $answer['text'] : null;
         }
     }
     bd_session_reopen(db(), $user, ['admin']);
@@ -79,7 +79,7 @@ if ($method === 'POST') {
     exit;
 }
 
-$known = mp_bd_agent_known(db(), $agent, $parts, $record['ref']);
+$known = mp_bd_agent_known(db(), $agent, $parts, $record);
 $csrf = csrf_token();
 $control = $refusal = $plan = null;
 if ($live) {
@@ -94,7 +94,7 @@ if ($live) {
             mp_bd_agent_work_step(db(), $known[$part], mp_bd_agent_logs_collect(db(), $slug, $raw));
         }
     }
-    $known = mp_bd_agent_known(db(), $agent, $parts, $record['ref']);
+    $known = mp_bd_agent_known(db(), $agent, $parts, $record);
     // While something is under way only that is asked for, every few seconds. The computer itself is read once it is over.
     if (mp_bd_agent_waiting($known)) {
         $control = [];
@@ -124,7 +124,7 @@ $notice = is_array($notice) && ($notice['tenant'] ?? null) === $tenantId && ($no
 if ($notice !== null) unset($_SESSION['bd_agent_notice']);
 layout_header('Bitdefender on a computer', $user);
 ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
   <p><a href="agent.php?id=<?= $agentId ?>">← <?= e(mp_bd_isolation_name($agent)) ?></a></p>
   <h1>Bitdefender on <?= e(mp_bd_isolation_name($agent)) ?></h1>

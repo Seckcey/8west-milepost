@@ -1333,7 +1333,7 @@ $render_bitdefender = function () use ($user, $csrf, $agent): void {
             $slug = (string)bd_deploy_tenant_slug(db(), tenant_require());
             $parts = mp_bd_agent_parts($slug, $raw);
             $computer = $parts === [] ? null : mp_bd_isolation_computer(db(), (string)$agent['id']);
-            if ($computer !== null) mp_bd_agent_card($agent, mp_bd_agent_known(db(), $computer, $parts, mp_bd_isolation_record(db(), $slug, $raw, $computer)['ref']), $parts);
+            if ($computer !== null) mp_bd_agent_card($agent, mp_bd_agent_known(db(), $computer, $parts, mp_bd_isolation_record(db(), $slug, $raw, $computer)), $parts);
         });
     } catch (Throwable $e) { /* Nor on this one. */ }
 };

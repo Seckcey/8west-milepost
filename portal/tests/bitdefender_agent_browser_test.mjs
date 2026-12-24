@@ -167,10 +167,10 @@ try {
   t.release();
   await t.tick(1);
   assert.equal(await details.evaluate(element => element.open), true, 'it stays open');
-  assert.equal(await t.page.getByText('now has Firewall switched off').count(), 0, 'and nothing was replaced');
+  assert.equal(await t.page.getByText('Firewall was switched off').count(), 0, 'and nothing was replaced');
   await details.locator('summary').click();
   await t.tick(31);
-  await t.page.getByText('now has Firewall switched off').waitFor();
+  await t.page.getByText('Firewall was switched off').waitFor();
   assert.equal(await t.page.getByText('Changed too, although nobody asked for it:').count(), 1);
   const count = t.asked.length;
   await t.tick(300);

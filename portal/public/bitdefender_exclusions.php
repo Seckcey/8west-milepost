@@ -51,7 +51,9 @@ if ($method === 'POST') {
         $notice = ['ok' => $answer['ok'], 'text' => $answer['text']];
     } else {
         $notice = ['ok' => false, 'text' => match (true) {
-            !$read['ok'] => 'Milepost could not read the exclusions from Bitdefender. Nothing was changed. Try again.',
+            // Trying again does not help when Bitdefender doesn't allow it.
+            !$read['ok'] => ($read['reason'] ?? '') === 'refused_right' ? MP_BD_ACTION_REASONS['refused_right'] . ' Nothing was changed.'
+                : 'Milepost could not read the exclusions from Bitdefender. Nothing was changed. Try again.',
             $rule === null => MP_BD_ACTION_REASONS['exclusion_not_listed'],
             !$rule['ours'] => MP_BD_ACTION_REASONS['exclusion_not_ours'],
             default => 'This exclusion is also for a client that is not in Milepost. Nothing was changed. Remove it in GravityZone.',
@@ -90,7 +92,7 @@ $notice = is_array($notice) && ($notice['tenant'] ?? null) === $tenantId ? $noti
 if ($notice !== null) unset($_SESSION['bd_exclusion_notice']);
 layout_header('Excluded alerts', $user);
 ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
   <p><a href="<?= e(mp_bd_workspace_url('threats')) ?>">← Threats</a></p>
   <h1>Excluded alerts</h1>

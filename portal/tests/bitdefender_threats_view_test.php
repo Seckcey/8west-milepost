@@ -172,10 +172,11 @@ tv_check(str_contains($html, 'To change its status or stop a program, open it th
     && str_contains($html, 'href="bitdefender_exclude.php?client_id=21&amp;incident=' . $incident['incident_ref'] . '"'), 'cut off, and exclude');
 tv_check(preg_match('/<[^>]*\s[a-z-]+=(?!")/', preg_replace('/&[a-z#0-9]+;/', '', $html)) === 0, 'every attribute still has its quotes');
 $html = $page(['details' => $details, 'actions' => $can()]);
-tv_check(!str_contains($html, 'bitdefender_exclude.php') && str_contains($html, "Milepost's own Agent did not set off an alert here"), 'an alert of another program can not be excluded');
+tv_check(!str_contains($html, 'bitdefender_exclude.php') && str_contains($html, 'own Agent did not set off an alert here'), 'an alert of another program can not be excluded');
 $html = $page(['details' => $own, 'actions' => $can(['admin' => false])]);
-tv_check(!str_contains($html, 'bitdefender_exclude.php') && !str_contains($html, 'bitdefender_isolate.php'), 'a technician is offered neither');
+tv_check(!str_contains($html, 'bitdefender_exclude.php') && !str_contains($html, 'Cut off from the network…') && str_contains($html, 'Check whether it is cut off'), 'a technician can only look');
 tv_check(!str_contains($page(['actions' => $can()]), 'bitdefender_exclude.php'), 'nor anybody before Bitdefender answered');
 tv_check(str_contains($page(['agent' => null, 'actions' => $can()]), "Milepost doesn't know which of your computers this is.")
-    && str_contains($page(['agent' => null, 'incident' => bd_test_extended(125, []), 'actions' => $can()]), 'This threat is on several computers.'), 'why it can not be cut off from here');
+    && str_contains($page(['agent' => null, 'incident' => bd_test_extended(125, []), 'actions' => $can()]), 'This threat is on several computers.')
+    && str_contains($page(['agent' => null, 'incident' => bd_test_extended(125, ['computer_count' => 1]), 'actions' => $can()]), 'GravityZone names the computer of this threat.'), 'why it can not be cut off from here');
 echo "ok - $passed threat view checks passed\n";

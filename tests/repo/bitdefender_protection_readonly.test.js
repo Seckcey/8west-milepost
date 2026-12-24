@@ -58,6 +58,10 @@ test('saved status is only for showing: installation, claim, link and recovery c
     'lib/bitdefender_threat_alerts.php', 'lib/bitdefender_threats.php', 'lib/bitdefender_workspace_view.php', 'lib/tenancy.php', 'public/bitdefender.php', 'public/bitdefender_provision.php',
     'public/bitdefender_refresh.php', 'public/bitdefender_threat.php']);
   assert.doesNotMatch(post, saved, 'nothing submitted is decided from it');
+  for (const file of ['lib/bitdefender_exclusions.php', 'lib/bitdefender_isolation.php']) {
+    const used = new Set(read(file).match(/\bmp_bd_(?:saved|software)_\w+(?=\()/g));
+    assert.deepEqual([...used].filter(name => !['mp_bd_saved_source', 'mp_bd_saved_read', 'mp_bd_saved_usable'].includes(name)), [], file);
+  }
   // After a change these two only ask again, or forget the answers about a client that has a new company.
   for (const file of ['lib/bitdefender_setup_actions.php', 'public/bitdefender_provision.php']) {
     const used = new Set(read(file).match(/\bmp_bd_(?:saved|software)_\w+(?=\()/g));

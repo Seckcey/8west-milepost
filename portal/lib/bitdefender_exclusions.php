@@ -12,18 +12,29 @@ const MP_BD_EXCLUSION_KINDS = ['exclusion_add', 'exclusion_remove'];
 /** The Gateway takes this many clients for one rule. */
 const MP_BD_EXCLUSION_CLIENTS = 100;
 
-/** The alerts of one threat that a rule can be made for: found on a program that our Agent started. [hash => name] */
-function mp_bd_exclusion_alerts(array $details): array
+/**
+ * The alerts of one threat that a rule can be made for: found on a program that our Agent started. [hash => name]
+ * $fit false: those that our Agent set off too, but whose name can't be used for a rule.
+ */
+function mp_bd_exclusion_alerts(array $details, bool $fit = true): array
 {
     $nodes = array_column($details['nodes'], 'parent', 'id');
     $alerts = [];
     foreach ($details['detections'] as $found) {
-        if (!mp_bd_exclusion_alert_valid($found['name'])) continue;
+        if (mp_bd_exclusion_alert_valid($found['name']) !== $fit) continue;
         foreach ($found['nodes'] as $id) {
             if (strcasecmp($nodes[$id] ?? '', MP_BD_AGENT_PATH) === 0) $alerts[hash('sha256', $found['name'])] = $found['name'];
         }
     }
     return $alerts;
+}
+
+/** Why nothing of a threat can be excluded here. */
+function mp_bd_exclusion_none(array $details): string
+{
+    return mp_bd_exclusion_alerts($details, false) !== []
+        ? "Milepost's own Agent set off an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule can't have. Use GravityZone for it."
+        : "Milepost's own Agent did not set off an alert here, as far as Bitdefender says. Milepost can exclude only alerts from its own Agent. For anything else, use GravityZone.";
 }
 
 /**
@@ -68,7 +79,7 @@ function mp_bd_exclude_url(int $clientId, string $incident): string
 function mp_bd_exclude_render(array $m): void
 {
     ?>
-    <form method="post" action="<?= e(mp_bd_exclude_url($m['clientId'], $m['incident'])) ?>" class="bd-package" data-bd-action-form>
+    <form method="post" action="<?= e(mp_bd_exclude_url($m['clientId'], $m['incident'])) ?>" class="bd-package bd-choose" data-bd-action-form>
       <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
       <input type="hidden" name="form" value="<?= e(mp_bd_action_form()) ?>">
       <?php if (count($m['alerts']) === 1): ?>
@@ -77,13 +88,13 @@ function mp_bd_exclude_render(array $m): void
       <?php else: ?>
       <fieldset><legend>Which alert?</legend>
         <?php foreach ($m['alerts'] as $hash => $name): ?>
-        <label class="lbl cp-block"><input type="radio" name="alert" value="<?= e((string)$hash) ?>" required> <?= e($name) ?></label>
+        <label class="check"><input type="radio" name="alert" value="<?= e((string)$hash) ?>" required> <span><?= e($name) ?></span></label>
         <?php endforeach; ?>
       </fieldset>
       <?php endif; ?>
       <fieldset><legend>For which clients?</legend>
         <?php foreach ($m['clients'] as $id => $client): ?>
-        <label class="lbl cp-block"><input type="checkbox" name="clients[]" value="<?= (int)$id ?>"<?= in_array($id, $m['chosen'], true) ? ' checked' : '' ?>> <?= e($client['name']) ?></label>
+        <label class="check"><input type="checkbox" name="clients[]" value="<?= (int)$id ?>"<?= in_array($id, $m['chosen'], true) ? ' checked' : '' ?>> <span><?= e($client['name']) ?></span></label>
         <?php endforeach; ?>
       </fieldset>
       <h2>What Bitdefender stops reporting</h2>
@@ -106,13 +117,17 @@ function mp_bd_exclusion_removable(array $rule, array $names): bool
     return $rule['ours'] && array_diff($rule['customers'], array_keys($names)) === [];
 }
 
-/** Whether another active rule still covers this alert for a client of this one. */
-function mp_bd_exclusion_overlaps(array $rule, array $rules): bool
+/** The clients of this rule for whom another active one of the same shape still covers the alert. @return array<string,string> customer id => name, as $names has them */
+function mp_bd_exclusion_overlaps(array $rule, array $rules, array $names): array
 {
+    $still = [];
     foreach ($rules as $other) {
-        if ($other['rule_ref'] !== $rule['rule_ref'] && $other['active'] && $other['alert'] === $rule['alert'] && array_intersect($other['customers'], $rule['customers']) !== []) return true;
+        if ($other['rule_ref'] !== $rule['rule_ref'] && $other['ours'] && $other['active'] && $other['alert'] === $rule['alert']) {
+            $still += array_intersect_key($names, array_flip(array_intersect($other['customers'], $rule['customers'])));
+        }
     }
-    return false;
+    natcasesort($still);
+    return $still;
 }
 
 /** "Acme, Birch and 2 others". $names: customer id => name of this tenant's clients */
@@ -183,8 +198,11 @@ function mp_bd_exclusion_rule_render(array $rule, array $m): void
           <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
           <input type="hidden" name="form" value="<?= e(mp_bd_action_form()) ?>">
           <input type="hidden" name="rule_ref" value="<?= e($rule['rule_ref']) ?>">
-          <p>Bitdefender can then report this alert again for: <?= e($whom) ?></p>
-          <?php if (mp_bd_exclusion_overlaps($rule, $m['rules'])): ?><p class="bd-notice">Another exclusion in this list is for the same alert and some of the same clients. It stays, and keeps covering them.</p><?php endif; ?>
+          <?php $still = mp_bd_exclusion_overlaps($rule, $m['rules'], $m['names']);
+          $again = ['customers' => array_values(array_diff($rule['customers'], array_keys($still)))] + $rule;
+          if (!$rule['active']): ?><p>It is switched off, so Bitdefender reports the same as before when you remove it.</p>
+          <?php elseif ($again['customers'] !== [] || $rule['other_companies'] > 0): ?><p>Bitdefender can then report this alert again for: <?= e(mp_bd_exclusion_whom($again, $m['names'])) ?></p><?php endif; ?>
+          <?php if ($still !== []): ?><p class="bd-notice">Another exclusion in this list is for the same alert. It stays, so the alert stays excluded for: <?= e(implode(', ', $still)) ?></p><?php endif; ?>
           <button class="btn-primary" type="submit">Remove this exclusion</button>
         </form>
       </details>

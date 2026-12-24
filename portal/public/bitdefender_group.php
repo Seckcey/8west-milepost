@@ -52,7 +52,7 @@ try {
 // The review's token is on this page, so it is drawn as a secret page: no Westy, no search, nothing cached.
 layout_header('Protection', $user, false, true);
 ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
   <p><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">← Computers</a></p>
   <h1>Protection</h1>
