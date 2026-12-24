@@ -233,6 +233,41 @@ $html = $page(model: $named());
 install_check($inOrder($html, 'id="client-replacement"', 'takes the place of a computer', '<ol class="bd-help">', 'remove Bitdefender yourself', 'record which computer', 'press Install replacement. You have 15 minutes, counted from when you opened the page to record it.',
     'press Finish replacement', '</ol>', 'value="replacement_install"', '</section>', 'value="install_computer"', 'class="btn-ghost">Install on '), 'four steps, then the replacement, then the ordinary installation');
 install_check($primary($html) === ['Install replacement on <b>Desk</b>'] && str_contains($html, 'class="btn-ghost">Record replacement</button>'), 'one primary button');
+// The numbered steps. The words of today stay exactly as they are until Milepost can uninstall and move the place afterwards.
+$stepsOf = static fn(string $html): array => preg_match('~<ol class="bd-help">(.*?)</ol>~s', $html, $list) === 1 && preg_match_all('~<li>(.*?)</li>~s', $list[1], $all) ? $all[1] : [];
+$byHandFirst = ["On the old computer: remove Bitdefender yourself. Milepost can't uninstall it. Wait until Bitdefender no longer shows it installed or licensed there.",
+    'Here: record which computer &lt;b&gt;Desk&lt;/b&gt; replaces. That installs nothing.',
+    'Here: press Install replacement. You have 15 minutes, counted from when you opened the page to record it. Milepost first checks with Bitdefender that the old computer is free, then installs Bitdefender on &lt;b&gt;Desk&lt;/b&gt;.',
+    'Here: when &lt;b&gt;Desk&lt;/b&gt; shows Protected, press Finish replacement. Only then does the included protection belong to &lt;b&gt;Desk&lt;/b&gt;.'];
+$allowed = ['customer_uninstall_enabled' => true, 'customer_uninstall_moves_enabled' => true];
+foreach (['neither switch' => [], 'only the uninstall' => ['customer_uninstall_enabled' => true], 'only the move' => ['customer_uninstall_moves_enabled' => true],
+    'an uninstall that is not literally true' => ['customer_uninstall_enabled' => 1] + $allowed, 'a move that is not literally true' => ['customer_uninstall_moves_enabled' => 'true'] + $allowed] as $which => $switches) {
+    $GLOBALS['CONFIG']['security_gateway'] = $switches;
+    foreach ([$replacement(null), $named(), $named(['state' => 'failed'])] as $model) {
+        $html = $page(model: $model);
+        install_check($stepsOf($html) === $byHandFirst && !str_contains($html, 'bitdefender_agent.php') && !str_contains($html, 'Next is step 2'), "$which: the words of today");
+    }
+    install_check(str_contains($page(model: $named()), 'Next is step 3.'), "$which: and the number of today");
+}
+$GLOBALS['CONFIG']['security_gateway'] = $allowed;
+$link = '<a href="bitdefender_agent.php?id=12">Uninstall Bitdefender from Old &lt;desk&gt;</a>.';
+$later = 'On the old computer: uninstall Bitdefender. The link to its page appears here once the replacement is recorded.';
+$steps = $stepsOf($page(model: $replacement(null)));
+install_check(count($steps) === 4 && $steps[0] === $byHandFirst[1] && str_starts_with($steps[1], $later) && $steps[3] === $byHandFirst[3] && !str_contains(implode('', $steps), '<a '), 'uninstalling from here: recording comes first, and there is no link before it');
+install_check(str_contains($steps[2], 'A record lasts 15 minutes, counted from when you opened the page to record it. When they are over, record the same computer again.'), 'the 15 minutes can be had again');
+foreach (['proposed', 'prepared', 'failed'] as $state) {
+    $html = $page(model: $named(['state' => $state]));
+    $steps = $stepsOf($html);
+    install_check($steps[0] === $byHandFirst[1] && str_starts_with($steps[1], $link) && !str_contains($html, $later), "$state: then the link to the recorded old computer");
+    install_check(str_contains($html, 'Nothing is installed yet. Next is step 2.') === ($state !== 'failed') && !str_contains($html, 'Next is step 3'), "$state: which step is next");
+}
+install_check(str_starts_with($stepsOf($page(model: $named(['refusal' => 'replacement_expired'])))[1], $link), 'the record may have run out meanwhile');
+foreach (['installing on the new one' => $named(['state' => 'job_created']), 'finished' => $named(['state' => 'completed']), 'withdrawn' => $named(['state' => 'withdrawn']), 'no longer known' => $named(['from_name' => null]),
+    'switched off' => ['installationReplacement' => ['enabled' => false] + $named()['installationReplacement']],
+    'failed, and moving elsewhere' => ['installationReplacement' => ['candidates' => [['agent_id' => 14, 'name' => 'Other desk']]] + $named(['state' => 'failed'])['installationReplacement']]] as $which => $model) {
+    install_check(!str_contains($page(model: $model), 'bitdefender_agent.php'), "$which: no link that can only be refused");
+}
+unset($GLOBALS['CONFIG']['security_gateway']);
 $finish = $page(model: $named(['state' => 'job_created']));
 install_check($inOrder($finish, 'This moves the client\'s included protection from Old &lt;desk&gt; to &lt;b&gt;Desk&lt;/b&gt;. Milepost checks first that &lt;b&gt;Desk&lt;/b&gt; is protected.', 'Finish replacement</button>', 'value="install_computer"')
     && $primary($finish) === ['Finish replacement'], 'the same for one to finish, which says what it does');

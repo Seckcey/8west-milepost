@@ -190,6 +190,37 @@ function bd_customer_replacement_may_record(array $m, array $context): bool
         && in_array($replacement['step']['state'] ?? null, [null, 'proposed', 'prepared', 'withdrawn', 'failed'], true);
 }
 
+/** Can Milepost uninstall Bitdefender from a computer whose included protection moves? Both switches, literally true. */
+function bd_customer_replacement_uninstalls(): bool
+{
+    $raw = (array)cfg('security_gateway', []);
+    return ($raw['customer_uninstall_enabled'] ?? false) === true && ($raw['customer_uninstall_moves_enabled'] ?? false) === true;
+}
+
+/**
+ * The numbered steps. While Milepost can't uninstall from the old computer, that comes first and by hand. When it can, the
+ * record comes first, because the uninstall asks for it. $oldId is the old computer while it is recorded and can still be uninstalled.
+ */
+function bd_customer_replacement_steps_render(string $name, string $from, ?int $oldId): void
+{
+    // The 15 minutes of a recorded replacement are those of the review it was recorded with (review_expires_at).
+    if (!bd_customer_replacement_uninstalls()): ?>
+      <ol class="bd-help">
+        <li>On the old computer: remove Bitdefender yourself. Milepost can't uninstall it. Wait until Bitdefender no longer shows it installed or licensed there.</li>
+        <li>Here: record which computer <?= e($name) ?> replaces. That installs nothing.</li>
+        <li>Here: press Install replacement. You have 15 minutes, counted from when you opened the page to record it. Milepost first checks with Bitdefender that the old computer is free, then installs Bitdefender on <?= e($name) ?>.</li>
+        <li>Here: when <?= e($name) ?> shows Protected, press Finish replacement. Only then does the included protection belong to <?= e($name) ?>.</li>
+      </ol>
+    <?php return; endif; ?>
+      <ol class="bd-help">
+        <li>Here: record which computer <?= e($name) ?> replaces. That installs nothing.</li>
+        <li><?php if ($oldId !== null): ?><a href="bitdefender_agent.php?id=<?= $oldId ?>">Uninstall Bitdefender from <?= e($from) ?></a>.<?php else: ?>On the old computer: uninstall Bitdefender. The link to its page appears here once the replacement is recorded.<?php endif; ?> If Milepost can't uninstall it there, remove it on that computer yourself. Wait until Bitdefender no longer shows it installed or licensed there.</li>
+        <li>Here: press Install replacement. A record lasts 15 minutes, counted from when you opened the page to record it. When they are over, record the same computer again. Milepost first checks with Bitdefender that the old computer is free, then installs Bitdefender on <?= e($name) ?>.</li>
+        <li>Here: when <?= e($name) ?> shows Protected, press Finish replacement. Only then does the included protection belong to <?= e($name) ?>.</li>
+      </ol>
+    <?php
+}
+
 /**
  * The replacement section: move a customer's included protection from another computer to this one.
  * Three named POST forms only (record, install, finish); reloading the page performs none of them.
@@ -210,21 +241,17 @@ function bd_customer_replacement_render(array $m, array $context): void
     $otherAv = bd_install_other_av($context);
     $installing = (MP_BD_INSTALLATION_STATUS[$context['deployment']['state'] ?? ''][0] ?? null) === 'installing';
     $again = $mayRecord && in_array($step['from_agent_id'] ?? null, array_column($replacement['candidates'], 'agent_id'), true);   // not once its protection moves elsewhere
+    $oldId = $from !== '' && (($step['state'] === 'failed' && $again) || ($replacement['enabled'] && in_array($step['state'], ['proposed', 'prepared'], true)))
+        ? (int)$step['from_agent_id'] : null;
     ?>
     <section id="client-replacement" class="bd-package" aria-labelledby="client-replacement-title">
       <h3 id="client-replacement-title">Replacement computer</h3>
       <p class="bd-help">Use this when <?= e($name) ?> takes the place of a computer that has this client's included protection.</p>
-      <?php // The 15 minutes of a recorded replacement are those of the review it was recorded with (review_expires_at). ?>
-      <ol class="bd-help">
-        <li>On the old computer: remove Bitdefender yourself. Milepost can't uninstall it. Wait until Bitdefender no longer shows it installed or licensed there.</li>
-        <li>Here: record which computer <?= e($name) ?> replaces. That installs nothing.</li>
-        <li>Here: press Install replacement. You have 15 minutes, counted from when you opened the page to record it. Milepost first checks with Bitdefender that the old computer is free, then installs Bitdefender on <?= e($name) ?>.</li>
-        <li>Here: when <?= e($name) ?> shows Protected, press Finish replacement. Only then does the included protection belong to <?= e($name) ?>.</li>
-      </ol>
+      <?php bd_customer_replacement_steps_render($name, $from, $oldId); ?>
       <?php if ($step !== null): ?>
         <?php $named = $next === 'install' && $from !== ''; ?>
         <p role="status"><?= e(match ($step['state']) {
-            'proposed', 'prepared' => $named ? "Recorded: $name replaces $from. Nothing is installed yet. Next is step 3." : 'Replacement recorded. Not installed yet.',
+            'proposed', 'prepared' => $named ? "Recorded: $name replaces $from. Nothing is installed yet. Next is step " . (bd_customer_replacement_uninstalls() ? 2 : 3) . '.' : 'Replacement recorded. Not installed yet.',
             'job_created' => $installing ? "Bitdefender is being installed on $name. Next is step 4. Until then the included protection has not moved."
                 : 'Installation started for the moved protection. Finish the replacement once this computer is protected.',
             'failed' => "The installation on $name failed or was canceled, so it did not move the included protection." . match (true) {
