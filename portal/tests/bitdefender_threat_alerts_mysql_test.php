@@ -238,12 +238,13 @@ ft_same([[0, 0, 1], 'resolved warning'], [$sweep($later + 530), $state(34)], 'th
 
 /* ── Someone says later that the record is not this computer ── */
 $says = static fn(int $id, string $decision) => $pdo->prepare('UPDATE bitdefender_match_decisions SET decision=? WHERE agent_id=?')->execute([$decision, $id]);
-$save(1, 'incidents', $list([$incident(35), $incident(36)]), $later + 540);
-ft_same([[2, 0, 0], []], [$sweep($later + 540), $notes(at: $later + 540)], 'two threats have their alerts');
+$save(1, 'incidents', $list([$incident(17), $incident(35), $incident(36)]), $later + 540);
+ft_same([[3, 0, 0], []], [$sweep($later + 540), $notes(at: $later + 540)], 'three threats have their alerts');
 $says(35, 'old_record');
-$save(1, 'incidents', $list([$incident(35, ['score' => 90]), $incident(36, ['score' => 90])]), $later + 550);
+$worse = [$incident(17, ['score' => 90]), $incident(35, ['score' => 90])];
+$save(1, 'incidents', $list([...$worse, $incident(36)]), $later + 550);
 $wrong = [['text' => 'The alert of 1 open threat is on the wrong computer, because the answer about its Bitdefender record was changed.', 'href' => 'bitdefender.php?tab=threats&client_id=1']];
-ft_same([[0, 1, 0], 'open warning', 'open critical', $wrong], [$sweep($later + 550), $state(35), $state(36), $notes(at: $later + 550)], 'that alert gets no worse there, and a person hears of it');
+ft_same([[0, 1, 0], 'open critical', 'open warning', $wrong], [$sweep($later + 550), $state(17), $state(35), $notes(at: $later + 550)], 'that alert gets no worse there, and a person hears of it');
 $link(37, 1, 1, 35);
 ft_same([[0, 0, 0], 1, $wrong], [$sweep($later + 550), count($rows('SELECT id FROM alerts WHERE instance=?', [bd_test_incident_ref(35)])), $notes(at: $later + 550)],
     'also once it is known whose record it is: there is no second alert');
@@ -253,10 +254,14 @@ ft_same($wrong, $notes(at: $later + 550), 'nor does closing the wrong one hide t
 $pdo->exec('UPDATE agents SET client_id=3 WHERE id=36');
 ft_same($wrong, $notes(at: $later + 550), 'an alert goes with its computer');
 $link(38, 1, 1, 36);
-ft_same([['text' => 'The alerts of 2 open threats are on the wrong computers, because the answers about their Bitdefender records were changed.', 'href' => 'bitdefender.php?tab=threats&client_id=1']],
-    $notes(at: $later + 550), 'until its record is known to be another one\'s');
+$both = [['text' => 'The alerts of 2 open threats are on the wrong computers, because the answers about their Bitdefender records were changed.', 'href' => 'bitdefender.php?tab=threats&client_id=1']];
+ft_same($both, $notes(at: $later + 550), 'until its record is known to be another one\'s');
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE scope_id=1 AND kind='computers'");
+$save(1, 'incidents', $list([...$worse, $incident(36, ['score' => 90])]), $later + 555);
+ft_same([[0, 0, 0], 'open warning', $both], [$sweep($later + 555), $state(36), $notes(at: $later + 555)], 'which stays known while the client\'s computers can\'t be read');
+$save(1, 'computers', $computers(range(10, 39)), $later + 560);
 $save(1, 'incidents', $list([]), $later + 560);
-ft_same([[0, 0, 1], []], [$sweep($later + 560), $notes(at: $later + 560)], 'until it is dealt with');
+ft_same([[0, 0, 2], []], [$sweep($later + 560), $notes(at: $later + 560)], 'until it is dealt with');
 
 /* ── An archived computer, and the same one enrolled again ── */
 $of = static fn(int $n): array => array_map(static fn(array $row): array => [(int)$row['agent_id'], $row['status']], $rows('SELECT agent_id,status FROM alerts WHERE instance=? ORDER BY id', [bd_test_incident_ref($n)]));

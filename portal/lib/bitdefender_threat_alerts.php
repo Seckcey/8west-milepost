@@ -50,9 +50,10 @@ function mp_bd_threat_alert_open(array $incident): bool
 }
 
 /**
- * Each client's list while it still counts. agents: which computer of this client a record is for certain, or null while
- * that is not known. old: the computers that staff said a record is not. company: whose list it is, as a rule key has it.
- * closes: it is new and no check failed since, so it may close alerts.
+ * Each client's list while it still counts. whose: which computer of this client the record of a threat is for certain, by
+ * what Milepost knows itself. agents: the same for the records on the client's own list of computers, which alone may get an
+ * alert, or null while nobody can read that list. old: the computers that staff said a record is not. company: whose list it
+ * is, as a rule key has it. closes: it is new and no check failed since, so it may close alerts.
  */
 function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
 {
@@ -66,8 +67,10 @@ function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
     foreach ($decisions as $said) if ($said['decision'] === 'old_record') $old[$said['endpoint_ref']][$said['agent_id']] = true;
     foreach ($answers as $client => $answer) {
         if (!$usable($answer['incidents'] ?? null)) continue;
-        $linked = $usable($answer['computers'] ?? null) ? mp_bd_threat_links($answer['computers']['payload'], $installations, $decisions, $agents[$client] ?? [], tenant_require()) : null;
-        $lists[$client] = $answer['incidents']['payload'] + ['agents' => $linked, 'old' => $old, 'company' => substr($answer['incidents']['company_ref'], -8),
+        $records = array_filter(array_column($answer['incidents']['payload']['items'], 'computer'));
+        $whose = mp_bd_threat_links($records, $installations, $decisions, $agents[$client] ?? [], tenant_require());
+        $linked = $usable($answer['computers'] ?? null) ? array_intersect_key($whose, array_column($answer['computers']['payload'], null, 'endpoint_ref')) : null;
+        $lists[$client] = $answer['incidents']['payload'] + ['whose' => $whose, 'agents' => $linked, 'old' => $old, 'company' => substr($answer['incidents']['company_ref'], -8),
             'closes' => $answer['incidents']['level'] === 'current' && $answer['incidents']['failed_at'] === null];
     }
     return $lists;
@@ -77,7 +80,7 @@ function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
 function mp_bd_threat_alert_misplaced(array $incident, array $row, array $list): bool
 {
     [$record, $agent] = [$incident['computer']['endpoint_ref'] ?? '', (int)$row['agent_id']];
-    return isset($list['old'][$record][$agent]) || ($list['agents'][$record] ?? $agent) !== $agent;
+    return isset($list['old'][$record][$agent]) || ($list['whose'][$record] ?? $agent) !== $agent;
 }
 
 /**
