@@ -3,8 +3,9 @@ declare(strict_types=1);
 /**
  * Alerts for the threats Bitdefender found, from the saved lists alone: Bitdefender is not asked here.
  *
- * The alert row is the memory. Its instance is the incident, and one incident has at most one alert, ever: a row in any
- * status says that it had its alert. So what a person closed stays closed. Its rule key also has the client whose list
+ * The alert row is the memory. Its instance is the incident, and one incident has at most one alert on a computer: a row
+ * in any status says that it had its alert. So what a person closed stays closed. An archived computer counts no more: all
+ * its alerts close with it, and that says nothing about the threat. Its rule key also has the client whose list
  * the incident came from: the computer may move to another client, and only that list knows when the threat is dealt with.
  *
  * An alert goes out by e-mail and to the helpdesk. Of Bitdefender's own text nothing may be in it: no name, path, user
@@ -75,11 +76,11 @@ function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
     return $lists;
 }
 
-/** Every alert a threat of this tenant ever had, by incident. client_id: whose list the incident came from. */
+/** The alert of each incident, in any status, on the computers that are not archived. client_id: whose list the incident came from. */
 function mp_bd_threat_alert_rows(PDO $pdo): array
 {
     $st = $pdo->prepare("SELECT s.instance, s.id, s.agent_id, s.status, s.severity, SUBSTRING_INDEX(SUBSTRING_INDEX(s.rule_key, ':', 2), ':', -1) AS client_id
-        FROM agents a JOIN alerts s ON s.agent_id = a.id WHERE a.tenant_id = ? AND s.metric_key = 'bitdefender_threat'");
+        FROM agents a JOIN alerts s ON s.agent_id = a.id WHERE a.tenant_id = ? AND a.is_archived = 0 AND s.metric_key = 'bitdefender_threat'");
     $st->execute([tenant_require()]);
     return $st->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
 }

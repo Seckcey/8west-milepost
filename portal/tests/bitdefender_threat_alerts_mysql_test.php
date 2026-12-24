@@ -24,7 +24,7 @@ foreach ([1, 2, 3] as $id) $pdo->prepare('UPDATE clients SET suite_customer_id=?
 // Computers 10 to 39 belong to the first client, 40 to the third. Each is the record with its own number at Bitdefender.
 $agent = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,last_seen_at) VALUES(?,?,?,UUID(),?,?,'Windows','1.40.2',UTC_TIMESTAMP())");
 $decide = $pdo->prepare("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(?,?,?,?,?,'same_computer')");
-$link = static fn(int $id, int $client, int $tenant = 1) => $decide->execute([$tenant, $id, $client, $company($client), 'ep_' . sprintf('%032d', $id)]);
+$link = static fn(int $id, int $client, int $tenant = 1, ?int $record = null) => $decide->execute([$tenant, $id, $client, $company($client), 'ep_' . sprintf('%032d', $record ?? $id)]);
 foreach ([...range(10, 39), 40] as $id) {
     $agent->execute([$id, 1, $id === 40 ? 3 : 1, bin2hex(random_bytes(32)), "PC-$id"]);
     if ($id !== 39) $link($id, $id === 40 ? 3 : 1);
@@ -183,6 +183,20 @@ ft_same([[0, 0, 0], 'open warning'], [$sweep($later + 400), $state(28)], 'the li
 ft_same('bitdefender_threat.php?client_id=1&incident=' . bd_test_incident_ref(28), mp_operator_alert_page($alert(28) + ['client_id' => 3]), 'and it leads to the client whose threat it is');
 $save(1, 'incidents', $list([$incident(28, ['status' => 'closed', 'closed_at' => $stamp($later)])]), $later + 500);
 ft_same([[0, 0, 1], 'resolved warning'], [$sweep($later + 500), $state(28)], 'the list it came from does');
+
+/* ── An archived computer, and the same one enrolled again ── */
+$of = static fn(int $n): array => array_map(static fn(array $row): array => [(int)$row['agent_id'], $row['status']], $rows('SELECT agent_id,status FROM alerts WHERE instance=? ORDER BY id', [bd_test_incident_ref($n)]));
+$save(1, 'incidents', $list([$incident(29)]), $later + 600);
+ft_same([[1, 0, 0], []], [$sweep($later + 600), $notes(at: $later + 600)], 'a threat has its alert');
+$pdo->exec('UPDATE agents SET is_archived=1 WHERE id=29');
+ft_same(1, alerts_resolve_archived($pdo, 1, gmdate('Y-m-d H:i:s', $later + 600)), 'which closes with its computer');
+ft_same([[0, 0, 0], [[29, 'resolved']]], [$sweep($later + 600), $of(29)], 'and opens no other one');
+ft_same(["1 open threat can't become an alert, because the computer isn't linked in Milepost or several computers are involved."], array_column($notes(at: $later + 600), 'text'), 'but the threat is still seen');
+$agent->execute([129, 1, 1, bin2hex(random_bytes(32)), 'PC-29']);
+$link(129, 1, 1, 29);
+ft_same([[1, 0, 0], [[29, 'resolved'], [129, 'open']], []], [$sweep($later + 600), $of(29), $notes(at: $later + 600)], 'the computer that enrolled again has its own alert');
+$pdo->exec("UPDATE alerts SET status='resolved' WHERE agent_id=129");
+ft_same([[0, 0, 0], []], [$sweep($later + 600), $notes(at: $later + 600)], 'what a person closes there stays closed');
 tenant_unbind();
 tenant_scope(2, static function () use ($pdo, $raw, $save, $bindings, $computers, $list, $incident, $later): void {
     $save(0, 'companies', $bindings([2]), $later, 'two');
