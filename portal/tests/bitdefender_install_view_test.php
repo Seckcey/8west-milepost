@@ -24,7 +24,7 @@ $standard = static fn(string $letter): array => ['standard_package' => ['package
 $page = static function (array $context = [], array $model = [], string $os = 'Microsoft Windows 11 Pro') use ($package, $standard): string {
     $model += ['clientId' => 6, 'client' => ['name' => 'North & Co'], 'installationReview' => str_repeat('a', 48), 'installationOnline' => true,
         'installationAgent' => ['id' => 11, 'client_id' => 6, 'display_name' => '<b>Desk</b>', 'hostname' => 'DESK', 'os_name' => $os],
-        'installationContext' => $context + ['eligibility' => ['ok' => true], 'may_request' => true, 'may_review_client' => true, 'deployment' => null, 'provider_endpoint' => null,
+        'installationContext' => $context + ['eligibility' => ['ok' => true], 'may_request' => true, 'is_admin' => true, 'may_review_client' => true, 'deployment' => null, 'provider_endpoint' => null,
             'packages' => [$package('a', 'North - Windows')], 'protection' => ['other_av' => []], 'customer' => ['client_id' => 6]] + $standard('a')];
     ob_start();
     bd_customer_install_render($model);
@@ -267,6 +267,8 @@ foreach (['installing on the new one' => $named(['state' => 'job_created']), 'fi
     'failed, and moving elsewhere' => ['installationReplacement' => ['candidates' => [['agent_id' => 14, 'name' => 'Other desk']]] + $named(['state' => 'failed'])['installationReplacement']]] as $which => $model) {
     install_check(!str_contains($page(model: $model), 'bitdefender_agent.php'), "$which: no link that can only be refused");
 }
+$html = $page(['is_admin' => false], $named());
+install_check(str_starts_with($stepsOf($html)[1], 'Ask an administrator to uninstall Bitdefender from Old &lt;desk&gt; in Milepost.') && !str_contains($html, 'bitdefender_agent.php'), 'a technician gets no link to a page they can not open');
 unset($GLOBALS['CONFIG']['security_gateway']);
 $finish = $page(model: $named(['state' => 'job_created']));
 install_check($inOrder($finish, 'This moves the client\'s included protection from Old &lt;desk&gt; to &lt;b&gt;Desk&lt;/b&gt;. Milepost checks first that &lt;b&gt;Desk&lt;/b&gt; is protected.', 'Finish replacement</button>', 'value="install_computer"')
