@@ -11,8 +11,8 @@ require_once __DIR__ . '/bitdefender_customer_deployment.php';
 
 /** 300 open ones and the 100 that changed last. */
 const MP_BD_INCIDENTS_MAX = 400;
-/** One incident takes the Gateway a few questions, and a person waits for it. */
-const MP_BD_INCIDENT_SECONDS = 25;
+/** The Gateway answers within 45 seconds: mostly in one or two, but after its restart it has to read the client's list first. */
+const MP_BD_INCIDENT_SECONDS = 50;
 const MP_BD_INCIDENT_FIELDS = ['incident_ref', 'number', 'kind', 'status', 'action', 'score', 'priority', 'name', 'attack_types',
     'created_at', 'changed_at', 'closed_at', 'computer', 'computer_count', 'part_of'];
 const MP_BD_INCIDENT_STATUSES = ['open', 'in_progress', 'closed', 'false_positive', 'closed_mdr_reviewed', 'unknown'];
