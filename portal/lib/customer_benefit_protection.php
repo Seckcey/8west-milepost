@@ -663,9 +663,24 @@ function mp_cbp_allocation_view(mixed $data, array $intent): ?array
 }
 
 /**
+ * What an answered allocation means for the intent. Its state decides: the Gateway answers a repeated request, and one
+ * for a shared computer, with 200 and whatever it stored, a refusal too.
+ */
+function mp_cbp_allocation_status(string $state, bool $own): string
+{
+    return match ($state) {
+        'started' => $own ? 'started' : 'shared',
+        'active', 'unresolved' => $own ? 'active' : 'shared',
+        'rejected', 'released', 'replaced' => 'refused',
+        default => 'unknown',   // reserved, committing, unknown
+    };
+}
+
+/**
  * One signed POST to the ACKed Gateway allocation route with the intent's ORIGINAL key. Lost,
  * 202 or unreadable outcomes are 'unknown' and are later retried with the SAME key and facts.
- * @return array{status:string,allocation:?array}
+ * 'refusal' says what was refused: the 'benefit', this installation's 'start', or an 'earlier' request of the same computer.
+ * @return array{status:string,allocation:?array,refusal?:string}
  */
 function mp_cbp_gateway_allocate(array $config, array $intent, ?callable $transport = null): array
 {
@@ -688,10 +703,11 @@ function mp_cbp_gateway_allocate(array $config, array $intent, ?callable $transp
     $allocation = mp_cbp_allocation_view($data, $intent);
     if ($status === 200 && $allocation !== null) {
         $own = $allocation['canonical_allocation_request_key'] === $intent['allocation_request_key'];
-        return ['status' => !$own ? 'shared' : ($allocation['state'] === 'active' ? 'active' : 'started'), 'allocation' => $allocation];
+        return ['status' => mp_cbp_allocation_status($allocation['state'], $own), 'allocation' => $allocation,
+            'refusal' => $own && $allocation['state'] === 'rejected' ? 'start' : 'earlier'];
     }
     return match ($status) {
-        400, 403, 404, 422 => ['status' => 'refused', 'allocation' => $allocation],
+        400, 403, 404, 422 => ['status' => 'refused', 'allocation' => $allocation, 'refusal' => $status === 422 ? 'start' : 'benefit'],
         409 => ['status' => 'conflict', 'allocation' => null],
         default => ['status' => 'unknown', 'allocation' => $allocation],
     };
@@ -746,13 +762,23 @@ function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $use
         // The Gateway outcome stays readable by the same original key; nothing is retried here.
     }
     return match ($result['status']) {
-        'started' => $new ? ['ok', 'Protection was allocated and the installation was started. It runs on this computer at the next agent check-in.', $intent['intent_id'], 'started']
+        'started' => $new ? ['ok', 'The installation was started with the client\'s included protection. It runs on this computer at the next agent check-in.', $intent['intent_id'], 'started']
             : ['ok', BD_DEPLOY_ALREADY_RECORDED, $intent['intent_id'], 'recorded'],
-        'active' => ['ok', 'This computer already has its protection allocation. No second job was created.', $intent['intent_id'], 'not_needed'],
-        'shared' => ['ok', 'This computer already uses its household protection allocation. No second job or seat was created.', $intent['intent_id'], 'not_needed'],
-        'refused' => ['err', 'The customer benefit does not currently allow protection for this computer. Nothing was sent to it.', $intent['intent_id']],
-        'conflict' => ['err', 'This computer or request conflicts with an existing protection allocation. Nothing new was started.', $intent['intent_id']],
-        default => ['err', 'The protection outcome is not known yet. Refresh later: Milepost reads back this same request and will not start a second one.', $intent['intent_id']],
+        'active' => ['ok', 'This computer already has its included protection. Nothing new was started.', $intent['intent_id'], 'not_needed'],
+        'shared' => ['ok', 'This computer already uses its household\'s included protection. Nothing new was started.', $intent['intent_id'], 'not_needed'],
+        'refused' => ['err', match (true) {
+            $result['refusal'] === 'earlier' => 'An earlier request for this computer has ended, and nothing was sent for this one. Review the installation again.',
+            $result['refusal'] === 'benefit' => 'The customer\'s benefit does not cover this computer right now. Nothing was sent to it. An administrator has to check the benefit.',
+            // Closed by the Gateway's read-back after a lost answer (mp_cbp_bridge_read): Bitdefender refused nothing.
+            (mp_cprp_intent($pdo, (string)$intent['intent_id'])['disposition'] ?? null) === 'start_closed'
+                => 'This request was not started in time, so it is closed. Nothing was sent to this computer. Review the installation again.',
+            default => 'The installation was refused before it started. Nothing was sent to this computer. Ask an administrator to check this client\'s plan and package in Client setup. Then review the installation again.',
+        }, $intent['intent_id']],
+        'conflict' => ['err', 'This request conflicts with an earlier one for this computer\'s included protection. Nothing new was started. An administrator has to check it.', $intent['intent_id']],
+        default => ['err', (mp_cprp_intent($pdo, (string)$intent['intent_id'])['disposition'] ?? null) === 'job_created'
+            ? 'This installation was already started. Only its confirmation is still missing, and Milepost gets that by itself. Nothing was started twice.'
+            // bd_worker_confirm_included repeats this request once its review is over: 15 minutes at most, and the next run of the job.
+            : 'It is not known yet whether this installation was started. Milepost asks again by itself within about 20 minutes and starts nothing twice. Wait until then, and then review the installation again.', $intent['intent_id']],
     };
 }
 

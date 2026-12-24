@@ -213,21 +213,24 @@ function mp_bd_edr_choice_render(array $m): void
     $isAdmin = ($m['user']['role'] ?? '') === 'admin';
     $model = $m['clientSubscription']['subscription']['protection_model'] ?? null;
     $label = is_string($model) ? (MP_BD_EDR_PLAN_LABELS[$model] ?? null) : null;
+    $expired = ($m['clientSubscription']['subscription']['expired'] ?? false) === true ? '. This plan has expired. Renew it in GravityZone.' : '';
     $blocked = $model === 'mspSecureEssentials';
     $status = $on ? 'EDR: On' : 'EDR: Off';
     $package = array_column($m['autoRequests'], null, 'kind')['package'] ?? null;
     if ($settings === null) {
         $reason = $package['template_reason'] ?? null;
-        if ($blocked || $reason === 'edr_off_essentials') {
+        if ($blocked) {
             $status = 'EDR: On by default. This plan has no EDR, so packages are made without it.';
+        } elseif ($reason === 'edr_off_essentials') {
+            $status = 'EDR: On by default, but the last package was requested without it because the plan had no EDR then. An administrator can save EDR on here to make a package with it.';
         } elseif ($reason === 'edr_off_license') {
-            $status = "EDR: On by default. The current package was made without EDR because Bitdefender rejected it for this client's license.";
+            $status = "EDR: On by default, but the last package was requested without it because Bitdefender rejected EDR for this client's license. An administrator has to check the license in GravityZone. After that, saving EDR on here makes a package with it.";
         }
     }
     ?>
     <section class="bd-package bd-edr" aria-labelledby="bd-edr-title">
       <h2 id="bd-edr-title">EDR for this client</h2>
-      <?php if ($isAdmin): ?><p><?= e($label === null ? $m['planNote'] ?? 'Plan could not be read from Bitdefender.' : 'Plan: ' . $label) ?></p>
+      <?php if ($isAdmin): ?><p><?= e($label === null ? $m['planNote'] ?? 'Plan could not be read from Bitdefender.' : 'Plan: ' . $label . $expired) ?></p>
         <?php if (($m['planFailed'] ?? '') !== ''): ?><p class="bd-help" data-bd-plan-failed><?= e($m['planFailed']) ?></p><?php endif; ?>
       <?php endif; ?>
       <p><?= e($status) ?></p>

@@ -387,6 +387,16 @@ function bd_deploy_unproven_ending_sql(PDO $pdo): string
             AND p.state = 'installed' AND p.link_delivered_at >= d.link_delivered_at)" : '');
 }
 
+/**
+ * It failed or was canceled for certain: nothing of it can still be running, and its computer may get another installation.
+ *
+ * @return string a condition on bitdefender_deployments d
+ */
+function bd_deploy_failed_sql(PDO $pdo): string
+{
+    return "d.state IN ('failed','canceled') AND NOT (" . bd_deploy_unproven_ending_sql($pdo) . ')';
+}
+
 /** Paid orders keep their installations in a table of their own, which a portal without them does not have. */
 function bd_paid_installations_known(PDO $pdo): bool
 {

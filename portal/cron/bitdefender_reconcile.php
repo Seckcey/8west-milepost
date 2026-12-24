@@ -1,7 +1,9 @@
 <?php
 /**
  * Check existing installation receipts. Independently process queued company and package creation
- * for a current tenant administrator. The installed five-minute cron drives both phases.
+ * for a current tenant administrator, and have the Security Gateway confirm included protection
+ * that was installed and settle requests for it whose outcome stayed open. The installed five-minute
+ * cron drives all three phases.
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -17,7 +19,8 @@ $raw = cfg('security_gateway', []);
 $raw = is_array($raw) ? $raw : [];
 $receiptsEnabled = ($raw['reconcile_enabled'] ?? false) === true;
 $auto = mp_bd_auto_config($raw);
-if (!$receiptsEnabled && $auto === null) {
+$included = (((array)cfg('customer_protection', []))['enabled'] ?? false) === true;
+if (!$receiptsEnabled && $auto === null && !$included) {
     fwrite(STDOUT, "Bitdefender receipt checks disabled.\n"); $mpHeartbeat?->finish(0); exit(0);
 }
 $config = $receiptsEnabled ? mp_security_gateway_config($raw) : null;
@@ -62,6 +65,16 @@ try {
             $needsAdmin += $counts['needs_admin'];
         });
         fwrite(STDOUT, "Bitdefender provisioning: processed=$processed done=$done needs_admin=$needsAdmin failed_tenants=" . $run['failed'] . PHP_EOL);
+        $exitCode = max($exitCode, $run['exit_code']);
+    }
+    if ($included) {
+        $asked = $confirmed = 0;
+        $run = mp_run_active_tenants($pdo, static function () use ($pdo, &$asked, &$confirmed): void {
+            $counts = bd_worker_confirm_included($pdo);
+            $asked += $counts['asked'];
+            $confirmed += $counts['confirmed'];
+        });
+        fwrite(STDOUT, "Included protection: asked=$asked confirmed=$confirmed failed_tenants=" . $run['failed'] . PHP_EOL);
         $exitCode = max($exitCode, $run['exit_code']);
     }
     $mpHeartbeat?->finish($exitCode); exit($exitCode);

@@ -501,6 +501,8 @@ Ops manages this entry in its own file, `/etc/cron.d/milepost-bitdefender-reconc
 Without the entry, an install can sit at `awaiting_enrollment` or `pending_verification` until someone opens the computer's Bitdefender panel.
 The first phase checks installation evidence when `security_gateway.reconcile_enabled` is the boolean `true` and the reader allows the tenant. It checks unfinished installations, unclear installations (`pending_verification`) and installations an earlier version closed without proof after link delivery (putting those back into `pending_verification`, without starting anything). It checks the installation that has gone longest without a check first, so a long list does not starve later records, and makes at most one Bitdefender read per client per run. Archived computers already in `pending_verification` are skipped. The second phase processes automatic company and package setup under its own switch and tenant lock.
 
+The third phase asks the Security Gateway about included protection that is not settled yet. It runs for tenant `8west` when `customer_protection.enabled` is the boolean `true`, with valid `customer_protection.bridge_key` and `customer_protection.gateway` settings and the included-protection tables present, independently of `security_gateway.reconcile_enabled` and `security_gateway.customer_auto_provision_enabled`. It asks about two cases: included protection on a non-archived computer whose installation succeeded and is not confirmed yet (the Gateway can confirm it only while Bitdefender is on the computer, and a later replacement needs that confirmation), and requests without an installation whose outcome stayed open (`pending` or `unknown`), once their 15-minute review is over (the Gateway ties later requests for that computer to the open one and settles it only when the same request is repeated). It asks about at most 5 records per run within a 40-second budget, with up to 20 seconds for each record, so a slow client leaves time for the next. Every client has one turn before any client has a second, with the record waiting longest first. Before asking, Milepost moves the record to the back of the line, so one that gets no answer does not hold up another client. A succeeded installation that gets no confirmation has its turn again after 1 hour; an open request without an installation that gets no answer waits its turn from the back of the line on later runs. This phase starts, repeats and changes no installation (for open requests, the review is already over, so Milepost refuses any `start`). It cannot settle an installation without a link of its own (for example, when Bitdefender was already on the computer), because the Gateway can never confirm that case, so the job leaves it out. A computer that took over another computer's protection through a replacement has no allocation request of its own at the Gateway and is confirmed when the replacement finishes. Each run logs `Included protection: asked=0 confirmed=0 failed_tenants=0`.
+
 The production entry (approved five-minute `8west` schedule):
 
 ```cron
@@ -545,15 +547,17 @@ computer belongs to now.
    computer. As long as no replacement was recorded for this computer with its present client and
    company, **Record replacement** is under **Details, and replacing an old computer**, if the
    client has another computer whose included protection can move. A recorded replacement stands
-   above it, and can be recorded again until its installation has started, or after another
-   replacement has withdrawn it. After a finished replacement the panel shows only that result.
+   above it, and can be recorded again until its installation has started, once its installation
+   failed or was canceled for certain, or after another replacement has withdrawn it. After a
+   finished replacement the panel shows only that result.
    Under **Old computer**, choose the computer it replaces (the choice starts blank), choose the
    package and press **Record replacement** (the form sends `INSTALL BITDEFENDER`, which the server
    checks). This records the request only: nothing is installed or sent. The review lasts 15 minutes.
 3. **Install replacement on** followed by the computer's name. Once recorded, the replacement
-   section appears directly on the review panel. It names the old computer ("Old computer: …"), and
-   its form names the package it will install ("Package for the moved protection: …", with its
-   modules and antivirus-removal behavior). The **Install replacement on** button is shown only
+   section appears directly on the review panel. It names the old computer ("Recorded: … replaces ….
+   Nothing is installed yet. Next is step 3.", or "Old computer: …" when it cannot be installed
+   yet), and its form names the package it will install ("Package for the moved protection: …", with
+   its modules and antivirus-removal behavior). The **Install replacement on** button is shown only
    while any other installation could start, never beside an open question.
    A recorded replacement that cannot be installed says so on the page at once and has no button
    then: somebody else recorded it ("Only the staff member who recorded this replacement can install
@@ -575,21 +579,31 @@ computer belongs to now.
    confirm the old computer is free. If Bitdefender still shows the old computer installed or
    licensed, or cannot confirm it within 30 seconds, nothing is created; try again after it is
    removed. Otherwise the new computer's one job is created for the same protection. Its first
-   download link is checked the same way once more. Once the installation has started, nothing else
+   download link is checked the same way once more. While the installation is underway, nothing else
    can be recorded for that computer before **Finish replacement**.
 4. **Finish replacement** after the new computer shows installed, licensed and current protection.
-   The Gateway checks both computers again; until it proves the move, nothing moves and the request can
-   be finished later with the same request.
+   The Gateway checks both computers again; until it proves the move, nothing moves and, while the
+   installation is underway, the request can be finished later with the same request.
 
-**Warning:** A recorded replacement gets one installation. If it fails for any reason, the portal
-cannot start it again, and no other replacement can be recorded for that protection. Staff must not
-rely on **Finish replacement** then. It cannot complete a failed replacement, not even after somebody
-installs Bitdefender by hand. A failed replacement needs a repair of its records by hand.
+When the installation of a replacement failed or was canceled for certain, the replacement section
+shows "The installation on … failed or was canceled, so it did not move the included protection."
+(followed by "You can record the replacement again." when that old computer's protection is still
+available, or "… can't be recorded again: its included protection has moved to another computer, or
+is moving there now. Record another old computer only if … replaces that one." if it moved or is
+moving elsewhere) and "Recorded last time: …". Nothing has moved: the included protection stays with
+the old computer, and the replacement can be recorded and installed again, for the same computer or
+another one. While it is not certain that the installation ended (for example, the agent never
+reported back after it received the link, so the installation stays in `pending_verification` or
+ended without proof), it still blocks recording another replacement until it is settled. **Finish
+replacement** is not offered for a failed replacement and cannot complete one, not even after
+somebody installs Bitdefender by hand.
 
 The replacement recorded last for a computer counts, also when it names another old computer. A
-newer request for the same protection replaces an uninstalled one; once an installation has started,
-nothing else can be recorded for that computer or that protection before **Finish replacement**. A
-protection with an earlier immediate replacement record is not continued here.
+newer request for the same protection withdraws an uninstalled one or one whose installation failed
+or was canceled for certain. Only an installation that is underway (including one whose ending is
+not certain, or a succeeded one waiting to be finished) blocks recording another replacement for
+that computer or that protection before **Finish replacement**. A protection with an earlier
+immediate replacement record is not continued here.
 
 ## Threats
 

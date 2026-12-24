@@ -86,6 +86,11 @@ test('checking status and drawing it changes nothing at Bitdefender and starts n
   assert.doesNotMatch(read('cron/bitdefender_reconcile.php'), /bitdefender_protection_|mp_bd_protection_/);
 });
 
+test('confirming included protection starts, repeats and changes no installation', () => {
+  assert.ok(functions.has('bd_worker_confirm_included'));
+  assert.equal(way(functions.get('bd_worker_confirm_included') ?? '', changes), '');
+});
+
 test('protection evidence only reads, and only this tenant', () => {
   for (const file of ['lib/bitdefender_protection_status.php', 'lib/bitdefender_protection_store.php']) {
     const source = read(file);

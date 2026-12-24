@@ -3,6 +3,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_workspace_store.php';
 
 const BD_WORKER_LIMIT = 200;
+const BD_WORKER_CONFIRMS = 5;             // included protection asked about in one run
+const BD_WORKER_ASK_SECONDS = 20;         // for one of these questions, so a slow client leaves time for the next
+const BD_WORKER_CONFIRM_AGAIN = 3600;     // seconds until one that could not be confirmed has its turn again
 
 /**
  * Every unfinished installation, and every one an earlier version closed without proof, the one nobody has
@@ -67,6 +70,63 @@ function bd_worker_pass(PDO $pdo, string $slug, callable $readEndpoint, int $bud
             // One damaged or contended record must not keep the others from being checked.
             if ($pdo->inTransaction()) $pdo->rollBack();
             $result['unavailable']++;
+        }
+    }
+    return $result;
+}
+
+/**
+ * Ask the Security Gateway about included protection that is not settled:
+ *  - an installation that succeeded. The Gateway can confirm it only while Bitdefender is on the computer, and a later replacement
+ *    needs that. Without a link of its own (Bitdefender was there already) it never can, so that one is left out;
+ *  - a request without an installation whose outcome stayed open. The Gateway ties every later request of that computer to it and
+ *    settles it only when the same request is repeated. Its review is over, so mp_cbp_start_guard refuses any start.
+ * Every client has one turn before any client has a second, and the one waiting longest comes first. Before it is asked about, it
+ * goes to the back of the line, so one without an answer never keeps another client waiting. No installation is started, repeated
+ * or changed. A computer that takes over another one's protection has no request of its own at the Gateway; its finished move
+ * confirms it.
+ * @return array{asked:int,confirmed:int}
+ */
+function bd_worker_confirm_included(PDO $pdo, ?callable $transport = null, int $budgetSeconds = 40): array
+{
+    $result = ['asked' => 0, 'confirmed' => 0];
+    $tenant = tenant_require();
+    try {
+        $config = mp_cbp_config();
+    } catch (MpCbpRefused) {
+        return $result;
+    }
+    if (!$config['admission'] || bd_deploy_tenant_slug($pdo, $tenant) !== '8west' || !mp_cbp_storage_ready($pdo)) return $result;
+    $deadline = mp_security_gateway_deadline($budgetSeconds);
+    $waiting = tenant_query($pdo, "SELECT i.* FROM customer_benefit_protection_intents i
+        JOIN agents a ON a.id = i.agent_id AND a.tenant_id = i.tenant_id
+        LEFT JOIN bitdefender_deployments d ON d.id = i.deployment_id AND d.tenant_id = i.tenant_id
+        WHERE i.tenant_id = ? AND ((i.deployment_id IS NULL AND i.gateway_outcome IN ('pending','unknown') AND i.review_expires_at <= ?)
+          OR (i.gateway_outcome <> 'active' AND d.state = 'succeeded' AND d.link_delivered_at IS NOT NULL AND a.is_archived = 0
+            AND (i.updated_at < d.updated_at OR i.updated_at <= ?)))"
+        . (mp_cprp_storage_ready($pdo) ? ' AND NOT EXISTS (SELECT 1 FROM customer_protection_replacement_steps s
+            WHERE s.tenant_id = i.tenant_id AND s.new_intent_id = i.intent_id)' : '') . '
+        ORDER BY ROW_NUMBER() OVER (PARTITION BY i.customer_id ORDER BY i.updated_at, i.intent_id), i.updated_at, i.intent_id
+        LIMIT ' . BD_WORKER_CONFIRMS, [$tenant, bd_utc(), bd_utc(-BD_WORKER_CONFIRM_AGAIN)])->fetchAll(PDO::FETCH_ASSOC);
+    $update = static fn(array $intent, array $change): array => bd_with_lock_wait($pdo, static fn(): array => mp_active_tenant_write($pdo, $tenant,
+        static fn(): array => mp_cbp_intent_update($pdo, $intent, $change, time())));
+    foreach ($waiting as $intent) {
+        if (hrtime(true) >= $deadline) break;
+        $within = mp_security_gateway_within(min($deadline, mp_security_gateway_deadline(BD_WORKER_ASK_SECONDS)), $transport);
+        try {
+            $intent = $update($intent, []);   // refused when anything changed it since it was read
+            $result['asked']++;
+            if ($intent['deployment_id'] === null) {
+                $answer = mp_cbp_gateway_allocate($config, $intent, $within);
+                bd_with_lock_wait($pdo, static fn(): bool => mp_cbp_record_outcome($pdo, $intent, $answer, time()));
+                continue;
+            }
+            mp_cprp_reconcile($config, $intent, (string)$intent['allocation_id'], $within, true);
+            $update($intent, ['gateway_outcome' => 'active']);
+            $result['confirmed']++;
+        } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+        catch (Throwable) {
+            // Not proved yet, or no answer. It has its turn again later.
         }
     }
     return $result;
