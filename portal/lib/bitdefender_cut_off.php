@@ -10,11 +10,11 @@ require_once __DIR__ . '/tenancy.php';
 /** A computer that is cut off can't report. One that did, this long after, is offline for another reason. */
 const MP_BD_CUT_OFF_SLACK_SECONDS = 900;
 
-/** @return array<int,array{since:string,sure:bool}> by computer: when, and whether Bitdefender confirmed it */
+/** @return array<int,array{since:string,sure:bool,clock:string}> by computer: when, whether Bitdefender confirmed it, and what since is: when that was (confirmed), when Milepost read it (read), or when someone asked (asked) */
 function mp_bd_cut_off_computers(PDO $pdo): array
 {
     try {
-        $st = tenant_prepare($pdo, "SELECT agent_id, target_ref, state, created_at, settled_at FROM bitdefender_actions
+        $st = tenant_prepare($pdo, "SELECT agent_id, target_ref, state, created_at, settled_at, result_json FROM bitdefender_actions
             WHERE tenant_id = :tenant AND agent_id IS NOT NULL AND kind = 'isolate' AND state NOT IN ('refused','failed') AND reason <> 'superseded' AND ended_at IS NULL ORDER BY id");
         $st->execute(['tenant' => tenant_require()]);
         $rows = $st->fetchAll(PDO::FETCH_ASSOC);
@@ -26,7 +26,8 @@ function mp_bd_cut_off_computers(PDO $pdo): array
     if ($rows !== []) require_once __DIR__ . '/bitdefender_isolation.php';
     foreach ($rows as $row) {
         if (!mp_bd_isolation_counts($pdo, (int)$row['agent_id'], (string)$row['target_ref'])) continue;
-        $out[(int)$row['agent_id']] = $row['state'] === 'done' ? ['since' => (string)$row['settled_at'], 'sure' => true] : ['since' => (string)$row['created_at'], 'sure' => false];
+        [$at, $theirs] = $row['state'] === 'done' ? mp_bd_action_confirmed($row) : [(string)$row['created_at'], false];
+        $out[(int)$row['agent_id']] = ['since' => $at, 'sure' => $row['state'] === 'done', 'clock' => $theirs ? 'confirmed' : ($row['state'] === 'done' ? 'read' : 'asked')];
     }
     return $out;
 }
@@ -46,6 +47,6 @@ function mp_bd_cut_off_offline(?array $cut, ?string $lastSeenAt): ?string
 {
     if ($cut === null || ($lastSeenAt !== null && strtotime($lastSeenAt . ' UTC') > strtotime($cut['since'] . ' UTC') + MP_BD_CUT_OFF_SLACK_SECONDS)) return null;
     $when = gmdate('M j, H:i', (int)strtotime($cut['since'] . ' UTC')) . ' UTC';
-    return $cut['sure'] ? "Offline — cut off from the network on purpose ($when)."
+    return $cut['sure'] ? 'Offline — cut off from the network on purpose (' . (($cut['clock'] ?? '') === 'read' ? "Milepost saw it $when; when it was confirmed is not known" : $when) . ').'
         : "Offline — someone asked Bitdefender to cut it off from the network ($when), not confirmed.";
 }

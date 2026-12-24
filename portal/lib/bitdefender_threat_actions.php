@@ -19,9 +19,12 @@ function mp_bd_threat_actions_render(array $m): void
     ['admin' => $admin, 'isolation' => $isolation, 'exclusions' => $exclusions, 'known' => $known] = $m['actions'];
     if ($isolation && $m['agent'] !== null) mp_bd_isolation_card($m['agent'], $known, $admin, 'Stop it from spreading');
     elseif ($isolation && $admin && $m['incident'] !== null) {
-        echo '<section class="card"><h3>Stop it from spreading</h3><p>',
-            ($m['details']['incident'] ?? $m['incident'])['kind'] === 'endpoint' ? "Milepost doesn't know which of your computers this is. Link it in Protection first, or cut it off in GravityZone."
-                : 'This threat is on several computers. Open the page of each one to cut it off from the network.', '</p></section>';
+        $incident = $m['details']['incident'] ?? $m['incident'];
+        echo '<section class="card"><h3>Stop it from spreading</h3><p>', match (true) {
+            $incident['kind'] === 'endpoint' => "Milepost doesn't know which of your computers this is. Link it in Protection first, or cut it off in GravityZone.",
+            $incident['computer_count'] === 1 => 'GravityZone names the computer of this threat. Open its page in Milepost to cut it off from the network.',
+            default => 'This threat is on several computers. Open the page of each one to cut it off from the network.',
+        }, '</p></section>';
     }
     if (!$exclusions || !$admin || $m['details'] === null) return;
     $alerts = mp_bd_exclusion_alerts($m['details']);

@@ -143,7 +143,7 @@ if ($tab === 'computers') {
     $data = ['view' => $view, 'computer' => $computer, 'installNotice' => $installNotice,
         'list' => mp_bd_saved_computers(db(), $source, $clients, $clientId, $access['customerVisible'], $view + ['agent' => $chosen], $now, $threats)];
 } elseif ($tab === 'threats') {
-    $data = ['view' => $view, 'computer' => $computer, 'exclusions' => mp_bd_actions_config((string)$slug, $rawConfig, 'exclusions') !== null, 'list' => mp_bd_threats(db(), $source, $clients, $clientId, $view, $computer, $now)];
+    $data = ['view' => $view, 'computer' => $computer, 'list' => mp_bd_threats(db(), $source, $clients, $clientId, $view, $computer, $now)];
 } elseif ($tab === 'products') {
     $data = ['deployEnabled' => $allowed(mp_security_gateway_deploy_config($rawConfig)),
         'packages' => $clientId > 0 ? $saved('packages')[$clientId]['packages'] ?? null : $saved('account_packages')[0]['account_packages'] ?? null];
@@ -182,7 +182,8 @@ $csrf = csrf_token();
 // One client's Protection is a tab of that client: its crumb and row of tabs lead the page, with
 // Protection marked, above Protection's own head and row. All clients' Protection has no client row.
 $clientLead = $clientId > 0 && $client !== null ? client_dashboard_lead($user, $client, mp_bd_workspace_url('computers', $clientId)) : '';
-$model = compact('user', 'clientLead', 'provider', 'query', 'clientId', 'client', 'clients', 'clientNames', 'now', 'csrf', 'connected', 'threats') + $access + $data;
+$model = compact('user', 'clientLead', 'provider', 'query', 'clientId', 'client', 'clients', 'clientNames', 'now', 'csrf', 'connected', 'threats') + $access + $data
+    + ['isolation' => mp_bd_actions_config((string)$slug, $rawConfig, 'isolation') !== null, 'exclusions' => mp_bd_actions_config((string)$slug, $rawConfig, 'exclusions') !== null];
 
 // The page's script asks for the results alone after a check. A notice waits for the page itself.
 if (isset($query['fragment'])) {

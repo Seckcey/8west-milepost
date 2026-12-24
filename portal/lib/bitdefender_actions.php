@@ -245,7 +245,21 @@ function mp_bd_action_others(array $request): string
 /** What came of a change that worked, as something of then: an email may be late, and by then somebody may have done the opposite. */
 function mp_bd_action_done(array $row, string $subject): string
 {
-    return sprintf(MP_BD_ACTION_KINDS[$row['kind']]['done'], $subject) . '. Bitdefender confirmed it at ' . substr((string)$row['settled_at'], 0, 16) . ' UTC.';
+    [$at, $theirs] = mp_bd_action_confirmed($row);
+    $at = substr($at, 0, 16) . ' UTC';
+    return sprintf(MP_BD_ACTION_KINDS[$row['kind']]['done'], $subject) . '. ' . ($theirs ? "Bitdefender confirmed it at $at." : "Milepost saw it at $at. When Bitdefender confirmed it is not known.");
+}
+
+/**
+ * When a change was confirmed, in UTC: the receipt's own time, which can be long before Milepost read it. Without that, as for an
+ * exclusion, it is when Milepost saw it, and whoever shows it has to say so.
+ *
+ * @return array{0:string,1:bool} the time, and whether it is the receipt's
+ */
+function mp_bd_action_confirmed(array $row): array
+{
+    $at = mp_security_gateway_timestamp(json_decode((string)($row['result_json'] ?? ''), true)['completed_at'] ?? null);
+    return $at === null ? [(string)$row['settled_at'], false] : [gmdate('Y-m-d H:i:s', (int)strtotime($at)), true];
 }
 
 /** Where one change stands, in one or two sentences. Escape it: the subject comes from a computer or from Bitdefender. */
@@ -290,7 +304,7 @@ function mp_bd_action_message(array $row, array $clients, string $baseUrl): arra
         'What: ' . $kind['label'] . ' - ' . mp_bd_action_line($row['subject']),
         (count($clients) > 1 ? 'Clients: ' : 'Client: ') . (implode(', ', array_map('mp_bd_action_line', $clients)) ?: 'not known in Milepost'),
         'Asked for by: ' . mp_bd_action_line($row['requested_name']),
-        'When: ' . $row['created_at'] . ' UTC',
+        'Asked for at: ' . $row['created_at'] . ' UTC',
     ];
     $lines[] = '';
     $lines[] = "If nobody on your team did this, check who can sign in to Milepost as an administrator.";

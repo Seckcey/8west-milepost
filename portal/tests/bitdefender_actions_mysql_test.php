@@ -69,19 +69,19 @@ ft_same(true, $reconnect['ok'], 'reconnecting never waits for it');
 $pdo->prepare('DELETE FROM bitdefender_actions WHERE id=?')->execute([$reconnect['row']['id']]);
 ft_same('running', $check($row)['state'], 'still running');
 $key = $row['idempotency_key'];
-$g->actions[$key] = bd_test_action_ended($g->actions[$key], 'succeeded');
+$g->actions[$key] = ['requested_at' => '2026-12-01T10:57:00+01:00', 'sent_at' => '2026-12-01T10:57:01+01:00', 'completed_at' => '2026-12-01T10:58:00.5+01:00'] + bd_test_action_ended($g->actions[$key], 'succeeded');   // long before Milepost asks
 $row = $check($row);
-ft_same(['done', 'PC-10 was cut off from the network. Bitdefender confirmed it at ' . substr($row['settled_at'], 0, 16) . ' UTC.', null, true], [$row['state'], mp_bd_action_text($row), $row['open_key'], $row['held_at'] !== null], 'done');
+ft_same(['done', 'PC-10 was cut off from the network. Bitdefender confirmed it at 2026-12-01 09:58 UTC.', null, true], [$row['state'], mp_bd_action_text($row), $row['open_key'], $row['held_at'] !== null], 'done');
 ft_same([2, 1], [$audits('bitdefender_change_asked'), $audits('bitdefender_change_result')], 'written down once each');
 $check(['settled_at' => null, 'state' => 'running'] + $row);
 ft_same(1, $audits('bitdefender_change_result'), 'a second look at a settled one writes nothing');
-ft_same(['since' => $row['settled_at'], 'sure' => true], mp_bd_cut_off_computers($pdo)[10], 'the offline alert knows');
+ft_same(['since' => '2026-12-01 09:58:00', 'sure' => true, 'clock' => 'confirmed'], mp_bd_cut_off_computers($pdo)[10], 'the offline alert knows');
 
 /* ── One email ── */
 ft_same(1, $pass()['mailed'], 'an email');
 ft_same(0, $pass()['mailed'], 'one, not two');
 ft_same([['alerts@example.test'], 'Bitdefender: Cut off from the network'], array_slice($mails[0], 0, 2), 'to the alert address');
-foreach (['PC-10 was cut off from the network. Bitdefender confirmed it at ', 'Client: Acme', 'Asked for by: The Boss', 'https://portal.example.invalid/agent.php?id=10'] as $text) ft_true(str_contains($mails[0][2], $text), $text);
+foreach (['PC-10 was cut off from the network. Bitdefender confirmed it at 2026-12-01 09:58 UTC.', 'Client: Acme', 'Asked for by: The Boss', 'https://portal.example.invalid/agent.php?id=10'] as $text) ft_true(str_contains($mails[0][2], $text), $text);
 
 /* ── Reconnected in GravityZone, and here ── */
 $again = static function () use ($pdo, $pass): void { $pdo->exec('UPDATE bitdefender_actions SET held_at = held_at - INTERVAL 11 MINUTE'); $pass(); };
@@ -194,7 +194,7 @@ $check($back);
 $third = $ask('isolate')['row'];
 $g->actions[$third['idempotency_key']] = bd_test_action_ended($g->actions[$third['idempotency_key']], 'succeeded');
 $check($third);
-foreach ([$row, $back, $third] as $n => $asked) $pdo->prepare('UPDATE bitdefender_actions SET settled_at = ? WHERE id = ?')->execute(["2026-12-01 10:0$n:30", $asked['id']]);
+foreach ([$row, $back, $third] as $n => $asked) $pdo->prepare('UPDATE bitdefender_actions SET result_json = JSON_SET(result_json, "$.completed_at", ?) WHERE id = ?')->execute(["2026-12-01T10:0$n:30Z", $asked['id']]);
 $pass();
 ft_same(['PC-10 was cut off from the network. Bitdefender confirmed it at 2026-12-01 10:00 UTC.', 'PC-10 was connected to the network again. Bitdefender confirmed it at 2026-12-01 10:01 UTC.',
     'PC-10 was cut off from the network. Bitdefender confirmed it at 2026-12-01 10:02 UTC.'], array_map(static fn(array $mail): string => strtok($mail[2], "\n"), $mails), 'says what happened then, not how it is now');
@@ -256,7 +256,7 @@ ft_same('running', $check($row)['state'], "another computer's does not count");
 $clear();
 $rule = ['agent_id' => null, 'subject' => 'Example.Alert', 'target_ref' => '', 'request' => ['alert' => 'Example.Alert', 'customers' => [$customer(1)], 'client_ids' => [1]]];
 $answer = $ask('exclusion_add', $rule);
-ft_same(['done', 'Example.Alert was excluded. Bitdefender confirmed it at ' . substr($answer['row']['settled_at'], 0, 16) . ' UTC.'], [$answer['row']['state'], $answer['text']], 'excluded');
+ft_same(['done', 'Example.Alert was excluded. Milepost saw it at ' . substr($answer['row']['settled_at'], 0, 16) . ' UTC. When Bitdefender confirmed it is not known.'], [$answer['row']['state'], $answer['text']], 'excluded');
 ft_same(['alert', 'customers', 'correlation_id', 'actor'], array_keys($g->sent[0]['add']), 'the path is not ours to choose');
 $ref = $answer['row']['action_ref'];
 $g->hidden = true;

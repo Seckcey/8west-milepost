@@ -255,6 +255,16 @@ $set(['rules' => $rules]);
 $has($send(1, "$list?fragment=1")[1], [], ['Another exclusion in this list'], 'no two rules for the same');
 $set(['rules' => $rules + [$xr(55) => $rule(55, 'Sample.Script', [3], ['other_companies' => 1])]]);
 $has($send(1, "$list?fragment=1")[1], ['Another exclusion in this list is for the same alert', 'stays excluded for: Birch', 'Birch &lt;img src=x&gt; and 1 other company'], [], 'what stays when one of two is removed');
+$ask = static function (array $over, array $others = []) use ($rule, $xr): string {
+    $one = $rule(60, 'Sample.Overlap', [1, 2], $over);
+    ob_start();
+    mp_bd_exclusion_rule_render($one, ['rules' => [$one, ...$others], 'names' => [sprintf('%08d-89ab-4def-8123-456789abcdef', 1) => 'Acme', sprintf('%08d-89ab-4def-8123-456789abcdef', 2) => 'Birch'], 'admin' => true, 'csrf' => 'x']);
+    return (string)ob_get_clean();
+};
+$has($ask([]), ['report this alert again for: Acme and Birch</p>'], ['stays excluded'], 'it is reported again for both');
+$has($ask([], [$rule(61, 'Sample.Overlap', [2])]), ['report this alert again for: Acme</p>', 'stays excluded for: Birch</p>'], [], 'each client is named once');
+$has($ask([], [$rule(61, 'Sample.Overlap', [1, 2])]), ['stays excluded for: Acme, Birch</p>'], ['report this alert again'], 'nothing changes for either');
+$has($ask(['active' => false]), ['It is switched off, so Bitdefender reports the same as before'], ['report this alert again'], 'one that is switched off');
 
 /* ── Removing ── */
 $remove = static function (int $n) use ($send, $list, $csrf, $xr, $same): string {

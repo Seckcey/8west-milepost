@@ -177,5 +177,6 @@ $html = $page(['details' => $own, 'actions' => $can(['admin' => false])]);
 tv_check(!str_contains($html, 'bitdefender_exclude.php') && !str_contains($html, 'Cut off from the network…') && str_contains($html, 'Check whether it is cut off'), 'a technician can only look');
 tv_check(!str_contains($page(['actions' => $can()]), 'bitdefender_exclude.php'), 'nor anybody before Bitdefender answered');
 tv_check(str_contains($page(['agent' => null, 'actions' => $can()]), "Milepost doesn't know which of your computers this is.")
-    && str_contains($page(['agent' => null, 'incident' => bd_test_extended(125, []), 'actions' => $can()]), 'This threat is on several computers.'), 'why it can not be cut off from here');
+    && str_contains($page(['agent' => null, 'incident' => bd_test_extended(125, []), 'actions' => $can()]), 'This threat is on several computers.')
+    && str_contains($page(['agent' => null, 'incident' => bd_test_extended(125, ['computer_count' => 1]), 'actions' => $can()]), 'GravityZone names the computer of this threat.'), 'why it can not be cut off from here');
 echo "ok - $passed threat view checks passed\n";

@@ -117,7 +117,7 @@ function mp_bd_exclusion_removable(array $rule, array $names): bool
     return $rule['ours'] && array_diff($rule['customers'], array_keys($names)) === [];
 }
 
-/** The clients of this rule for whom another active one of the same shape still covers the alert. @return list<string> their names. $names: customer id => name */
+/** The clients of this rule for whom another active one of the same shape still covers the alert. @return array<string,string> customer id => name, as $names has them */
 function mp_bd_exclusion_overlaps(array $rule, array $rules, array $names): array
 {
     $still = [];
@@ -127,7 +127,7 @@ function mp_bd_exclusion_overlaps(array $rule, array $rules, array $names): arra
         }
     }
     natcasesort($still);
-    return array_values($still);
+    return $still;
 }
 
 /** "Acme, Birch and 2 others". $names: customer id => name of this tenant's clients */
@@ -198,8 +198,11 @@ function mp_bd_exclusion_rule_render(array $rule, array $m): void
           <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
           <input type="hidden" name="form" value="<?= e(mp_bd_action_form()) ?>">
           <input type="hidden" name="rule_ref" value="<?= e($rule['rule_ref']) ?>">
-          <p>Bitdefender can then report this alert again for: <?= e($whom) ?></p>
-          <?php if (($still = mp_bd_exclusion_overlaps($rule, $m['rules'], $m['names'])) !== []): ?><p class="bd-notice">Another exclusion in this list is for the same alert. It stays, so the alert stays excluded for: <?= e(implode(', ', $still)) ?></p><?php endif; ?>
+          <?php $still = mp_bd_exclusion_overlaps($rule, $m['rules'], $m['names']);
+          $again = ['customers' => array_values(array_diff($rule['customers'], array_keys($still)))] + $rule;
+          if (!$rule['active']): ?><p>It is switched off, so Bitdefender reports the same as before when you remove it.</p>
+          <?php elseif ($again['customers'] !== [] || $rule['other_companies'] > 0): ?><p>Bitdefender can then report this alert again for: <?= e(mp_bd_exclusion_whom($again, $m['names'])) ?></p><?php endif; ?>
+          <?php if ($still !== []): ?><p class="bd-notice">Another exclusion in this list is for the same alert. It stays, so the alert stays excluded for: <?= e(implode(', ', $still)) ?></p><?php endif; ?>
           <button class="btn-primary" type="submit">Remove this exclusion</button>
         </form>
       </details>

@@ -71,6 +71,8 @@ $list = static function (array $seen) use ($pdo, $raw, $ep, $cmp): void {   // t
 };
 $link = static fn(int $n) => $pdo->prepare("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(1,10,1,?,?,'same_computer')")->execute([$cmp, $ep($n)]);
 $has($record()['why'], ['no current list'], [], 'nothing is saved yet');
+mp_bd_saved_finish($pdo, mp_bd_saved_begin($pdo, mp_bd_saved_source('8west', $raw), 1, 'computers'), ['state' => 'not_connected']);
+$has($record()['why'], ['not connected to a Bitdefender company', 'Client setup'], ['every few minutes'], 'waiting does not connect a client');
 $list([1 => 60]);
 $same(null, $record()['ref'], 'the same name alone is not enough');
 $has($record()['why'], ['does not know which record'], [], 'and the page says why');
@@ -190,7 +192,10 @@ $g->fail['control'] = [503, 'busy'];
 $same(503, $status, 'no answer about the computer');
 $has($html, ['The Security Gateway is busy', '<p role="status">The last request. Cut off from the network: not done.'], ['Being cut off', 'data-bd-again', '<form'], 'what came of the request is still told');
 $pdo->exec("UPDATE bitdefender_actions SET state = 'done', reason = ''");
-$has($send(1, "$page&fragment=1")[1], ["Milepost's own record: Cut off from the network since"], [], 'also when it worked');
+$has($send(1, "$page&fragment=1")[1], ['<p role="status">Milepost&#039;s own record: Cut off from the network since'], [], 'also when it worked');
+$pdo->exec("UPDATE bitdefender_actions SET kind = 'reconnect'");
+$has($send(1, "$page&fragment=1")[1], ['The Security Gateway is busy', '<p role="status">The last request. &lt;b&gt;Desk&lt;/b&gt; was connected to the network again.'], [], 'and that it was reconnected');
+$pdo->exec("UPDATE bitdefender_actions SET kind = 'isolate'");
 $g->fail = [];
 
 /* ── Linked to another record by now ── */
@@ -234,6 +239,35 @@ $pdo->exec("UPDATE bitdefender_match_decisions SET decision = 'same_computer'");
 $same([$ep(1), true, true, true], $knows(), 'as before');
 $same(null, mp_bd_isolation_ref($pdo, 999), 'no such computer');
 
+/* ── Asked at 09:57, confirmed at 09:58, read at 10:05: each time says which one it is ── */
+$kept = li_test_row($pdo, 'SELECT * FROM bitdefender_actions', []);
+$clocks = static function (string $result) use ($pdo, $send, $page, $form, $ep, &$g): array {
+    $pdo->prepare("UPDATE bitdefender_actions SET created_at='2026-12-01 09:57:00', settled_at='2026-12-01 10:05:00', result_json=?")->execute([$result]);
+    $known = mp_bd_isolation_known($pdo, 10);
+    ob_start();
+    mp_bd_isolation_card(['id' => 10], $known, true);
+    $card = (string)ob_get_clean();
+    ob_start();   // a reconnect that did not work after it
+    mp_bd_isolation_card(['id' => 10], ['row' => ['kind' => 'reconnect', 'state' => 'failed', 'reason' => 'task_failed', 'created_at' => '2026-12-01 10:30:00', 'settled_at' => '2026-12-01 10:40:00'] + $known['row'], 'cut' => $known['cut']], true);
+    $still = (string)ob_get_clean();
+    $g->computers[$ep(1)] = ['isolated' => false];
+    $send(1, $page, $form);
+    $g->computers[$ep(1)] = ['isolated' => true];
+    return ['card' => $card, 'still' => $still, 'mail' => mp_bd_action_message($known['row'], ['Acme'], '')[1], 'again' => $send(1, $page)[1], 'alert' => (string)mp_bd_cut_off_offline($known['cut'], null)];
+};
+$told = $clocks('{"progress":"","completed_at":"2026-12-01T10:58:00+01:00"}');
+$has($told['card'], ['Cut off from the network since Dec 1, 2026 09:58 UTC, by '], ['10:05', '09:57'], 'the card: confirmed');
+$has($told['still'], ['Cut off from the network since Dec 1, 2026 09:58 UTC. Reconnect to the network: not done.', 'Asked for at Dec 1, 2026 10:30 UTC.'], ['10:05', '10:40'], 'with a request after it: confirmed, and asked');
+$has($told['mail'], ['Bitdefender confirmed it at 2026-12-01 09:58 UTC.', 'Asked for at: 2026-12-01 09:57:00 UTC'], ['10:05'], 'the email: confirmed, and asked');
+$has($told['again'], ['This form was already sent at 2026-12-01 09:57 UTC', 'Bitdefender confirmed it at 2026-12-01 09:58 UTC.'], ['2026-12-01 10:05'], 'the same form again: asked, and confirmed');
+$has($told['alert'], ['on purpose (Dec 1, 09:58 UTC).'], [], 'the offline alert: confirmed');
+$told = $clocks('{"progress":""}');
+$has($told['card'], ['Milepost saw it at Dec 1, 2026 10:05 UTC; when Bitdefender confirmed it is not known'], ['since'], 'without the time of the confirmation: read, and it says so');
+$has($told['still'], ['Milepost saw it at Dec 1, 2026 10:05 UTC; when Bitdefender confirmed it is not known'], ['since'], 'also with a request after it');
+foreach (['mail', 'again'] as $where) $has($told[$where], ['Milepost saw it at 2026-12-01 10:05 UTC. When Bitdefender confirmed it is not known.'], ['Bitdefender confirmed it at'], "also in: $where");
+$has($told['alert'], ['on purpose (Milepost saw it Dec 1, 10:05 UTC; when it was confirmed is not known).'], [], 'and in the offline alert');
+$pdo->prepare('UPDATE bitdefender_actions SET created_at=?, settled_at=?, result_json=?')->execute([$kept['created_at'], $kept['settled_at'], $kept['result_json']]);
+
 /* ── On its way, with and without news ── */
 $draws = static function (string $reason) use ($pdo): string {
     $row = ['state' => 'running', 'reason' => $reason, 'settled_at' => null, 'result_json' => '{"progress":"queued"}'] + mp_bd_action_latest($pdo, 10, MP_BD_ISOLATION_KINDS);
@@ -273,6 +307,7 @@ $has($alert(11), ['Offline'], ['cut off'], 'another computer is just offline');
 $words = static fn(string $message): array => mp_operator_alert_language(['rule_key' => 'offline', 'metric_key' => 'offline', 'message' => $message]);
 $same(['This computer was cut off from the network on purpose', 'This computer has not checked in'], [$words($alert(10))['title'], $words($alert(11))['title']], 'also in the words people read first');
 $same(false, str_contains($alert(10), 'Reconnect'), 'an email about the end of it gives no order');
+$has($words($alert(10))['summary'], ['can not check in while it is cut off'], ['Until it is reconnected'], 'which is also true after it was resolved');
 $pending = (string)mp_bd_cut_off_offline(['since' => '2026-12-01 10:00:00', 'sure' => false], null);
 $same(['This computer may be cut off from the network on purpose', true], [$words($pending)['title'], str_contains($pending, 'Dec 1, 10:00 UTC')], 'one that is not confirmed');
 $same(null, mp_bd_cut_off_offline(['since' => '2026-12-01 10:00:00', 'sure' => true], '2026-12-01 12:00:00'), 'nor one that reported long after it was cut off');

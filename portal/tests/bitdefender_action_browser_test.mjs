@@ -116,6 +116,27 @@ try {
   assert.equal(await t.card.getByRole('link', { name: 'Try again' }).count(), 1);
   await t.page.close();
 
+  // The page opens while a request is open and Bitdefender can't be reached: that the request is saved is said at once, and what comes of it later.
+  t = await open(drawn.askingAgain, [{ body: drawn.refusedOpen, status: 503 }, { body: drawn.refusedOpen, status: 503 }, drawn.cutOff]);
+  await t.card.getByRole('alert').waitFor();
+  assert.match(await t.card.getByRole('status').textContent(), /^The last request[.] Cut off from the network: on its way[.]/);
+  assert.match(await t.said.textContent(), /Try again in a minute[.] The last request[.] Cut off from the network: on its way/);
+  await t.tick(16);
+  await t.asks(2);
+  assert.equal(await t.card.getByRole('alert').count(), 1, 'and stays said');
+  await t.tick(16);
+  await t.card.locator('h2').getByText('Cut off from the network', { exact: true }).waitFor();
+  await t.page.close();
+  t = await open(drawn.askingAgain, [{ body: drawn.refusedOpen, status: 503 }]);
+  await t.card.getByRole('alert').waitFor();
+  for (let count = 2; count <= 5; count++) {
+    await t.tick(16);
+    await t.asks(count);
+  }
+  await t.tick(300);
+  assert.deepEqual([t.asked.length, await t.card.getByRole('link', { name: 'Try again' }).count()], [5, 1], 'not for ever');
+  await t.page.close();
+
   // While Bitdefender works on it the section asks again, and stops once there is nothing to wait for.
   t = await open(drawn.askingAgain, [drawn.working, drawn.pickedUp, drawn.cutOff]);
   await t.card.getByText('It may be off.', { exact: false }).waitFor();
@@ -178,6 +199,7 @@ try {
   await t.card.getByText(unread, { exact: true }).waitFor();
   await t.tick(300);
   assert.deepEqual([t.asked.length, await t.card.locator('.tag-running').count(), await t.said.textContent()], [6, 1, unread], 'it stops, and what was known is still there');
+  assert.equal(await t.card.getByText('has not picked it up yet', { exact: false }).count(), 0, 'but not that the computer waits: it may have picked it up by now');
   await t.page.close();
 
   // Someone who types the name of a server is left alone until they are done.

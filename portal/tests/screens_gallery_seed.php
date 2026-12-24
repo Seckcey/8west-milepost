@@ -482,7 +482,7 @@ if ($dataset === 'connected' && !$progressSet) {
     foreach ([['CRD-BREAK', 10, 'Break room PC', 9000, true], ['BAG-RECEPTION', 20, 'Reception', 40, false]] as $n => [$host, $cid, $name, $ago, $done]) {
         put($pdo, 'bitdefender_actions', ['tenant_id' => 1, 'client_id' => $cid, 'agent_id' => $agentIds[$host], 'customer_id' => uuid($cid), 'kind' => 'isolate', 'subject' => $name,
             'target_ref' => $endpointOf($host), 'request_json' => ['computer_name' => $host], 'idempotency_key' => 'mpa_' . sprintf('%032x', $n + 1), 'action_ref' => 'cac_' . sprintf('%032x', $n + 1),
-            'open_key' => $done ? null : 'isolate:' . $endpointOf($host), 'state' => $done ? 'done' : 'running', 'result_json' => ['progress' => $done ? '' : 'queued'],
+            'open_key' => $done ? null : 'isolate:' . $endpointOf($host), 'state' => $done ? 'done' : 'running', 'result_json' => ['progress' => $done ? '' : 'queued', 'completed_at' => $done ? gmdate('Y-m-d\TH:i:s\Z', strtotime(at($ago - 60) . ' UTC')) : null],
             'requested_by' => 1, 'requested_name' => 'Avery Quinn', 'created_at' => at($ago), 'checked_at' => at($done ? $ago - 60 : 5), 'settled_at' => $done ? at($ago - 60) : null,
             'held_at' => $done ? at(300) : null, 'mailed_at' => $done ? at($ago - 120) : null]);
     }

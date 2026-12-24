@@ -45,6 +45,9 @@ function mp_bd_isolation_record(PDO $pdo, string $slug, array $raw, array $agent
     if (!mp_bd_customer_uuid_valid($agent['suite_customer_id'])) return ['ref' => null, 'why' => MP_BD_ACTION_REASONS['not_mapped'], 'linked' => null];
     $answers = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), [$client], ['computers']);
     $saved = $answers[$client]['computers'] ?? null;
+    if (mp_bd_saved_usable($saved) && $saved['state'] === 'not_connected') {
+        return ['ref' => null, 'why' => 'This client is not connected to a Bitdefender company yet. An administrator connects it in Client setup, under Protection.', 'linked' => null];
+    }
     if (!mp_bd_saved_usable($saved) || $saved['payload'] === null) {
         return ['ref' => null, 'why' => "Milepost has no current list of this client's computers at Bitdefender. It asks every few minutes. Until then, use GravityZone.", 'linked' => null];
     }
@@ -146,16 +149,26 @@ function mp_bd_isolation_form(array $post, array $session): ?string
     return $post['action'];
 }
 
+function mp_bd_isolation_time(string $at): string
+{
+    return mp_bd_workspace_time(gmdate('Y-m-d\TH:i:s\Z', (int)strtotime($at . ' UTC')));
+}
+
+/** Since when, by Bitdefender's confirmation. When only Milepost's own time is there, it says that. No full stop. */
+function mp_bd_isolation_since(string $at, bool $theirs): string
+{
+    return 'Cut off from the network' . ($theirs ? ' since ' . mp_bd_isolation_time($at) : ' (Milepost saw it at ' . mp_bd_isolation_time($at) . '; when Bitdefender confirmed it is not known)');
+}
+
 /** The line about the last request, for a computer's page and a threat. It is Milepost's own record, so it says when. */
 function mp_bd_isolation_line(?array $row): string
 {
     if ($row === null) return '';
-    $when = mp_bd_workspace_time(gmdate('Y-m-d\TH:i:s\Z', (int)strtotime(($row['settled_at'] ?? $row['created_at']) . ' UTC')));
     return match (true) {
         mp_bd_action_open($row) => mp_bd_action_text($row),
-        $row['kind'] === 'isolate' && $row['state'] === 'done' => $row['ended_at'] === null ? "Cut off from the network since $when, by {$row['requested_name']}." : '',
+        $row['kind'] === 'isolate' && $row['state'] === 'done' => $row['ended_at'] === null ? mp_bd_isolation_since(...mp_bd_action_confirmed($row)) . ", by {$row['requested_name']}." : '',
         $row['state'] === 'done' => '',
-        default => mp_bd_action_text($row) . " ($when)",
+        default => mp_bd_action_text($row) . ' Asked for at ' . mp_bd_isolation_time($row['created_at']) . '.',
     };
 }
 
@@ -172,7 +185,7 @@ function mp_bd_isolation_card(array $agent, array $known, bool $admin, string $h
     $line = mp_bd_isolation_line($row);
     // The last request may be a reconnect that did not work: it is still cut off.
     if ($cut !== null && $cut['sure'] && ($row['kind'] ?? '') === 'reconnect') {
-        $line = 'Cut off from the network since ' . mp_bd_workspace_time(gmdate('Y-m-d\TH:i:s\Z', (int)strtotime($cut['since'] . ' UTC'))) . '. ' . $line;
+        $line = mp_bd_isolation_since($cut['since'], $cut['clock'] === 'confirmed') . '. ' . $line;
     }
     ?>
   <section class="card" id="bitdefender-network">
@@ -201,15 +214,20 @@ function mp_bd_isolation_render(array $m): void
   <section id="bd-isolation" class="bd-package"<?php if ($asking || $open): ?> data-bd-action-src="<?= e($url . '&fragment=1') ?>"<?php endif; ?><?php if ($open): ?> data-bd-again="<?= $row['state'] === 'running' ? 5 : 30 ?>"<?php endif; ?>>
     <?php if ($m['record']['ref'] === null): ?><p class="bd-notice"><?= e($m['record']['why']) ?></p>
     <?php elseif ($m['refusal'] !== null): ?><p class="bd-notice" role="alert"><?= e($m['refusal']) ?></p>
-    <?php if ($row !== null && ($open || in_array($row['state'], ['refused', 'failed', 'unknown'], true))): ?><p role="status">The last request. <?= e(mp_bd_action_text($row)) ?></p>
-    <?php elseif (($line = mp_bd_isolation_line($row)) !== ''): ?><p>Milepost's own record: <?= e($line) ?></p><?php endif; ?>
+    <?php // A cut-off that is over says nothing any more. Everything else is all there is to tell while the computer can't be read.
+    $said = match (true) {
+        $row === null => '',
+        $row['kind'] === 'isolate' && $row['state'] === 'done' => ($line = mp_bd_isolation_line($row)) === '' ? '' : "Milepost's own record: $line",
+        default => 'The last request. ' . mp_bd_action_text($row),
+    };
+    if ($said !== ''): ?><p role="status"><?= e($said) ?></p><?php endif; ?>
     <p><a class="btn-ghost" href="<?= e($url) ?>">Try again</a></p>
     <?php elseif ($asking): ?>
     <p data-bd-status>Asking Bitdefender whether this computer is cut off…</p>
     <noscript><a class="btn-primary" href="<?= e($url . '&live=1') ?>">Show its state</a></noscript>
     <?php elseif ($live === []): ?>
     <h2><span class="tag tag-running"><?= $row['kind'] === 'isolate' ? 'Being cut off' : 'Being reconnected' ?></span></h2>
-    <p class="bd-notice" role="status"><?= e(mp_bd_action_text($row)) ?><?php if ($row['reason'] !== 'no_lookup' && (json_decode((string)$row['result_json'], true)['progress'] ?? '') === 'queued'): ?> The computer has not picked it up yet. It may be off.<?php endif; ?></p>
+    <p class="bd-notice" role="status"><?= e(mp_bd_action_text($row)) ?><?php if ($row['reason'] !== 'no_lookup' && (json_decode((string)$row['result_json'], true)['progress'] ?? '') === 'queued'): ?><span data-bd-progress> The computer has not picked it up yet. It may be off.</span><?php endif; ?></p>
     <?php if ($m['admin'] && $row['kind'] === 'isolate') mp_bd_isolation_reconnect($m, (string)json_decode($row['request_json'], true)['computer_name']); ?>
     <?php else: $computer = $live['computer']; ?>
     <h2><?= $isolated === null ? '<span class="tag">Can\'t tell</span>' : ($isolated ? '<span class="tag tag-st-open">Cut off from the network</span>' : '<span class="tag tag-st-resolved">Not cut off</span>') ?></h2>

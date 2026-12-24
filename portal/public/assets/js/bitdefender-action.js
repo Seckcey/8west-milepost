@@ -48,24 +48,26 @@
       const parsed = new DOMParser().parseFromString(await response.text(), 'text/html');
       const next = parsed.body.firstElementChild;
       if (!next || next.id !== card.id || next.nextElementSibling) throw new Error('Missing section');
-      // The first answer may be a refusal. A later one keeps what is shown and asks once more, unless the change itself is over.
-      if (response.status === 503 && card.dataset.bdAgain && next.dataset.bdAgain) throw new Error('No answer');
+      // A refusal is shown when there is no answer yet. Later it keeps what is shown and asks once more, unless the change itself is over.
+      const refused = response.status === 503;
+      if (refused && next.dataset.bdAgain && !card.querySelector('[data-bd-status], [role="alert"]')) throw new Error('No answer');
       if (card.querySelector('[data-bd-sent]')) return;
       // Someone began to type while the answer was on its way.
       if (busy(card)) return again(5);
       const focused = card.contains(document.activeElement) ? document.activeElement.id : '';
       const said = words(card);
       card.replaceWith(next);
-      failures = 0;
+      failures = refused ? failures + 1 : 0;
       if (focused) {
         next.tabIndex = -1;   // for when the button that had the keyboard is gone
         (document.getElementById(focused) || next).focus();
       }
       if (announce && words(next) !== said) announce.textContent = words(next);
-      if (next.dataset.bdAgain) again(Number(next.dataset.bdAgain));
+      if (next.dataset.bdAgain && failures < 5) again(refused ? 15 : Number(next.dataset.bdAgain));
     } catch {
       failures += 1;
       if (card.dataset.bdAgain && failures < 5) return again(15);
+      card.querySelector('[data-bd-progress]')?.remove();   // it may have by now
       say(card, 'Milepost could not read this from Bitdefender just now. Reload the page to try again.');
     } finally {
       window.clearTimeout(timer);

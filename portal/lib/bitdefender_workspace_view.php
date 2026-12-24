@@ -255,7 +255,7 @@ function mp_bd_workspace_render_choice(array $m): void
 }
 
 /** What Milepost can and can't do with Bitdefender, for whoever wonders. */
-function mp_bd_workspace_render_abilities(bool $threats = false): void
+function mp_bd_workspace_render_abilities(bool $threats = false, bool $isolation = false, bool $exclusions = false): void
 {
     ?>
   <details class="bd-abilities"><summary>What Milepost can and can't do with Bitdefender</summary>
@@ -263,6 +263,8 @@ function mp_bd_workspace_render_abilities(bool $threats = false): void
       <section><h2>Milepost can</h2><ul>
         <li>Show which computers Bitdefender protects, for every client.</li>
         <?php if ($threats): ?><li>Show the threats Bitdefender found and how they unfolded, for every client whose plan includes EDR.</li><?php endif; ?>
+        <?php if ($isolation): ?><li>Cut a computer off from the network and reconnect it. An admin does that.</li><?php endif; ?>
+        <?php if ($exclusions): ?><li>Stop Bitdefender from reporting an alert that Milepost's own Agent sets off. An admin does that.</li><?php endif; ?>
         <li>Connect a client to Bitdefender and create its installation package. An admin does that.</li>
         <li>Install Bitdefender on Windows computers, on up to <?= BD_GROUP_MAX_COMPUTERS ?> of one client at once. Admins and technicians can do that.</li>
         <li>Install on a computer that is offline as soon as it is back, for up to 7 days.</li>
@@ -274,7 +276,7 @@ function mp_bd_workspace_render_abilities(bool $threats = false): void
         <li>Promise that it works on a Windows server. That has not been tested yet.</li>
         <li>Promise that another antivirus is removed. That depends on the package and on that product.</li>
         <li>Uninstall Bitdefender.</li>
-        <?php if ($threats): ?><li>Isolate a computer, stop a program or change an incident. Use GravityZone for that.</li>
+        <?php if ($threats): ?><li><?= $isolation ? 'Stop' : 'Isolate a computer, stop' ?> a program or change an incident. Use GravityZone for that.</li>
         <li>Change policies, plans, licenses or existing packages. Use GravityZone for that.</li>
         <?php else: ?><li>Change policies, plans, licenses or existing packages, or show the details of an incident. Use GravityZone for that.</li><?php endif; ?>
       </ul></section>
@@ -308,7 +310,7 @@ function mp_bd_workspace_render(array $m): void
       </select><button class="btn-ghost" type="submit">View</button></div>
     </form>
   </div>
-<?php mp_bd_workspace_render_abilities($m['threats'] ?? false); ?>
+<?php mp_bd_workspace_render_abilities($m['threats'] ?? false, $m['isolation'] ?? false, $m['exclusions'] ?? false); ?>
   <?php /* Protection's parts (MP_BD_WORKSPACE_TABS) and its detailed reports, in the row of tabs
            security.php shows too; the page has already refused anyone else. */ ?>
   <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId, 'provider' => $m['provider'] ?? '', 'threats' => $m['threats'] ?? false]), $tab) ?>
