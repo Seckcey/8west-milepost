@@ -92,7 +92,7 @@ foreach ($cases as [$kind, $request, $after, $label, $done]) {
     ft_same($done, mp_bd_action_text($row), "$kind: only what the answer proves");
     $pass();
     ft_same([["Bitdefender: $label", $done]], array_map(static fn(array $mail): array => array_slice($mail, 0, 2), $mails), "$kind: one email");
-    foreach (["What: $label - PC-10", 'Client: Acme', 'Asked for by: The Boss', 'https://portal.example.invalid/agent.php?id=10'] as $line) ft_true(str_contains($mails[0][2], $line), "$kind: $line");
+    foreach (["What: $label - PC-10", 'Client: Acme', 'Asked for by: The Boss', 'https://portal.example.invalid/bitdefender_agent.php?id=10'] as $line) ft_true(str_contains($mails[0][2], $line), "$kind: $line");
     $which = $request === [] ? '' : ' module=' . $request['module'] . ' to=' . ($request['enabled'] ? 'on' : 'off');
     ft_same([['bitdefender_change_asked', "client=1 change=$kind state=sending$which"], ['bitdefender_change_result', "client=1 change=$kind state=done$which ref={$row['action_ref']}"]],
         $audits(), "$kind is written down");

@@ -49,6 +49,7 @@ function mp_bd_modules_offer(array $modules, ?string $planModel, bool $server, s
         '' => '',
         'disabled' => 'Changing modules is switched off at the Security Gateway for your company.',
         'modules_unreadable' => "This can't be changed safely. " . MP_BD_ACTION_REASONS[$refusal],
+        'in_progress' => MP_BD_ACTION_MODULE_WAITS,
         default => MP_BD_ACTION_REASONS[$refusal] ?? "The Security Gateway doesn't allow a change of this computer's modules now.",
     };
     $labels = mp_bd_module_labels();

@@ -197,6 +197,22 @@ foreach(['installation','answer'] as $how) {
     check($with($computer(),$ref)==='ok',"an earlier enrollment that had neither, by its $how");
 }
 
+// Bitdefender was installed again since, which made another record. Both are written down for the new enrollment.
+$answered=static function(int $id,string $ref,string $decision)use($p):void { $p->exec("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(1,$id,1,'cmp_x','$ref','$decision')"); };
+foreach(['same_computer','old_record'] as $decision) foreach(['paid_order','place_unclear'] as $reason) {
+    if($reason==='paid_order') { $old=$computer();$order($old,'accepted'); } else [$old]=$place();
+    $first=$underRecord($old,'answer');$now=$computer();$second='ep_'.bin2hex(random_bytes(16));
+    $answered($now,$first,$decision);$answered($now,$second,'same_computer');
+    check($with($now,$second)===$reason,"$reason: found by the earlier record, which staff called $decision");
+    check($with($now,null)===$reason,'and without a current one');
+    $p->exec("UPDATE agents SET is_archived=1 WHERE id=$now");
+    $third=$computer();$answered($third,$second,'same_computer');
+    check($with($third,$second)===$reason,'also when it enrolled once more since');
+}
+// What another computer's staff called old is not that computer's.
+$old=$computer();$order($old,'accepted');$ref='ep_'.bin2hex(random_bytes(16));$answered($old,$ref,'old_record');$now=$computer();$answered($now,$ref,'same_computer');
+check($with($now,$ref)==='ok','a record that is not the paid computer');
+
 // 5. A request for included protection that has not started is no place yet, but it may become one.
 $asked=$computer();$asks($asked);$is('ok',$asked,'the client only asked for it');
 $intent=$request($computer());$id=(int)$intent['agent_id'];
@@ -286,6 +302,18 @@ $records($right,$fifth);
 $is('ok',$fourth,'its replacement was withdrawn by another one');
 check($check($right)['replacement']['agent_id']===$fifth,'the newest record names the new computer');
 
+// Someone installed Bitdefender on the new computer in another way.
+foreach(['installation','answer'] as $how) {
+    [$old]=$place();$new=$computer('Sixth desk');$asks($new);$records($old,$new);
+    $is('ok',$old,'recorded');
+    $underRecord($new,$how);
+    $p->exec("UPDATE agents SET is_archived=0 WHERE id=$new");
+    foreach(['bitdefender_deployments'=>'created_at','bitdefender_match_decisions'=>'decided_at'] as $table=>$at) $p->exec("UPDATE $table SET $at=UTC_TIMESTAMP()-INTERVAL 1 DAY WHERE agent_id=$new");
+    $is('ok',$old,"an earlier $how is no obstacle");
+    foreach(['bitdefender_deployments'=>'created_at','bitdefender_match_decisions'=>'decided_at'] as $table=>$at) $p->exec("UPDATE $table SET $at=UTC_TIMESTAMP()+INTERVAL 1 MINUTE WHERE agent_id=$new");
+    $is('replacement_protected',$old,"the new computer has Bitdefender since, by its $how");
+}
+
 // 11. A place that Milepost cannot move is never "none".
 foreach(['of an earlier client'=>4,'of a client without an account'=>5] as $which=>$client) {
     [$id]=$place();$p->exec("UPDATE agents SET client_id=$client WHERE id=$id");
@@ -352,13 +380,13 @@ $without(['customer_protection_replacement_step_events'],static fn()=>check($chi
 $without(['customer_physical_binding_aliases'],static fn()=>check($child($plain)==='PDOException','a database error is thrown, never read as none'));
 
 // 15. Every reason has its own sentence with a next step, and an unknown one never reads as permission.
-$reasons=['server','edition_unknown','installing','paid_order','replacement_target','place_not_confirmed','place_unclear','place_by_hand','replacement_first','ok'];
+$reasons=['server','edition_unknown','installing','paid_order','replacement_target','place_not_confirmed','place_unclear','place_by_hand','replacement_first','replacement_protected','ok'];
 $texts=array_map(static fn(string $reason):string=>mp_bd_uninstall_reason_text($reason),$reasons);
-check(count(array_unique($texts))===count($reasons) && !in_array(mp_bd_uninstall_reason_text('something_new'),$texts,true) && str_starts_with(mp_bd_uninstall_reason_text('something_new'),"Milepost can't uninstall"),'ten sentences, and one for anything else');
+check(count(array_unique($texts))===count($reasons) && !in_array(mp_bd_uninstall_reason_text('something_new'),$texts,true) && str_starts_with(mp_bd_uninstall_reason_text('something_new'),"Milepost can't uninstall"),'a sentence each, and one for anything else');
 foreach([...$texts,mp_bd_uninstall_reason_text('installing','B'),mp_bd_uninstall_reason_text('ok','B')] as $text) {
     check(preg_match('/ - |\x{2013}|\x{2014}|_/u',$text)===0 && str_ends_with($text,'.'),'plain words: '.$text);
 }
-foreach($reasons as $i=>$reason) check($reason==='ok' || preg_match('/\b(Ask|ask|Keep|Wait|wait|Finish|Open|First|Remove)\b/',$texts[$i])===1,"$reason says what to do next");
+foreach($reasons as $i=>$reason) check($reason==='ok' || preg_match('/\b(Ask|ask|Keep|Wait|wait|Finish|Open|First|Remove|Record)\b/',$texts[$i])===1,"$reason says what to do next");
 $text=mp_bd_uninstall_reason_text('paid_order');
 check(str_contains($text,'may go on paying') && str_contains($text,"can't end the order") && str_contains($text,'Ask 8 West before you remove'),'a paid order: who pays, what Milepost cannot do, and whom to ask');
 $text=mp_bd_uninstall_reason_text('place_by_hand');

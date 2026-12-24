@@ -26,7 +26,7 @@ $raw = cfg('security_gateway', []);
 $raw = is_array($raw) ? $raw : [];
 $slug = (string)bd_deploy_tenant_slug(db(), $tenantId);
 $parts = $admin ? mp_bd_agent_parts(db(), $slug, $raw) : [];
-$agent = array_diff(array_keys($_GET), ['id', 'fragment', 'live']) === [] && ($_GET['fragment'] ?? '1') === '1' && ($_GET['live'] ?? '1') === '1'
+$agent = array_diff(array_keys($_GET), ['id', 'client', 'fragment', 'live']) === [] && ($_GET['fragment'] ?? '1') === '1' && ($_GET['live'] ?? '1') === '1'
     && $parts !== [] ? mp_bd_isolation_computer(db(), $_GET['id'] ?? null) : null;
 if ($agent === null) {
     http_response_code(404);
@@ -37,6 +37,14 @@ $userId = (int)$user['id'];
 $customer = (string)$agent['suite_customer_id'];
 $record = mp_bd_isolation_record(db(), $slug, $raw, $agent);
 $url = mp_bd_agent_page_url($agentId);
+if ($fragment && ($_GET['client'] ?? null) !== (string)$agent['client_id']) {
+    // The page around it has the name of the client the computer had when it was opened. Nothing of another one goes under that.
+    security_headers();
+    header('Content-Type: text/html; charset=utf-8');
+    header('X-Milepost-Fragment: bitdefender-agent');
+    mp_bd_agent_moved_render($agentId);
+    exit;
+}
 
 if ($method === 'POST') {
     csrf_check();
@@ -87,7 +95,7 @@ if ($method === 'POST') {
     exit;
 }
 
-$known = mp_bd_agent_known(db(), $agent, $parts, $record);
+$known = mp_bd_agent_known(db(), $agent, $parts, $record, $userId);
 $csrf = csrf_token();
 $control = $refusal = $plan = null;
 if ($live) {
@@ -102,11 +110,11 @@ if ($live) {
             mp_bd_agent_work_step(db(), $known[$part], mp_bd_agent_logs_collect(db(), $slug, $raw));
         }
     }
-    $known = mp_bd_agent_known(db(), $agent, $parts, $record);
+    $known = mp_bd_agent_known(db(), $agent, $parts, $record, $userId);
     // While something is under way only that is asked for, every few seconds. The computer itself is read once it is over.
     if (mp_bd_agent_waiting($known)) {
         $control = [];
-    } elseif ($record['ref'] !== null && !mp_bd_agent_gone($known['uninstall'])) {
+    } elseif ($record['ref'] !== null && !mp_bd_agent_gone($known)) {
         $read = mp_bd_control_read($slug, $customer, $record['ref'], $raw);
         $control = $read['ok'] ? $read['data'] : null;
         if ($control !== null && in_array('modules', $parts, true)) $plan = mp_bd_agent_plan($slug, $customer, $raw, $control['modules']);
@@ -117,9 +125,10 @@ if ($live) {
     }
     bd_session_reopen(db(), $user, ['admin']);
 }
+if (mp_bd_agent_uninstall_sent($known['uninstall'])) $record['named'] = mp_bd_isolation_named_seen(db(), $slug, $raw, $agent);
 $model = ['agent' => $agent, 'parts' => $parts, 'record' => $record, 'known' => $known, 'live' => $control, 'refusal' => $refusal, 'plan' => $plan,
     // Also without Bitdefender's answer once it is uninstalled: what comes next depends on it.
-    'check' => in_array('uninstall', $parts, true) && ($live || mp_bd_agent_gone($known['uninstall']))
+    'check' => in_array('uninstall', $parts, true) && ($live || mp_bd_agent_gone($known))
         ? mp_bd_uninstall_check(db(), $agent, $raw, $record['ref'] ?? $known['uninstall']['target_ref'] ?? null) : null,
     'logs_refusal' => $live && in_array('logs', $parts, true) ? mp_bd_agent_work_refusal(mp_bd_agent_work_agent(db(), $agentId, false), 'logs') : '',
     'asking' => !$live && ($record['ref'] !== null || mp_bd_agent_again($known, $userId) !== null), 'user' => $userId, 'csrf' => $csrf, 'now' => time()];

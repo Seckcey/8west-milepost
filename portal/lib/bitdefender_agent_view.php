@@ -29,7 +29,7 @@ const MP_BD_AGENT_WORK_STEPS = [
 /** Why a step waits, or how the work ended: a sentence that is true for both. */
 const MP_BD_AGENT_WORK_REASONS = [
     'offline' => 'The computer is off, or not connected to Milepost.',
-    'bitdefender_offline' => 'Bitdefender says that the computer is off.',
+    'bitdefender_offline' => 'Bitdefender says that the computer is offline.',
     'busy' => 'Another command is running on the computer.',
     'transfers_off' => 'File transfer is switched off in Milepost.',
     'transfer_busy' => 'Another file transfer is under way, or Milepost has no room for one more file.',
@@ -56,6 +56,7 @@ const MP_BD_AGENT_WORK_REASONS = [
     'cancelled' => 'Someone cancelled the file transfer.',
     'copy_left' => 'The copy on the computer could not be deleted.',
     'still_installed' => 'Bitdefender is still installed on the computer.',
+    'not_uninstalled' => 'Bitdefender did not carry out the uninstall.',
     'waited_too_long' => 'It was not done within 7 days.',
     'computer_moved' => 'The computer was archived, or belongs to another client by now.',
     'not_admin' => 'Whoever asked for it is not an administrator any more.',
@@ -95,29 +96,33 @@ function mp_bd_agent_latest_change(PDO $pdo, int $agentId, string $kind, ?string
 
 /**
  * The last change of each kind and what our Agent did. Nothing of an earlier client of this computer, and nothing about another
- * record at Bitdefender than $record, which is mp_bd_isolation_record(). Without a record an uninstall still counts: it is why there is none. A
- * confirmed one also counts while there is only another record that Bitdefender has not seen since: that is an earlier one it still lists.
+ * record at Bitdefender than $record, which is mp_bd_isolation_record(). Without a record an uninstall still counts: it is why there is none. One
+ * that is over (mp_bd_agent_uninstall_over()) also counts while there is only another record: that is an earlier one Bitdefender still lists. Once
+ * Bitdefender has seen a record since, the same or another, the program is back, and the uninstall says nothing any more.
  *
- * @return array{module:?array,uninstall:?array,removal:?array,logs:?array,collect:?array,file:?array,who:string}
+ * earlier: the newest file of a collection before the last one that $userId may still download.
+ *
+ * @return array{module:?array,uninstall:?array,removal:?array,logs:?array,collect:?array,file:?array,earlier:?array,who:string}
  */
-function mp_bd_agent_known(PDO $pdo, array $agent, array $parts, array $record): array
+function mp_bd_agent_known(PDO $pdo, array $agent, array $parts, array $record, int $userId = 0): array
 {
     $ref = $record['ref'];
     $id = (int)$agent['id'];
     $mine = static fn(?array $row): ?array => $row !== null && (int)$row['client_id'] === (int)$agent['client_id'] ? $row : null;
-    $known = ['module' => null, 'uninstall' => null, 'removal' => null, 'logs' => null, 'collect' => null, 'file' => null, 'who' => ''];
+    $known = ['module' => null, 'uninstall' => null, 'removal' => null, 'logs' => null, 'collect' => null, 'file' => null, 'earlier' => null, 'who' => ''];
     if (in_array('modules', $parts, true) && $ref !== null) {
         $known['module'] = $mine(mp_bd_agent_latest_change($pdo, $id, 'set_module', $ref));
     }
     if (in_array('uninstall', $parts, true)) {
         // One that was sent counts, also when a second request was refused after it.
-        $row = $mine(mp_bd_agent_latest_change($pdo, $id, 'uninstall', null, true));
-        if ($row !== null && $ref !== null && $row['target_ref'] !== $ref
-            && ($row['state'] !== 'done' || ($record['seen'] ?? 0) > strtotime(mp_bd_action_confirmed($row)[0] . ' UTC'))) $row = $mine(mp_bd_agent_latest_change($pdo, $id, 'uninstall', $ref, true));
-        if ($row === null || mp_bd_agent_installed_since($pdo, $id, $row['created_at'])) $row = $mine(mp_bd_agent_latest_change($pdo, $id, 'uninstall', $ref));
-        if ($row !== null && !mp_bd_agent_installed_since($pdo, $id, $row['created_at'])) {
-            $known['uninstall'] = $row;
-            $known['removal'] = $mine(mp_bd_agent_work_after($pdo, (int)$row['id']));
+        foreach ([[null, true], [$ref, true], [$ref, false]] as [$target, $sent]) {
+            $row = $mine(mp_bd_agent_latest_change($pdo, $id, 'uninstall', $target, $sent));
+            if ($row === null || mp_bd_agent_installed_since($pdo, $id, $row['created_at'])) continue;
+            $work = $mine(mp_bd_agent_work_after($pdo, (int)$row['id']));
+            $over = mp_bd_agent_uninstall_over($row, $work);
+            if ($ref !== null && ($over === null ? $row['target_ref'] !== $ref : ($record['seen'] ?? 0) > $over)) continue;
+            [$known['uninstall'], $known['removal']] = [$row, $work];
+            break;
         }
     }
     if (in_array('logs', $parts, true) && ($row = $mine(mp_bd_agent_work_latest($pdo, $id, 'logs'))) !== null) {
@@ -125,6 +130,10 @@ function mp_bd_agent_known(PDO $pdo, array $agent, array $parts, array $record):
         $known['collect'] = $row['action_id'] === null ? null : mp_bd_action_row($pdo, (int)$row['action_id']);
         $known['file'] = $row['transfer_id'] === null ? null : (tenant_query($pdo, "SELECT id, state, requester_id, file_name, file_bytes, created_at, expires_at FROM file_transfers
             WHERE tenant_id = ? AND id = ? AND agent_id = ? AND direction = 'pull'", [tenant_require(), $row['transfer_id'], $id])->fetch(PDO::FETCH_ASSOC) ?: null);
+        $known['earlier'] = tenant_query($pdo, "SELECT t.id, t.state, t.requester_id, t.file_name, t.file_bytes, t.created_at, t.expires_at FROM bitdefender_agent_work w
+            JOIN file_transfers t ON t.tenant_id = w.tenant_id AND t.id = w.transfer_id AND t.agent_id = w.agent_id AND t.direction = 'pull'
+            WHERE w.tenant_id = ? AND w.agent_id = ? AND w.client_id = ? AND w.kind = 'logs' AND w.id < ? AND t.requester_id = ? AND t.state IN ('ready','downloaded') ORDER BY w.id DESC LIMIT 1",
+            [tenant_require(), $id, (int)$agent['client_id'], (int)$row['id'], $userId])->fetch(PDO::FETCH_ASSOC) ?: null;
         $user = tenant_query($pdo, 'SELECT username, full_name FROM users WHERE tenant_id = ? AND id = ?', [tenant_require(), (int)$row['requested_by']])->fetch(PDO::FETCH_ASSOC);
         $known['who'] = $user ? (string)($user['full_name'] ?: $user['username']) : 'someone who is not in Milepost any more';
     }
@@ -135,7 +144,10 @@ function mp_bd_agent_known(PDO $pdo, array $agent, array $parts, array $record):
 function mp_bd_agent_installed_since(PDO $pdo, int $agentId, string $at): bool
 {
     $latest = bd_deploy_latest_for_agent($pdo, $agentId);
-    return $latest !== null && $latest['state'] === 'succeeded' && $latest['created_at'] > $at;
+    if ($latest !== null && $latest['state'] === 'succeeded' && $latest['created_at'] > $at) return true;
+    // One that was paid for has a table of its own.
+    return $pdo->query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='customer_security_installations'")->fetchColumn() !== false
+        && tenant_query($pdo, "SELECT 1 FROM customer_security_installations WHERE tenant_id = ? AND agent_id = ? AND state = 'installed' AND created_at > ? LIMIT 1", [tenant_require(), $agentId, $at])->fetchColumn() !== false;
 }
 
 /** An uninstall that was sent, or may have been. A second one is never sent. */
@@ -144,16 +156,35 @@ function mp_bd_agent_uninstall_sent(?array $row): bool
     return $row !== null && !in_array($row['state'], ['refused', 'failed'], true);
 }
 
-/** Bitdefender has it, or is about to: then nobody asks about the computer itself. */
-function mp_bd_agent_gone(?array $row): bool
+/** Our Agent did not find the program on the computer any more. That is what decides: Bitdefender may never confirm it. */
+function mp_bd_agent_removed(array $known): bool
 {
-    return mp_bd_agent_uninstall_sent($row) && (mp_bd_action_open($row) || $row['state'] === 'done');
+    return mp_bd_agent_uninstall_sent($known['uninstall']) && ($known['removal']['step'] ?? '') === 'removed';
 }
 
-/** Bitdefender confirmed the uninstall, and our Agent has not found the last word on it yet. */
+/** Since when the program is gone, by our Agent or else by Bitdefender. Null: neither says so. $work: the check after this uninstall */
+function mp_bd_agent_uninstall_over(array $row, ?array $work): ?int
+{
+    return match (true) {
+        mp_bd_agent_removed(['uninstall' => $row, 'removal' => $work]) => strtotime($work['ended_at'] . ' UTC'),
+        $row['state'] === 'done' => strtotime(mp_bd_action_confirmed($row)[0] . ' UTC'),
+        default => null,
+    };
+}
+
+/** Bitdefender has it, or is about to, or the program is gone: then nobody asks about the computer itself. */
+function mp_bd_agent_gone(array $known): bool
+{
+    $row = $known['uninstall'];
+    return mp_bd_agent_uninstall_sent($row) && (mp_bd_action_open($row) || $row['state'] === 'done' || mp_bd_agent_removed($known));
+}
+
+/** The uninstall was sent, or may have been, and our Agent has not found the last word on it yet. */
 function mp_bd_agent_checking(array $known): bool
 {
-    return ($known['uninstall']['state'] ?? '') === 'done' && ($known['removal'] === null || $known['removal']['ended_at'] === null);
+    $row = $known['uninstall'];
+    if ($row === null || !in_array($row['state'], ['running', 'unknown', 'done'], true)) return false;
+    return $known['removal'] === null ? strtotime($row['created_at'] . ' UTC') >= time() - MP_BD_UNINSTALL_FOLLOW_SECONDS : $known['removal']['ended_at'] === null;
 }
 
 /** The work goes on within seconds. One that waits for something is for the background job. */
@@ -167,6 +198,10 @@ function mp_bd_agent_again(array $known, int $userId): ?int
 {
     $seconds = [];
     foreach (['module', 'uninstall'] as $part) if ($known[$part] !== null && mp_bd_action_open($known[$part])) $seconds[] = $known[$part]['state'] === 'running' ? 5 : 30;
+    // Bitdefender may take a day over an uninstall. After the first minutes nobody watches every second of it.
+    if ($known['uninstall'] !== null && mp_bd_action_open($known['uninstall']) && (mp_bd_agent_removed($known) || strtotime($known['uninstall']['created_at'] . ' UTC') < time() - 300)) {
+        $seconds[array_key_last($seconds)] = 60;
+    }
     // Only the person who asked can move the work on from here. For others the background job does.
     foreach (['logs', 'removal'] as $part) if (mp_bd_agent_work_moves($known[$part])) $seconds[] = (int)$known[$part]['requested_by'] === $userId ? 10 : 30;
     // Someone may be waiting for "Removed". That asks nobody but Milepost itself.
@@ -177,7 +212,7 @@ function mp_bd_agent_again(array $known, int $userId): ?int
 /** Something is under way at Bitdefender or on the computer. Until it is over, only that is asked for. */
 function mp_bd_agent_waiting(array $known): bool
 {
-    return mp_bd_isolation_waiting($known['module']) || mp_bd_isolation_waiting($known['uninstall']) || mp_bd_agent_work_moves($known['logs']) || mp_bd_agent_work_moves($known['removal']);
+    return mp_bd_isolation_waiting($known['module']) || (mp_bd_isolation_waiting($known['uninstall']) && !mp_bd_agent_removed($known)) || mp_bd_agent_work_moves($known['logs']) || mp_bd_agent_work_moves($known['removal']);
 }
 
 /* ── What may be asked for ── */
@@ -289,7 +324,12 @@ function mp_bd_agent_logs_text(array $work, ?array $collect): string
         $work['step'] === 'too_big' => 'The file with the logs is too big for Milepost to copy. The limit is 100 MB.',
         $work['step'] === 'failed' => "Milepost did not get the logs. $why",
         $why !== '' => "$why Milepost goes on by itself; you can leave this page.",
-        default => MP_BD_AGENT_WORK_STEPS[$work['step']],
+        $work['step'] !== 'collect' => MP_BD_AGENT_WORK_STEPS[$work['step']],
+        // Bitdefender does it only once it has the request, and the computer only once it has picked it up.
+        $collect === null => 'Milepost asks Bitdefender to collect its logs.',
+        in_array($collect['state'], ['sending', 'unknown'], true) => 'Milepost asked Bitdefender to collect its logs, and is finding out whether it accepted that.',
+        (json_decode((string)$collect['result_json'], true)['progress'] ?? '') === 'queued' => 'Bitdefender has the request. It begins when the computer picks it up.',
+        default => MP_BD_AGENT_WORK_STEPS['collect'],
     };
 }
 
@@ -298,13 +338,13 @@ function mp_bd_agent_removal_text(array $row, ?array $work): string
 {
     if ($work === null) {
         return match (true) {
-            $row['state'] === 'done' => "Milepost's Agent has not looked yet. It does so in the next minutes; you can leave this page.",
-            mp_bd_action_open($row) => "Milepost's Agent looks once Bitdefender has confirmed the uninstall.",
-            default => 'Not checked, because Bitdefender never confirmed the uninstall. Look on the computer itself.',
+            $row['state'] === 'sending' => "Milepost's Agent looks once the uninstall was sent.",
+            mp_bd_agent_checking(['uninstall' => $row, 'removal' => null]) => "Milepost's Agent has not looked yet. It does so in the next minutes; you can leave this page.",
+            default => 'Not checked. Look on the computer itself.',
         };
     }
     return match (true) {
-        $work['step'] === 'removed' => "Removed. Milepost's Agent did not find Bitdefender there any more.",
+        $work['step'] === 'removed' => "Removed. Milepost's Agent looked on " . mp_bd_agent_time($work['ended_at']) . ' and did not find Bitdefender there any more.',
         $work['step'] === 'not_confirmed' => 'Not confirmed. ' . MP_BD_AGENT_WORK_REASONS[$work['reason']] . ' Look on the computer itself.',
         $work['reason'] === 'offline' => 'Waiting for this computer. ' . MP_BD_AGENT_WORK_REASONS['offline'] . ' Milepost goes on by itself; you can leave this page.',
         $work['reason'] !== '' => MP_BD_AGENT_WORK_REASONS[$work['reason']] . ' Milepost looks again by itself; you can leave this page.',
@@ -316,10 +356,10 @@ function mp_bd_agent_removal_text(array $row, ?array $work): string
 function mp_bd_agent_open_text(array $known): string
 {
     $open = [];
-    foreach (['module', 'uninstall'] as $part) if ($known[$part] !== null && mp_bd_action_open($known[$part])) $open[$known[$part]['created_at'] . $part] = mp_bd_action_text($known[$part]);
+    foreach (['module', 'uninstall'] as $part) if ($known[$part] !== null && mp_bd_action_open($known[$part]) && ($part === 'module' || !mp_bd_agent_removed($known))) $open[$known[$part]['created_at'] . $part] = mp_bd_action_text($known[$part]);
     if ($known['logs'] !== null && $known['logs']['ended_at'] === null) $open[$known['logs']['created_at'] . 'logs'] = "Bitdefender's logs: " . mp_bd_agent_logs_text($known['logs'], $known['collect']);
     if (mp_bd_agent_checking($known)) {
-        $open[($known['removal']['created_at'] ?? $known['uninstall']['settled_at']) . 'removal'] = 'Uninstall Bitdefender: ' . mp_bd_agent_removal_text($known['uninstall'], $known['removal']);
+        $open[($known['removal']['created_at'] ?? $known['uninstall']['settled_at'] ?? $known['uninstall']['created_at']) . 'removal'] = 'Uninstall Bitdefender: ' . mp_bd_agent_removal_text($known['uninstall'], $known['removal']);
     }
     ksort($open);
     return $open === [] ? '' : end($open);
@@ -351,9 +391,9 @@ function mp_bd_agent_render(array $m): void
     ['agent' => $agent, 'known' => $known, 'parts' => $parts] = $m;
     $url = mp_bd_agent_page_url((int)$agent['id']);
     $again = mp_bd_agent_again($known, $m['user']);
-    $gone = mp_bd_agent_gone($known['uninstall']);
+    $gone = mp_bd_agent_gone($known);
     ?>
-  <section id="bd-agent"<?php if ($m['asking'] || $again !== null): ?> data-bd-action-src="<?= e($url . '&fragment=1') ?>"<?php endif; ?><?php if ($again !== null): ?> data-bd-again="<?= $again ?>"<?php endif; ?>>
+  <section id="bd-agent"<?php if ($m['asking'] || $again !== null): ?> data-bd-action-src="<?= e($url . '&client=' . (int)$agent['client_id'] . '&fragment=1') ?>"<?php endif; ?><?php if ($again !== null): ?> data-bd-again="<?= $again ?>"<?php endif; ?>>
     <?php if ($m['asking'] && $m['record']['ref'] !== null): ?>
     <div class="bd-package"><p data-bd-status>Asking Bitdefender about this computer…</p>
     <noscript><a class="btn-primary" href="<?= e($url . '&live=1') ?>">Show it</a></noscript></div>
@@ -377,6 +417,15 @@ function mp_bd_agent_render(array $m): void
     ?>
     <?php endif; ?>
   </section>
+<?php
+}
+
+/** Instead of the section, when the computer belongs to another client than the page says that is open. */
+function mp_bd_agent_moved_render(int $agentId): void
+{
+    ?>
+  <section id="bd-agent"><p class="bd-notice" role="alert">By now this computer belongs to another client.</p>
+    <p><a class="btn-ghost" href="<?= e(mp_bd_agent_page_url($agentId)) ?>">Open the page again</a></p></section>
 <?php
 }
 
@@ -441,6 +490,7 @@ function mp_bd_agent_module_result(array $row): void
         return;
     }
     echo '    <p', $row['state'] === 'done' ? '' : ' class="bd-notice"', ' role="status">', e(mp_bd_action_text($row)), ' Asked for by ', e($row['requested_name']), ', ', e(mp_bd_agent_time($row['created_at'])), ".</p>\n";
+    if ($row['state'] === 'unknown') echo "    <p class=\"bd-help\">If the list doesn't show this change, ask for the same one again. Until Bitdefender shows it, for up to 30 days, another module can be refused here, because this change may still be carried out.</p>\n";
     $result = json_decode((string)$row['result_json'], true);
     [$before, $after] = [$result['before']['modules'] ?? [], $result['after']['modules'] ?? []];
     if ($before === [] || $after === []) return;
@@ -451,6 +501,20 @@ function mp_bd_agent_module_result(array $row): void
     $others = array_values(array_diff($changed, [$asked]));
     echo '    <p class="bd-help">Bitdefender reported before and after: ', e(in_array($asked, $changed, true) ? $line($asked) : $labels[$asked] . ': ' . MP_BD_AGENT_STATES[$after[$asked]] . ', not changed'), ".</p>\n";
     if ($others !== []) echo '    <p class="bd-notice"><strong>Changed too, although nobody asked for it:</strong> ', e(implode('; ', array_map($line, $others))), ".</p>\n";
+}
+
+/** The button for a file that this person may download. */
+function mp_bd_agent_download_render(array $file, string $csrf, string $id): void
+{
+    ?>
+    <form method="post" action="file_transfer_api.php" id="<?= e($id) ?>">
+      <input type="hidden" name="action" value="download">
+      <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+      <input type="hidden" name="transfer" value="<?= (int)$file['id'] ?>">
+      <div class="bd-mapping-actions"><button class="btn-primary" type="submit">Download <?= e($file['file_name']) ?> (<?= e(mp_bd_agent_size((int)$file['file_bytes'])) ?>)</button></div>
+    </form>
+    <p class="bd-help">You can download it until <?= e(mp_bd_workspace_time(gmdate('Y-m-d\TH:i:s\Z', ft_deadline($file)))) ?>. Then Milepost deletes it.</p>
+<?php
 }
 
 function mp_bd_agent_logs_render(array $m): void
@@ -475,19 +539,18 @@ function mp_bd_agent_logs_render(array $m): void
         if ($here && !ft_enabled()) { ?>
     <p><?= e(MP_BD_AGENT_WORK_REASONS['transfers_off']) ?> The file can't be downloaded until it is on again.</p>
         <?php } elseif ($here && (int)$file['requester_id'] === $m['user']) { ?>
-    <form method="post" action="file_transfer_api.php" id="bd-logs-download">
-      <input type="hidden" name="action" value="download">
-      <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
-      <input type="hidden" name="transfer" value="<?= (int)$file['id'] ?>">
-      <div class="bd-mapping-actions"><button class="btn-primary" type="submit">Download <?= e($file['file_name']) ?><?= $size === '' ? '' : ' (' . e($size) . ')' ?></button></div>
-    </form>
-    <p class="bd-help">You can download it until <?= e(mp_bd_workspace_time(gmdate('Y-m-d\TH:i:s\Z', $until))) ?>. Then Milepost deletes it.</p>
+<?php mp_bd_agent_download_render($file, $m['csrf'], 'bd-logs-download'); ?>
         <?php } elseif ($here) { ?>
     <p>Only <?= e($who) ?> can download it, until <?= e(mp_bd_workspace_time(gmdate('Y-m-d\TH:i:s\Z', $until))) ?>. Ask <?= e($who) ?> for the file, or collect the logs again yourself.</p>
         <?php }
+        $earlier = $m['known']['earlier'];
+        if ($earlier !== null && ft_deadline($earlier) > $m['now'] && ft_enabled()) { ?>
+    <p>The logs you collected before are still here too:</p>
+<?php mp_bd_agent_download_render($earlier, $m['csrf'], 'bd-logs-earlier'); ?>
+        <?php }
         if ($work['ended_at'] === null) return;
     }
-    if ($live === null || mp_bd_agent_gone($m['known']['uninstall'])) return;
+    if ($live === null || mp_bd_agent_gone($m['known'])) return;
     // A computer that is off is no obstacle: the collection waits for it.
     $why = match (true) {
         $m['logs_refusal'] !== '' => MP_BD_AGENT_WORK_REASONS[$m['logs_refusal']] . ' Without that Milepost can\'t get the logs.',
@@ -500,7 +563,7 @@ function mp_bd_agent_logs_render(array $m): void
         return;
     }
     ?>
-    <p>Bitdefender's support asks for these logs. Bitdefender collects them on the computer, and Milepost brings you the file. The person at the computer can go on working.<?= $live['can']['collect_logs'] === 'computer_offline' ? ' Bitdefender says that the computer is off now, so it begins when it is back.' : '' ?></p>
+    <p>Bitdefender's support asks for these logs. Bitdefender collects them on the computer, and Milepost brings you the file. The person at the computer can go on working.<?= $live['can']['collect_logs'] === 'computer_offline' ? ' Bitdefender says that the computer is offline now, so it begins when it is back.' : '' ?></p>
     <form method="post" action="<?= e(mp_bd_agent_page_url((int)$m['agent']['id'])) ?>" id="bd-logs-start" data-bd-action-form>
       <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
       <input type="hidden" name="action" value="logs">
@@ -519,10 +582,12 @@ function mp_bd_agent_uninstall_render(array $m): void
     echo "    <h2>Uninstall Bitdefender</h2>\n";
     if (mp_bd_agent_uninstall_sent($row)) {
         $done = $row['state'] === 'done';
-        $removed = $done && ($removal['step'] ?? '') === 'removed';
+        $removed = mp_bd_agent_removed($m['known']);
         $other = $check['replacement'] ?? null;
-        // Without the client's list a later installation by hand would not show.
-        $sure = $m['record']['linked'] !== null;
+        // Without the client's list a later installation by hand would not show. In it, it shows by its name until someone links it.
+        $over = mp_bd_agent_uninstall_over($row, $removal);
+        $back = $over !== null && ($m['record']['named'] ?? 0) > $over;
+        $sure = $m['record']['linked'] !== null && !$back;
         $when = $removed ? '' : (mp_bd_agent_checking($m['known']) ? 'When this page says Removed: ' : 'When you have seen on the computer that it is gone: ');
         ?>
     <div role="status">
@@ -535,13 +600,19 @@ function mp_bd_agent_uninstall_render(array $m): void
     <p><strong>On the computer:</strong> <?= e(mp_bd_agent_removal_text($row, $removal)) ?></p>
     </div>
     <p class="bd-help">Asked for by <?= e($row['requested_name']) ?>, <?= e(mp_bd_agent_time($row['created_at'])) ?>.</p>
-        <?php if ($done): ?>
+        <?php if ($done || $removed): ?>
     <p class="bd-notice" role="status"><strong><?= match (true) {
+        $back => 'Bitdefender has seen a computer with this name since. If Bitdefender was installed here again, link that record on the page of this computer.',
         !$sure => "Milepost has no current list of this client's computers at Bitdefender, so it can't tell whether Bitdefender was installed again since.",
         $removed => 'Bitdefender does not protect this computer any more.',
         default => 'Count on it that Bitdefender does not protect this computer any more.',
     } ?></strong>
-      <?php if ($other !== null): ?><?= $when ?>Go on with <a href="<?= e(bd_customer_install_url($client, $other['agent_id'])) ?>">the replacement on <?= e($other['name'] ?: 'the new computer') ?></a>. Whoever recorded it has to press Install replacement there.
+      <?php if ($back): ?>
+      <?php elseif ($other !== null): ?><?= $when ?>Go on with <a href="<?= e(bd_customer_install_url($client, $other['agent_id'])) ?>">the replacement on <?= e($other['name'] ?: 'the new computer') ?></a>. <?= e(match ($other['state']) {
+          'job_created' => 'When that computer shows Protected, press Finish replacement there.',
+          'failed' => 'Its installation failed, so the replacement has to be recorded there again first.',
+          default => 'Whoever recorded it has to press Install replacement there. If the record has run out, it has to be recorded there again first.',
+      }) ?><?php if (!$done && $other['state'] !== 'job_created'): ?> Bitdefender may still list this computer for a while. As long as it does, that can be refused; try again later.<?php endif; ?>
       <?php elseif ($check['place'] ?? false): ?>It can't get the client's included protection back.
       <?php else: ?><?= $when ?><a href="<?= e(bd_customer_install_url($client, (int)$agent['id'])) ?>">Install Bitdefender again</a> if it needs protection.<?php endif; ?></p>
         <?php endif;

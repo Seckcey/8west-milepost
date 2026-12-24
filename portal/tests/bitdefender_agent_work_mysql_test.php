@@ -26,7 +26,7 @@ require_once "$app/lib/bitdefender_agent_work.php";
 tenant_bind(1);
 ft_same(null, mp_bd_agent_work_latest($pdo, 1, 'logs'), 'before the migration there is nothing');
 ft_same(['moved' => 0, 'ended' => 0, 'failed' => 0, 'left' => 0], mp_bd_agent_work_pass($pdo, static fn() => null, PHP_INT_MAX), 'and nothing to do');
-foreach (['2026-12-10_file_transfers.sql', '2026-12-24_bitdefender_agent_work.sql', '2026-12-24_bitdefender_agent_work.sql'] as $migration) mp_test_execute_sql_file($pdo, mp_test_migration($migration));
+foreach (['2026-12-10_file_transfers.sql', '2026-12-24_bitdefender_actions.sql', '2026-12-24_bitdefender_agent_work.sql', '2026-12-24_bitdefender_agent_work.sql'] as $migration) mp_test_execute_sql_file($pdo, mp_test_migration($migration));
 $pdo->exec("UPDATE agents SET capabilities_json='[\"powershell_jobs\",\"file_transfer\"]'");
 
 $admin = ['id' => 1];

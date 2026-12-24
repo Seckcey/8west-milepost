@@ -4,7 +4,7 @@ declare(strict_types=1);
  * What our own Agent does around a change at Bitdefender, one small step at a time (table bitdefender_agent_work).
  *
  *   logs     prepare -> collect -> find -> fetch -> clean -> ready     or ends as too_big or failed
- *   removal  check -> removed                                          or ends as not_confirmed after 7 days
+ *   removal  check -> removed                                          or ends as not_confirmed after 7 days, or when nothing was uninstalled
  *
  * mp_bd_agent_work_step() moves one row on. The page and the background job may both call it at any time: every step
  * is decided from the row as it is in the database, under the tenant's lock, so one job and one transfer are made.
@@ -25,6 +25,8 @@ const MP_BD_AGENT_WORK_SCRIPTS = ['prepare' => 'prepare', 'find' => 'find', 'cle
 /** One attempt and two more, for what may work the next time. */
 const MP_BD_AGENT_WORK_TRIES = 3;
 const MP_BD_AGENT_WORK_GIVE_UP_SECONDS = 604800;
+/** The check after an uninstall begins at most this long after it was asked for. */
+const MP_BD_UNINSTALL_FOLLOW_SECONDS = 2592000;
 /** Milepost keeps a fetched file this long. After that there is no point in waiting to delete the copy. */
 const MP_BD_AGENT_WORK_CLEAN_SECONDS = FT_RETENTION_SECONDS;
 /** Another transfer, or a full store: asked again for this long. */
@@ -297,12 +299,9 @@ function mp_bd_agent_work_collected(array $row, ?array $action, bool $online, in
             : mp_bd_agent_work_wait($now, 'bitdefender_unavailable', MP_BD_AGENT_WORK_ASK_PAUSE));
     }
     $settled = ($action['settled_at'] ?? null) !== null;
-    // One that never left the Gateway did not fail at Bitdefender.
-    $result = json_decode((string)($action['result_json'] ?? ''), true);
-    $unsent = is_array($result) && array_key_exists('sent_at', $result) && $result['sent_at'] === null;
     return match (true) {
         $action['state'] === 'done' => mp_bd_agent_work_next($now, 'find'),
-        $action['state'] === 'failed' => mp_bd_agent_work_end($now, 'failed', $unsent ? 'collect_refused' : 'collect_failed'),
+        $action['state'] === 'failed' => mp_bd_agent_work_end($now, 'failed', str_starts_with((string)($action['reason'] ?? ''), 'refused_') ? 'collect_refused' : 'collect_failed'),
         $action['state'] === 'unknown' && $settled => mp_bd_agent_work_end($now, 'failed', 'collect_unknown'),
         // Nothing was sent, only because the computer is off for Bitdefender: ask again when it may be back.
         $action['state'] === 'refused' && ($action['reason'] ?? '') === 'computer_offline' => ['action_id' => null] + mp_bd_agent_work_wait($now, 'bitdefender_offline', 900),
@@ -323,6 +322,10 @@ function mp_bd_agent_work_decide(PDO $pdo, array $row, int $now, ?array $answer,
     $age = $now - strtotime($row[$row['step'] === 'clean' ? 'step_at' : 'created_at'] . ' UTC');
     if ($row['step'] === 'clean' && $age >= MP_BD_AGENT_WORK_CLEAN_SECONDS) return mp_bd_agent_work_end($now, 'ready', 'copy_left');
     if ($row['step'] !== 'clean' && $age >= MP_BD_AGENT_WORK_GIVE_UP_SECONDS) return mp_bd_agent_work_end($now, $failed, 'waited_too_long');
+    // It began before Bitdefender confirmed the uninstall. Nothing was uninstalled after all, so there is nothing to look for.
+    if ($removal && $row['action_id'] !== null && in_array(tenant_query($pdo, 'SELECT state FROM bitdefender_actions WHERE tenant_id = ? AND id = ?', [tenant_require(), $row['action_id']])->fetchColumn(), ['refused', 'failed'], true)) {
+        return mp_bd_agent_work_end($now, $failed, 'not_uninstalled');
+    }
     $online = mp_remote_agent_online($agent, $now);
 
     if ($row['step'] === 'fetch') return mp_bd_agent_work_fetch($pdo, $row, $agent, $online, $now);

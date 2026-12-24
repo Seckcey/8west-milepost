@@ -295,6 +295,8 @@ function mp_bd_action_reason_text(string $reason, string $kind = ''): string
 {
     // A second uninstall would make Bitdefender delete its record for good, so the Gateway sends none.
     if ($kind === 'uninstall' && $reason === 'already_so') return 'An uninstall was already sent, and what came of it is not known. A computer that was off may still do it. Look in GravityZone.';
+    // One that nobody knows the outcome of may still come, and another module would undo it. The Gateway takes only the same one again.
+    if ($kind === 'set_module' && $reason === 'in_progress') return MP_BD_ACTION_MODULE_WAITS;
     return MP_BD_ACTION_REASONS[$reason] ?? 'It was not accepted, and nothing was changed.';
 }
 
@@ -325,7 +327,7 @@ function mp_bd_action_message(array $row, array $clients, string $baseUrl): arra
     ];
     $lines[] = '';
     $lines[] = "If nobody on your team did this, check who can sign in to Milepost as an administrator.";
-    if ($baseUrl !== '') $lines[] = rtrim($baseUrl, '/') . '/' . ($row['agent_id'] === null ? 'bitdefender_exclusions.php' : 'agent.php?id=' . (int)$row['agent_id']);
+    if ($baseUrl !== '') $lines[] = rtrim($baseUrl, '/') . '/' . ($row['agent_id'] === null ? 'bitdefender_exclusions.php' : (in_array($row['kind'], ['set_module', 'uninstall', 'collect_logs'], true) ? 'bitdefender_agent.php?id=' : 'agent.php?id=') . (int)$row['agent_id']);
     return ['Bitdefender: ' . $kind['label'] . $mark, implode("\n", $lines) . "\n"];
 }
 

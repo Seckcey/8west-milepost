@@ -25,6 +25,8 @@ const MP_BD_CHANGE_SECONDS = 90;
 const MP_BD_ACTION_SENDING_SECONDS = 120;
 
 /** Why nothing was done, for the person who asked. A reason that is not here gets a general sentence. */
+/** in_progress for a module: one that nobody knows the outcome of may still come, and another module would undo it. */
+const MP_BD_ACTION_MODULE_WAITS = 'Another change of this computer is still open at Bitdefender, or an earlier change of a module may still be carried out. If Milepost could not find out what came of that one, ask for the same change again. If that is not accepted either, it is still waiting for the computer: try again later, or stop it in GravityZone.';
 const MP_BD_ACTION_REASONS = [
     'disabled' => 'It is switched off at the Security Gateway for your company.',
     'computer_not_listed' => "Bitdefender doesn't list this computer for this client any more.",

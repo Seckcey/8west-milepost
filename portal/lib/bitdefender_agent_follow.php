@@ -4,7 +4,7 @@ declare(strict_types=1);
  * What moves the work around Bitdefender's agent on by itself, from the page and from the background job:
  *
  *   mp_bd_agent_logs_collect()  asks Bitdefender for the logs of one collection an administrator began, once
- *   mp_bd_uninstall_follow()    begins the check whether the program is gone, for each uninstall that Bitdefender confirmed
+ *   mp_bd_uninstall_follow()    begins the check whether the program is gone, for each uninstall that was sent
  *
  * Collecting logs is the only change at Bitdefender this file can ask for.
  */
@@ -15,7 +15,6 @@ require_once __DIR__ . '/bitdefender_agent_work.php';
 const MP_BD_AGENT_LOGS_LATER = ['in_progress', 'evidence_stale'];
 /** Asking for one collection takes this long at most: the computer is read, then the change is sent. */
 const MP_BD_AGENT_LOGS_SECONDS = MP_BD_CONTROL_SECONDS + MP_BD_CHANGE_SECONDS;
-const MP_BD_UNINSTALL_FOLLOW_SECONDS = 2592000;
 const MP_BD_UNINSTALL_FOLLOW_ROWS = 20;
 
 /**
@@ -96,7 +95,8 @@ function mp_bd_agent_logs_requester(PDO $pdo, int $userId): ?array
 }
 
 /**
- * For each uninstall that Bitdefender confirmed: begin the check on the computer, in the name of who asked for the uninstall.
+ * For each uninstall that was sent, or may have been: begin the check on the computer, in the name of who asked for the uninstall.
+ * It does not wait for Bitdefender, which may never confirm it: whether the program is gone, only the computer can tell.
  * Only the last one of a computer: an earlier one is over. One that can't begin is written down as not confirmed with its reason, so it is never tried again without end. Only while an
  * earlier check of the same computer is open, it waits for that one.
  *
@@ -109,8 +109,8 @@ function mp_bd_uninstall_follow(PDO $pdo, ?int $deadline = null): array
     try {
         $due = tenant_query($pdo, "SELECT u.id, u.client_id, u.agent_id, u.requested_by, a.client_id AS client_now
             FROM bitdefender_actions u LEFT JOIN agents a ON a.id = u.agent_id AND a.tenant_id = u.tenant_id AND a.is_archived = 0
-            WHERE u.tenant_id = ? AND u.kind = 'uninstall' AND u.state = 'done' AND u.agent_id IS NOT NULL AND u.client_id IS NOT NULL AND u.settled_at >= ?
-              AND NOT EXISTS (SELECT 1 FROM bitdefender_actions n WHERE n.tenant_id = u.tenant_id AND n.agent_id = u.agent_id AND n.kind = 'uninstall' AND n.state = 'done' AND n.id > u.id)
+            WHERE u.tenant_id = ? AND u.kind = 'uninstall' AND u.state IN ('running','unknown','done') AND u.agent_id IS NOT NULL AND u.client_id IS NOT NULL AND u.created_at >= ?
+              AND NOT EXISTS (SELECT 1 FROM bitdefender_actions n WHERE n.tenant_id = u.tenant_id AND n.agent_id = u.agent_id AND n.kind = 'uninstall' AND n.state IN ('running','unknown','done') AND n.id > u.id)
               AND NOT EXISTS (SELECT 1 FROM bitdefender_agent_work w WHERE w.tenant_id = u.tenant_id AND w.kind = 'removal' AND w.action_id = u.id)
               AND NOT EXISTS (SELECT 1 FROM bitdefender_agent_work o WHERE o.tenant_id = u.tenant_id AND o.agent_id = u.agent_id AND o.kind = 'removal' AND o.ended_at IS NULL)
             ORDER BY u.id DESC LIMIT " . MP_BD_UNINSTALL_FOLLOW_ROWS,

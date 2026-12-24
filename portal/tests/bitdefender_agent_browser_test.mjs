@@ -34,7 +34,7 @@ $live = static function (array $computer = [], array $states = []) use ($ref): a
     foreach ($live['modules'] as &$module) $module['state'] = $states[$module['name']] ?? $module['state'];
     return $live;
 };
-$known = ['module' => null, 'uninstall' => null, 'removal' => null, 'logs' => null, 'collect' => null, 'file' => null, 'who' => 'Avery Quinn'];
+$known = ['module' => null, 'uninstall' => null, 'removal' => null, 'logs' => null, 'collect' => null, 'file' => null, 'earlier' => null, 'who' => 'Avery Quinn'];
 $check = ['ok' => true, 'reason' => 'ok', 'place' => false, 'replacement' => null];
 $draw = static function (array $set = [], array $have = []) use ($known, $ref, $check, $now): string {
     ob_start();
@@ -63,6 +63,7 @@ echo json_encode([
     'uninstalling' => $draw(['live' => []], ['uninstall' => $action('uninstall')]),
     'unconfirmed' => $draw([], ['uninstall' => $action('uninstall', $over), 'removal' => $work('removal', 'check', ['reason' => 'offline'])]),
     'removed' => $draw([], $removed),
+    'moved' => (static function (): string { ob_start(); mp_bd_agent_moved_render(7); return trim((string)ob_get_clean()); })(),
 ], JSON_THROW_ON_ERROR);`;
 const drawn = JSON.parse(execFileSync('php', ['-r', php, '--', here, hostile], { encoding: 'utf8', maxBuffer: 1 << 24 }));
 const sheets = ['app', 'experience', 'endpoint', 'bitdefender'].map(name => `<link rel="stylesheet" href="/assets/css/${name}.css">`).join('');
@@ -117,7 +118,7 @@ try {
   await t.card.getByRole('heading', { name: 'Modules' }).waitFor();
   assert.deepEqual(await t.card.locator('h2').allTextContents(), ['Modules', "Bitdefender's logs", 'Uninstall Bitdefender']);
   await t.tick(300);
-  assert.deepEqual(t.asked, ['GET /bitdefender_agent.php?id=7&fragment=1'], 'and nothing is on its way, so that is all');
+  assert.deepEqual(t.asked, ['GET /bitdefender_agent.php?id=7&client=1&fragment=1'], 'and nothing is on its way, so that is all');
   assert.equal(await t.page.locator('#bd-switch-firewall').isVisible(), false, 'a change is behind its summary');
   await t.card.locator('summary', { hasText: /^Switch Firewall off…$/ }).waitFor();
   await t.page.locator('#bd-module-firewall summary').press('Enter');
@@ -189,10 +190,25 @@ try {
   await t.page.close();
 
   // Someone waits for "Removed": it comes by itself, and is read out.
-  t = await open(drawn.unconfirmed, [drawn.removed]);
-  await t.tick(61);
+  t = await open(drawn.unconfirmed, [drawn.unconfirmed, drawn.removed]);
+  await t.asks(1);
+  await t.tick(30);
+  assert.equal(t.asked.length, 1);
+  assert.equal(await t.card.getByText('Removed', { exact: true }).count(), 0, 'not yet');
+  await t.tick(31);
+  await t.asks(2);
   await t.card.getByText('Removed', { exact: true }).waitFor();
   assert.match(await t.page.locator('[data-bd-announce]').textContent(), /Removed/);
+  await t.tick(300);
+  assert.equal(t.asked.length, 2, 'then nothing is asked any more');
+  await t.page.close();
+
+  // The computer belongs to another client by now: the section goes, and nothing can be pressed.
+  t = await open(drawn.askingAgain, [drawn.moved]);
+  await t.card.getByRole('alert').getByText('By now this computer belongs to another client.').waitFor();
+  assert.equal(await t.card.locator('form').count(), 0);
+  await t.tick(300);
+  assert.equal(t.asked.length, 1);
   await t.page.close();
 
   t = await open(drawn.asking, [{ body: drawn.refused, status: 503 }]);

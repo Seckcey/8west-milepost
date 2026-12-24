@@ -79,6 +79,19 @@ function mp_bd_isolation_ref(PDO $pdo, int $agentId): ?string
     return mp_bd_isolation_now($pdo, $agentId)['ref'] ?? null;
 }
 
+/** When Bitdefender last saw a record with this computer's name that nobody has linked to a computer yet, or 0. */
+function mp_bd_isolation_named_seen(PDO $pdo, string $slug, array $raw, array $agent): int
+{
+    $client = (int)$agent['client_id'];
+    $answers = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), [$client], ['computers']);
+    $saved = $answers[$client]['computers'] ?? null;
+    if (!mp_bd_saved_usable($saved) || $saved['payload'] === null) return 0;
+    $linked = mp_bd_threat_computers($pdo, $answers, $client)[$client] ?? [];
+    $seen = [0];
+    foreach ($saved['payload'] as $record) if (!isset($linked[$record['endpoint_ref']]) && strcasecmp((string)$record['name'], (string)$agent['hostname']) === 0) $seen[] = (int)strtotime((string)($record['last_seen_at'] ?? ''));
+    return max($seen);
+}
+
 /**
  * The one decision whether what is known about a record at Bitdefender counts for a computer. Everything that tells from a saved
  * request whether a computer is cut off asks here:

@@ -50,7 +50,7 @@ $send = static function (int $uid, string $route, ?array $post = null) use (&$g,
     return $answer;
 };
 $page = 'bitdefender_agent.php?id=10';
-$section = static fn(int $uid = 1, int $id = 10): string => $send($uid, "bitdefender_agent.php?id=$id&fragment=1")[1];
+$section = static fn(int $uid = 1, int $id = 10): string => $send($uid, "bitdefender_agent.php?id=$id&client=1&fragment=1")[1];
 $token = static fn(): string => bin2hex(random_bytes(16));
 /** What the page would send for this computer as Bitdefender describes it now. */
 $module = static function (string $name = 'firewall', string $enabled = '0') use (&$g, $csrf, $token, $ref): array {
@@ -68,7 +68,7 @@ $refused = static function (array $post, string $why, string $label, int $saved 
 /* ── Who may ── */
 [$status, $html] = $send(1, $page);
 $same([200, []], [$status, $g->asked], 'the page opens without asking Bitdefender');
-$has($html, ['data-bd-action-src="bitdefender_agent.php?id=10&amp;fragment=1"', '&lt;b&gt;Desk&lt;/b&gt;', 'Acme'], ['<b>Desk', 'data-bd-action-form'], 'it says which computer, and has no form yet');
+$has($html, ['data-bd-action-src="bitdefender_agent.php?id=10&amp;client=1&amp;fragment=1"', '&lt;b&gt;Desk&lt;/b&gt;', 'Acme'], ['<b>Desk', 'data-bd-action-form'], 'it says which computer, and has no form yet');
 foreach (['a technician' => [3, 'id=10'], "another tenant's computer" => [1, 'id=20'], 'archived' => [1, 'id=12'], 'no such computer' => [1, 'id=99'],
     'more in the address' => [1, 'id=10&more=1'], 'another fragment' => [1, 'id=10&fragment=2']] as $what => [$uid, $query]) {
     foreach ([null, $module(), $logs(), $uninstall()] as $post) $same([404, [], 0], [$send($uid, "bitdefender_agent.php?$query", $post)[0], $g->asked, $rows()], $what);
@@ -80,7 +80,7 @@ $has($send(1, 'agent.php?id=10')[1], ['</html>'], ['id="bitdefender-agent"'], 'a
 $with([]);
 $has($send(1, 'agent.php?id=10')[1], ['id="bitdefender-agent"', 'Modules, logs and uninstall', 'href="bitdefender_agent.php?id=10"'], ['id="bitdefender-network"'], 'the way in is on the page of the computer');
 $has($send(3, 'agent.php?id=10')[1], ['</html>'], ['id="bitdefender-agent"'], 'not for a technician');
-[$status, $html, $headers] = $send(1, "$page&fragment=1");
+[$status, $html, $headers] = $send(1, "$page&client=1&fragment=1");
 $same([200, 'bitdefender-agent', ['GET control']], [$status, $headers['x-milepost-fragment'] ?? null, $g->asked], 'the section asks once');
 $parts = ['modules' => ['>Modules</h2>', $module()], 'logs' => ["Bitdefender's logs</h2>", $logs()], 'uninstall' => ['Uninstall Bitdefender</h2>', $uninstall()]];
 $at = array_map(static fn(array $part): int|false => strpos($html, $part[0]), $parts);
@@ -102,7 +102,14 @@ $has($section(), ['>Modules</h2>'], ["Bitdefender's logs</h2>", 'Uninstall Bitde
 foreach ([$logs(), $uninstall()] as $post) $same([400, [], 0], [$send(1, $page, $post)[0], $g->asked, $rows()], 'without the table: its form is refused');
 $has($send(1, 'agent.php?id=10')[1], ['id="bitdefender-agent"', '<h3>Modules</h3>'], [], 'the card too');
 $pdo->exec('RENAME TABLE away TO bitdefender_agent_work');
-// The page was open while someone moved the computer to another client, or linked it to another record.
+// The page was open in the background while someone moved the computer to another client: nothing of that one comes under the old name.
+$g->asked = [];
+foreach (['client=2&', ''] as $was) {
+    [$status, $html, $headers] = $send(1, "$page&{$was}fragment=1");
+    $same([200, 'bitdefender-agent', []], [$status, $headers['x-milepost-fragment'] ?? '', $g->asked], 'the section says so, and Bitdefender is not asked');
+    $has($html, ['By now this computer belongs to another client.', 'href="bitdefender_agent.php?id=10"', 'role="alert"'], ['<form', 'data-bd-a', '<h2'], 'and has nothing to press');
+}
+// The same for a form.
 foreach (['modules' => $module(), 'logs' => $logs(), 'uninstall' => $uninstall()] as $part => $post) {
     $refused(['client' => '2'] + $post, 'belongs to another client', "$part: a form of an earlier client");
     $refused(['record' => $ref(2)] + $post, 'another record at Bitdefender', "$part: a form of another record");
@@ -113,7 +120,7 @@ foreach (['modules' => $module(), 'logs' => $logs(), 'uninstall' => $uninstall()
 $g->down = true;
 $same([303, 0], [$send(1, $page, $module())[0], $rows()], 'Bitdefender does not answer: nothing is sent');
 $has($send(1, $page)[1], ['Milepost could not read from Bitdefender', 'Nothing was sent.'], [], 'and the page says so');
-$same([503, false], [($answer = $send(1, "$page&fragment=1"))[0], str_contains($answer[1], 'data-bd-action-form')], 'without an answer there is no form');
+$same([503, false], [($answer = $send(1, "$page&client=1&fragment=1"))[0], str_contains($answer[1], 'data-bd-action-form')], 'without an answer there is no form');
 $g->down = false;
 $records([3 => 11]);
 $has($send(1, $page)[1], ['does not know which record'], ['data-bd-action-src', '>Modules</h2>'], 'no record: it says so and asks nobody');
@@ -128,7 +135,7 @@ $has($section(), ['Firewall: On → Off.</strong> Milepost asks Bitdefender to c
 foreach (['another state' => [['modules' => ['firewall' => 'enabled', 'device_control' => 'enabled']], [], 'By now the modules at Bitdefender are not as you saw them.'],
     'another record' => [[], ['record' => $ref(2)], 'another record at Bitdefender'], 'another name' => [[], ['computer_name' => 'PC-99'], MP_BD_ACTION_REASONS['computer_changed']],
     'the wrong direction' => [[], ['enabled' => '1'], 'This change is not possible now.'], 'antimalware' => [[], ['module' => 'antimalware'], 'Milepost never changes this one.'],
-    'power user' => [[], ['module' => 'power_user'], 'With it on, the person at the computer'], 'busy at Bitdefender' => [['can' => ['set_module' => 'in_progress']], [], MP_BD_ACTION_REASONS['in_progress']]] as $what => [$state, $post, $why]) {
+    'power user' => [[], ['module' => 'power_user'], 'With it on, the person at the computer'], 'busy at Bitdefender' => [['can' => ['set_module' => 'in_progress']], [], MP_BD_ACTION_MODULE_WAITS]] as $what => [$state, $post, $why]) {
     $post += $module();
     $before = clone $g;
     foreach ($state as $key => $value) $g->$key = $value;
@@ -174,7 +181,9 @@ $pdo->exec("UPDATE bitdefender_actions SET state='unknown'");
 $g->fail = ['receipt' => [503, 'unavailable']];
 $has($section(), ['it is not known yet whether this was done', '>Modules</h2>', 'does not know yet whether the change above was done', 'data-bd-again="30"'], ['id="bd-switch-'], 'while the last one is not known, the list has no form');
 $g->fail = [];
-$pdo->exec("UPDATE bitdefender_actions SET state='running'");
+$pdo->exec("UPDATE bitdefender_actions SET state='unknown', reason='not_confirmed', settled_at=UTC_TIMESTAMP()");
+$has($section(), ['could not find out', 'ask for the same one again', 'for up to 30 days', 'id="bd-switch-firewall"'], [], 'nobody knows what came of it: how to go on');
+$pdo->exec("UPDATE bitdefender_actions SET state='running', reason='', settled_at=NULL");
 $has($send(1, 'agent.php?id=10')[1], ['Switch Firewall off: on its way.'], [], 'the card knows it');
 $g->modules = ['firewall' => 'disabled', 'device_control' => 'disabled'];
 bd_agent_test_ends($g, 'succeeded', '', $g->modules + array_fill_keys(MP_BD_CONTROL_MODULES, 'enabled'));
@@ -201,7 +210,7 @@ $g = $fresh();
 /* ── Logs ── */
 $has($section(), ['id="bd-collect-logs"', 'name="last" value="0"'], ['data-bd-again'], 'the start of a collection');
 $g->can = ['collect_logs' => 'computer_offline'];
-$has($section(), ['id="bd-collect-logs"', 'Bitdefender says that the computer is off now'], [], 'also while the computer is off');
+$has($section(), ['id="bd-collect-logs"', 'Bitdefender says that the computer is offline now'], [], 'also while the computer is off');
 $g->can = ['collect_logs' => 'disabled'];
 $has($section(), [e(mp_bd_action_reason_text('disabled'))], ['id="bd-collect-logs"'], 'not when Bitdefender does not allow it');
 $g->can = [];
@@ -236,8 +245,18 @@ $pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=10');
 $goes = static function (string $output) use ($pdo, $work, $section): string { bd_agent_test_answers($pdo, $work(), $output); bd_agent_test_due($pdo); return $section(); };
 bd_agent_test_due($pdo);
 $section();
-$has($goes('{"v":1,"ok":true,"free":9000000000}'), ['Bitdefender collects its logs'], [], 'then Bitdefender collects');
+$has($goes('{"v":1,"ok":true,"free":9000000000}'), ['Bitdefender has the request. It begins when the computer picks it up.'], ['Bitdefender collects its logs'], 'then Bitdefender has it');
 $same([1, 'collect_logs', 'running'], [count($g->sent), $g->sent[0]['act']['action'], $one('SELECT state FROM bitdefender_actions')], 'it was asked once');
+$key = array_key_last($g->actions);
+$g->actions[$key]['progress'] = 'working';
+bd_agent_test_due($pdo);
+$has($section(), ['Bitdefender collects its logs'], [], 'and collects');
+// Its answer was lost. Whether Bitdefender has it is not known.
+[$g->fail, $told] = [['receipt' => [503, 'unavailable']], $one('SELECT result_json FROM bitdefender_actions')];
+$pdo->exec("UPDATE bitdefender_actions SET state='unknown', result_json=NULL");
+$has($section(), ['is finding out whether it accepted that'], ['Bitdefender collects its logs'], 'not known: it does not say that Bitdefender does it');
+$g->fail = [];
+$pdo->prepare("UPDATE bitdefender_actions SET state='running', result_json=?")->execute([$told]);
 bd_agent_test_ends($g, 'succeeded');
 bd_agent_test_due($pdo);
 $has($section(), ['looks for the file'], [], 'then the file is looked for');
@@ -259,6 +278,11 @@ preg_match_all('~name="([a-z]+)" value="([^"]*)"~', $form[2] ?? '', $fields);
 $fields = array_combine($fields[1], $fields[2]);
 [$status, $body, $headers] = $send(1, $form[1], $fields);
 $same([200, hash('sha256', $bytes), true], [$status, hash('sha256', $body), str_contains($headers['content-disposition'] ?? '', 'ST_PC-10.zip')], 'the button downloads the file');
+// Someone else collects them again. This file stays where the person who asked for it finds it.
+$pdo->exec("INSERT INTO bitdefender_agent_work(tenant_id,client_id,agent_id,kind,step,step_at,reason,requested_by,created_at,updated_at,next_at,ended_at) SELECT tenant_id,client_id,agent_id,kind,'failed',step_at,'no_file',4,created_at,updated_at,next_at,ended_at FROM bitdefender_agent_work WHERE kind='logs'");
+$has($section(), ['There is no file with logs', 'The logs you collected before are still here too:', 'id="bd-logs-earlier"', 'name="transfer" value="' . $file['id'] . '"'], ['id="bd-logs-download"'], 'an earlier file can still be downloaded');
+$has($section(4), ['There is no file with logs'], ['bd-logs-earlier'], 'only by whoever asked for it');
+$pdo->exec("DELETE FROM bitdefender_agent_work WHERE reason='no_file'");
 $same([404, 403], [$send(4, $form[1], $fields)[0], $send(1, $form[1], ['csrf' => 'x'] + $fields)[0]], 'not for another administrator, nor without the token');
 $same(1, $rows(), 'one change at Bitdefender in all');
 $send(1, $page, $logs());
@@ -303,7 +327,7 @@ $source = file_get_contents(__DIR__ . '/../lib/bitdefender_agent_work.php') . fi
 preg_match_all("/'([a-z]+(?:_[a-z]+)*)'/", $source, $found);
 $known = array_keys(MP_BD_AGENT_WORK_REASONS);
 $used = array_values(array_unique([...array_intersect($found[1], $known), ...MP_BD_AGENT_REFUSALS]));
-preg_match_all("/mp_bd_agent_work_(?:end|wait|again)\([^;\n]*?'([a-z_]+)'(?:, \d+)?\)/", $source, $direct);
+preg_match_all("/mp_bd_agent_work_(?:end|wait|again)\([^;\n]*?'([a-z]+(?:_[a-z]+)*)'(?:, \d+)?\)/", $source, $direct);
 preg_match_all("/(?:\\\$no\(|'reason' => |\\\$reason = |\? |: )'([a-z]+(?:_[a-z]+)+)'/", $source, $more);
 $steps = ['prepare', 'collect', 'find', 'fetch', 'clean', 'ready', 'too_big', 'failed', 'check', 'removed', 'not_confirmed', 'step_at', 'created_at', 'too_old'];
 $missing = array_values(array_diff([...$direct[1], ...$more[1], ...MP_BD_AGENT_REFUSALS], $known, $steps));
@@ -367,7 +391,10 @@ $form = $uninstall(' pc-10 ');
 $same([303, ['GET control', 'POST act'], 'uninstall', 1], [$send(1, $page, $form)[0], $g->asked, $g->sent[0]['act']['action'], $rows()], 'sent once');
 $same([303, 0, 1], [$send(1, $page, $form)[0], count($g->sent), $rows()], 'the same form again sends nothing');
 $refused($uninstall(), 'never asks twice', 'nor does a new one', 1);
-$has($section(), ['Being uninstalled', '<strong>At Bitdefender:</strong>', '<strong>On the computer:</strong>', 'once Bitdefender has confirmed', 'data-bd-again="5"'], ['id="bd-do-uninstall"', '>Modules</h2>', 'id="bd-collect-logs"', '>Removed</span>'], 'under way');
+$has($section(), ['Being uninstalled', '<strong>At Bitdefender:</strong>', '<strong>On the computer:</strong>', 'has not looked yet', 'data-bd-again="5"'], ['id="bd-do-uninstall"', '>Modules</h2>', 'id="bd-collect-logs"', '>Removed</span>'], 'under way');
+$pdo->exec('UPDATE bitdefender_actions SET created_at=created_at - INTERVAL 10 MINUTE');
+$has($section(), ['Being uninstalled', 'data-bd-again="60"'], [], 'after some minutes the page asks less often');
+$pdo->exec('UPDATE bitdefender_actions SET created_at=created_at + INTERVAL 10 MINUTE');
 bd_agent_test_ends($g, 'succeeded');
 $has($section(), ['Not confirmed yet', 'has not looked yet', 'Count on it that Bitdefender does not protect this computer any more.', 'When this page says Removed: ', 'Install Bitdefender again', 'data-bd-again="60"'], ['>Removed</span>', 'id="bd-do-uninstall"'], "Bitdefender's word alone is not enough");
 $same(['begun' => 1, 'refused' => 0, 'failed' => 0], mp_bd_uninstall_follow($pdo), 'the background job begins the check');
@@ -385,17 +412,32 @@ $section();
 bd_agent_test_answers($pdo, $work('removal'), '{"v":1,"ok":true,"installed":false}');
 bd_agent_test_due($pdo);
 $has($section(), ['>Removed</span>', 'Bitdefender does not protect this computer any more.', 'did not find Bitdefender'], ['Not confirmed yet', 'Count on it', 'data-bd-again', 'When this page says'], 'removed, with both');
-$same([], $g->asked, 'and nobody asks about the computer itself');
+// Bitdefender has not confirmed it, and may never do so. Our Agent looked, and that is what counts.
+foreach (["state='running', settled_at=NULL" => 'on its way', "state='unknown', settled_at=NULL" => 'Milepost keeps asking', "state='unknown', reason='not_confirmed'" => 'could not find out'] as $change => $says) {
+    $pdo->exec("UPDATE bitdefender_actions SET $change");
+    $g->asked = [];
+    $g->fail = ['receipt' => [503, 'unavailable']];
+    $has($section(), ['>Removed</span>', $says, 'Bitdefender does not protect this computer any more.', 'Install Bitdefender again'], ['Being uninstalled', 'Not confirmed yet', 'Count on it', '>Modules</h2>', 'id="bd-do-uninstall"', 'data-bd-again="5"'], "removed, while it is $change at Bitdefender");
+    $same(false, in_array('GET control', $g->asked, true), 'and nobody asks about the computer itself');
+    $has($send(1, 'agent.php?id=10')[1], ['id="bitdefender-agent"'], ['Uninstall Bitdefender: '], 'nor does the card say that it is under way');
+    $g->fail = [];
+    $pdo->exec("UPDATE bitdefender_actions SET state='done', reason='', settled_at=UTC_TIMESTAMP()");
+}
 // Two people pressed at the same moment: the second request was refused, and the first one is still what counts.
 $insert->execute([$ref(1), '{"computer_name":"PC-10"}', 'mpa_' . $token(), 'refused', $work('removal')['action_id']]);
 $pdo->exec("UPDATE bitdefender_actions SET reason='already_so' WHERE state='refused'");
 $has($section(), ['>Removed</span>'], ['id="bd-do-uninstall"', e($already)], 'a refused second request hides nothing');
 $pdo->exec("DELETE FROM bitdefender_actions WHERE state='refused'");
 $pdo->exec("UPDATE bitdefender_actions SET state='unknown', reason=''");
-$has($section(), ['Not confirmed yet'], ['>Removed</span>', 'id="bd-do-uninstall"'], "our Agent's word alone is not enough either");
-$pdo->exec("UPDATE bitdefender_actions SET state='done'");
 $rule('ok', $other, true);
-$has($section(), ['Go on with', 'bitdefender.php', 'New &lt;i&gt;one&lt;/i&gt;', 'Whoever recorded it has to press'], ['Install Bitdefender again'], 'with a replacement: the way to it');
+$has($section(), ['>Removed</span>', 'Bitdefender may still list this computer for a while.'], ['id="bd-do-uninstall"'], 'with a replacement: Bitdefender may not let it go yet');
+$pdo->exec("UPDATE bitdefender_actions SET state='done'");
+$has($section(), ['Go on with', 'bitdefender.php', 'New &lt;i&gt;one&lt;/i&gt;', 'Whoever recorded it has to press'], ['Install Bitdefender again', 'may still list'], 'with a replacement: the way to it');
+foreach (['job_created' => ['press Finish replacement there', 'press Install replacement'], 'failed' => ['has to be recorded there again first', 'press Install replacement']] as $state => [$says, $not]) {
+    $rule('ok', ['state' => $state] + $other, true);
+    $has($section(), ['Go on with', $says], [$not], "with a replacement that is $state: what is next there");
+}
+$rule('ok', $other, true);
 $records([3 => 11]);
 $has($send(1, $page)[1], ['>Removed</span>', 'Go on with', 'New &lt;i&gt;one&lt;/i&gt;'], ['Install Bitdefender again', 'data-bd-action-src'], 'also when the page is only opened and Bitdefender has no record any more');
 $rule('replacement_first', null, true);
@@ -408,7 +450,12 @@ $records([2 => 10, 3 => 11], [2 => 86400]);
 $has($section(), ['>Removed</span>'], ['id="bd-do-uninstall"', '>Modules</h2>'], 'only an earlier record is left, not seen since: it is not taken for the computer');
 $refused(['record' => $ref(2)] + $uninstall(), 'never asks twice', 'and nothing is sent for that one', 1);
 $pdo->exec("UPDATE bitdefender_actions SET state='unknown', reason=''");
+$has($section(), ['>Removed</span>'], ['id="bd-do-uninstall"'], "also when only our Agent says that it is gone");
+$pdo->exec("UPDATE bitdefender_agent_work SET step='not_confirmed' WHERE kind='removal'");
 $has($section(), ['id="bd-do-uninstall"', '>Modules</h2>'], ['>Removed</span>'], 'an uninstall nobody confirmed says nothing about another record');
+$pdo->exec("UPDATE bitdefender_agent_work SET step='removed' WHERE kind='removal'");
+$records([1 => 10, 3 => 11], [1 => -60]);
+$has($section(), ['>Modules</h2>'], ['>Removed</span>'], 'Bitdefender has seen the same record since: it was installed again by hand');
 $pdo->exec("UPDATE bitdefender_actions SET state='done'");
 $records([2 => 10, 3 => 11], [2 => -60]);
 $has($section(), ['id="bd-do-uninstall"', '>Modules</h2>'], ['>Removed</span>'], 'Bitdefender has seen another record since: it was installed again by hand');
@@ -417,9 +464,22 @@ $records([1 => 10, 3 => 11]);
 $pdo->exec("UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL 3 DAY, attempted_at=attempted_at - INTERVAL 3 DAY WHERE kind='computers'");
 $has($send(1, $page)[1], ['>Was removed</span>', "can't tell whether Bitdefender was installed again since"], ['>Removed</span>', 'does not protect this computer any more'], 'without a current list it is told as of then');
 $records([1 => 10, 3 => 11]);
+// Installed again by hand, and nobody has linked the new record yet.
+$records([4 => 10, 3 => 11], [4 => -60]);
+$pdo->exec("DELETE FROM bitdefender_match_decisions WHERE endpoint_ref='" . $ref(4) . "'");
+$has($section(), ['>Was removed</span>', 'Bitdefender has seen a computer with this name since.'], ['>Removed</span>', 'does not protect this computer any more', 'Install Bitdefender again'], 'a record with its name has been seen since');
+$pdo->exec("UPDATE bitdefender_saved_status SET payload=REPLACE(payload, 'PC-10', 'PC-77') WHERE kind='computers'");
+$has($section(), ['>Removed</span>'], ['has seen a computer with this name'], 'one with another name says nothing');
+$records([1 => 10, 3 => 11]);
 // Two uninstalls, checked in the wrong order: each has its own check.
 $pdo->exec("INSERT INTO bitdefender_agent_work(tenant_id,client_id,agent_id,kind,step,step_at,action_id,requested_by,created_at,updated_at,next_at,ended_at) SELECT tenant_id,client_id,agent_id,kind,'not_confirmed',step_at,1,requested_by,created_at,updated_at,next_at,ended_at FROM bitdefender_agent_work WHERE kind='removal'");
 $has($section(), ['>Removed</span>'], [], 'the check of another uninstall does not hide this one');
+// The client bought Secure Plus later, and that was installed.
+$pdo->exec('CREATE TABLE IF NOT EXISTS customer_security_installations (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT, agent_id INT, state VARCHAR(32), endpoint_ref VARCHAR(36), created_at DATETIME)');
+$pdo->exec("INSERT INTO customer_security_installations(tenant_id,agent_id,state,created_at) VALUES(1,10,'installed',UTC_TIMESTAMP() + INTERVAL 1 MINUTE)");
+$has($section(), ['id="bd-do-uninstall"'], ['>Removed</span>'], 'a paid installation since: the uninstall is over');
+$pdo->exec('DROP TABLE customer_security_installations');
+$has($section(), ['>Removed</span>'], [], 'without one it is not');
 $pdo->exec("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,state,correlation_id,idempotency_key,requested_by,ticket_hash,created_at,updated_at)
     VALUES(1,10,'pkg_x','x','succeeded','c','k',1,REPEAT('a',64),UTC_TIMESTAMP() + INTERVAL 1 MINUTE,UTC_TIMESTAMP())");
 $has($section(), ['id="bd-do-uninstall"'], ['>Removed</span>'], 'installed again since: the uninstall is over');

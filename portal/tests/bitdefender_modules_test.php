@@ -47,7 +47,7 @@ foreach (['enabled', 'disabled'] as $state) {
 
 /* The Gateway refuses any change of this computer's modules */
 foreach (['modules_unreadable' => "This can't be changed safely. Bitdefender doesn't say everything about this computer's modules, so a change could switch one off by mistake.",
-    'disabled' => 'Changing modules is switched off at the Security Gateway for your company.', 'in_progress' => 'Another change of this computer is still open at Bitdefender, or may still be carried out. Try again later.',
+    'disabled' => 'Changing modules is switched off at the Security Gateway for your company.', 'in_progress' => MP_BD_ACTION_MODULE_WAITS,
     'not_windows' => 'This is only possible on a Windows computer.', 'something_new' => "The Security Gateway doesn't allow a change of this computer's modules now."] as $refusal => $why) {
     $rows = $offer($modules('disabled'), null, false, $refusal);
     mod_same([], $offers($rows), "nothing is offered: $refusal");

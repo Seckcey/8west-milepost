@@ -114,13 +114,13 @@ $pdo->exec("UPDATE bitdefender_agent_work SET step='collect', reason='', action_
 $tell(static fn(object $g) => $g->fail = []);
 $pass();
 $same([['failed', 'collect_refused', true], 0, 1], [$is(), $sent(), $count('bitdefender_actions')], 'a refusal nobody read yet is not asked again');
-// It took too long to begin, so nothing left the Gateway: Bitdefender did not try anything.
-foreach ([['null', 'collect_refused'], ['"2026-12-24T10:00:00Z"', 'collect_failed']] as [$at, $why]) {
+// Bitdefender or the Gateway did not take it, or Bitdefender tried. The reason says which; the time may be missing for both.
+foreach ([['null', 'refused_busy', 'collect_refused'], ['"2026-12-24T10:00:00Z"', 'refused_right', 'collect_refused'], ['null', 'task_failed', 'collect_failed']] as [$at, $reason, $why]) {
     $collecting();
     $pass();
-    $pdo->exec("UPDATE bitdefender_actions SET state='failed', reason='refused_busy', settled_at=UTC_TIMESTAMP(), open_key=NULL, result_json='{\"sent_at\":$at}'");
+    $pdo->exec("UPDATE bitdefender_actions SET state='failed', reason='$reason', settled_at=UTC_TIMESTAMP(), open_key=NULL, result_json='{\"sent_at\":$at}'");
     $pass();
-    $same(['failed', $why, true], $is(), "sent at $at");
+    $same(['failed', $why, true], $is(), "$reason, sent at $at");
 }
 
 /* ── A new name at Bitdefender ── */
@@ -188,7 +188,7 @@ $same([0, 0], [$sent(), $count('bitdefender_actions')], 'also when that happens 
 $clear();
 
 /* ── An uninstall ── */
-/** An uninstall Bitdefender has confirmed. */
+/** An uninstall Bitdefender has taken. */
 $uninstalled = static function (int $agent = 10, int $record = 1, ?array $user = null) use ($pdo, $gateway, $admin, $ref, $tell): int {
     $row = mp_bd_action_ask($pdo, '8west', $gateway, $user ?? $admin, ['kind' => 'uninstall', 'client' => ['id' => 1, 'suite_customer_id' => bd_agent_test_customer(1)], 'agent_id' => $agent, 'subject' => "PC-$agent",
         'target_ref' => $ref($record), 'request' => ['computer_name' => "PC-$agent"]])['row'];
@@ -196,10 +196,11 @@ $uninstalled = static function (int $agent = 10, int $record = 1, ?array $user =
     return (int)$row['id'];
 };
 $id = $uninstalled();
-$same([0, null], [$pass()['begun'], $work('removal')], 'before Bitdefender confirms it nothing begins');
-$tell(static fn(object $g) => bd_agent_test_ends($g, 'succeeded'));
+$pdo->exec("UPDATE bitdefender_actions SET state='sending'");
+$same([0, null], [mp_bd_uninstall_follow($pdo)['begun'], $work('removal')], 'while it is being sent nothing begins');
+$pdo->exec("UPDATE bitdefender_actions SET state='running'");
 $run = $pass();
-$same([1, $id, 1, 'check'], [$run['begun'], (int)$work('removal')['action_id'], (int)$work('removal')['requested_by'], $work('removal')['step']], 'then our Agent looks, in the same run');
+$same([1, $id, 1, 'check'], [$run['begun'], (int)$work('removal')['action_id'], (int)$work('removal')['requested_by'], $work('removal')['step']], 'once it is sent our Agent looks: Bitdefender may never confirm it');
 $same(1, $count('jobs', "job_type='powershell'"), 'with one job');
 $answer('{"v":1,"ok":true,"installed":true}', 'removal');
 $pass();
@@ -207,8 +208,21 @@ $same(['check', 'still_installed', false], $is('removal'), 'still there: it look
 $pass();
 $answer('{"v":1,"ok":true,"installed":false}', 'removal');
 $pass();
-$same(['removed', '', true], $is('removal'), 'gone');
+$same([['removed', '', true], 'running'], [$is('removal'), $one('SELECT state FROM bitdefender_actions')], 'gone, whatever Bitdefender says');
 $same([0, 1, 1], [$pass()['begun'], $count('bitdefender_agent_work'), $sent()], 'it is checked once, and the uninstall was sent once');
+
+foreach (['refused', 'failed'] as $state) {
+    $clear();
+    $uninstalled();
+    $pass();
+    $pdo->exec("UPDATE bitdefender_actions SET state='$state', settled_at=UTC_TIMESTAMP(), open_key=NULL");
+    $pass();
+    $same(['not_confirmed', 'not_uninstalled', true], $is('removal'), "$state after all: there is nothing to look for");
+}
+$clear();
+$uninstalled();
+$pdo->exec("UPDATE bitdefender_actions SET state='unknown', reason='not_confirmed', settled_at=UTC_TIMESTAMP(), open_key=NULL");
+$same([1, 'check'], [$pass()['begun'], $work('removal')['step']], 'one that Bitdefender never confirmed is looked after too');
 
 /* ── A check that can not begin ── */
 foreach (['not_admin' => "UPDATE users SET role='tech' WHERE id=1", 'not_supported' => "UPDATE agents SET capabilities_json='[]' WHERE id=10", 'computer_moved' => 'UPDATE agents SET is_archived=1 WHERE id=10',
@@ -227,7 +241,7 @@ $clear();
 $uninstalled();
 $pdo->exec("UPDATE bitdefender_actions SET state='failed', settled_at=UTC_TIMESTAMP()");
 $same([0, 0], [mp_bd_uninstall_follow($pdo)['begun'], $count('bitdefender_agent_work')], 'an uninstall that failed is not followed');
-$pdo->exec("UPDATE bitdefender_actions SET state='done', settled_at=UTC_TIMESTAMP() - INTERVAL 31 DAY");
+$pdo->exec("UPDATE bitdefender_actions SET state='done', created_at=UTC_TIMESTAMP() - INTERVAL 31 DAY");
 $same([0, 0], [mp_bd_uninstall_follow($pdo)['begun'], $count('bitdefender_agent_work')], 'nor an old one');
 
 /* ── One bad row, and an earlier check that is still open ── */
