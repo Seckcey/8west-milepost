@@ -169,6 +169,15 @@ ft_same([[0, 0, 0], 'open critical'], [$sweep($now + 770), $state(13)], 'or befo
 $save(1, 'incidents', 'refused', $now + 800);
 ft_same([[0, 0, 0], 1], [$sweep($now + 800), $open()], 'no answer closes nothing');
 
+/* ── A client that never had an answer ── */
+$never = [];
+foreach ([910, 920, 930] as $after) {
+    $save(3, 'incidents', 'failed', $now + $after);
+    $never[] = $notes(at: $now + $after);
+}
+ft_same([[], [], [['text' => 'Bitdefender threats of 1 client could not be checked yet.', 'href' => 'bitdefender.php?tab=threats&client_id=3']]], $never, 'is named once three checks failed');
+$pdo->exec('DELETE FROM bitdefender_saved_status WHERE scope_id=3');
+
 /* ── Three days without an answer ── */
 $later = $now + 3 * 86400;
 $save(1, 'incidents', 'failed', $later - 60);

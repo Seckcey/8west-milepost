@@ -136,7 +136,7 @@ function mp_bd_threat_alerts_sweep(PDO $pdo, string $slug, array $raw, ?int $now
 
 /**
  * What Needs attention says about threats that no alert speaks for: the open ones that can't have one, and the clients
- * whose threats nobody could check for a day.
+ * whose threats nobody could check for a day, or never yet in three tries.
  *
  * @return list<array{text:string,href:string}>
  */
@@ -148,7 +148,7 @@ function mp_bd_threat_alert_notes(PDO $pdo, array $raw, ?int $now = null): array
     $answers = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), null, ['incidents', 'computers'], $now);
     $connected = $answers[0]['companies']['payload']['bindings'] ?? [];
     $rows = mp_bd_threat_alert_rows($pdo);
-    $without = $unchecked = [];
+    $without = $unchecked = $never = [];
     foreach (mp_bd_threat_alert_lists($pdo, $answers) as $client => $list) {
         foreach ($list['items'] as $incident) {
             if (!mp_bd_threat_alert_open($incident) || mp_bd_threat_alert_severity($incident) === null || isset($rows[$incident['incident_ref']])
@@ -158,7 +158,9 @@ function mp_bd_threat_alert_notes(PDO $pdo, array $raw, ?int $now = null): array
     }
     foreach ($answers as $client => $answer) {
         $asked = $answer['incidents'] ?? null;
-        if ($asked !== null && isset($connected[$asked['customer_id']]) && ($asked['level'] === 'expired' || ($asked['level'] === 'none' && $asked['failed_at'] !== null))) $unchecked[] = $client;
+        if ($asked === null || !isset($connected[$asked['customer_id']])) continue;
+        if ($asked['level'] === 'expired') $unchecked[] = $client;
+        elseif ($asked['level'] === 'none' && $asked['failures'] >= 3) $never[] = $client;
     }
     $note = static fn(string $text, array $clients): array => ['text' => $text,
         'href' => 'bitdefender.php?' . http_build_query(['tab' => 'threats', 'client_id' => count(array_unique($clients)) === 1 ? $clients[0] : 0])];
@@ -166,7 +168,9 @@ function mp_bd_threat_alert_notes(PDO $pdo, array $raw, ?int $now = null): array
     $n = count($without);
     if ($n > 0) $notes[] = $note($n . ($n === 1 ? " open threat can't become an alert" : " open threats can't become alerts")
         . ", because the computer isn't linked in Milepost or several computers are involved.", $without);
-    $n = count($unchecked);
-    if ($n > 0) $notes[] = $note("Bitdefender threats of $n " . ($n === 1 ? 'client' : 'clients') . ' have not been checked in the last day.', $unchecked);
+    foreach ([['have not been checked in the last day.', $unchecked], ['could not be checked yet.', $never]] as [$what, $clients]) {
+        $n = count($clients);
+        if ($n > 0) $notes[] = $note("Bitdefender threats of $n " . ($n === 1 ? 'client' : 'clients') . " $what", $clients);
+    }
     return $notes;
 }

@@ -86,7 +86,7 @@ function mp_bd_saved_level(string $state, ?int $checked, int $now, int $interval
 
 /**
  * The saved answers of the bound tenant: [scope][kind] => state, payload, company_ref, checked_at, level,
- * failed_at, failure_code. Times are Unix times. $clientIds null means every client; the account is always
+ * failed_at, failure_code, failures. Times are Unix times. $clientIds null means every client; the account is always
  * included. A question nobody asked yet has no entry, and one that no longer counts has the level "none".
  *
  * The state is none, ok, not_connected or refused: Bitdefender does not let Milepost read this client's incidents. The
@@ -101,7 +101,7 @@ function mp_bd_saved_read(PDO $pdo, string $source, ?array $clientIds, array $ki
     $marks = static fn(array $list): string => implode(',', array_fill(0, count($list), '?'));
     try {
         $st = tenant_prepare($pdo, 'SELECT s.scope_id, s.kind, s.customer_id, s.source_hash, s.state, s.company_ref, s.payload,
-                s.checked_at, s.failed_at, s.failure_code, c.suite_customer_id
+                s.checked_at, s.failed_at, s.failure_code, s.failures, c.suite_customer_id
             FROM bitdefender_saved_status s LEFT JOIN clients c ON c.id = s.client_id AND c.tenant_id = ?
             WHERE s.tenant_id = ? AND s.kind IN (' . $marks($kinds) . ')' . ($scopes === null ? '' : ' AND s.scope_id IN (' . $marks($scopes) . ')'));
         $st->execute([tenant_require(), tenant_require(), ...$kinds, ...($scopes ?? [])]);
@@ -116,7 +116,7 @@ function mp_bd_saved_read(PDO $pdo, string $source, ?array $clientIds, array $ki
         $scope = (int)$row['scope_id'];
         // The account's rows have no client. A client's row counts only for the customer it was read for.
         if ($row['source_hash'] !== $source || ($scope > 0 && ($row['customer_id'] === '' || $row['customer_id'] !== $row['suite_customer_id']))) {
-            $row = ['state' => 'none', 'payload' => null, 'company_ref' => '', 'checked_at' => null, 'failed_at' => null, 'failure_code' => ''] + $row;
+            $row = ['state' => 'none', 'payload' => null, 'company_ref' => '', 'checked_at' => null, 'failed_at' => null, 'failure_code' => '', 'failures' => 0] + $row;
         }
         $payload = $row['payload'] === null ? null : json_decode($row['payload'], true);
         if ($row['state'] === 'ok' && (($payload['v'] ?? null) !== MP_BD_SAVED_VERSION || !is_array($payload['d'] ?? null))) $row['state'] = 'none';
@@ -125,7 +125,8 @@ function mp_bd_saved_read(PDO $pdo, string $source, ?array $clientIds, array $ki
         $out[$scope][$row['kind']] = ['state' => $row['state'], 'payload' => $row['state'] === 'ok' ? $payload['d'] : null,
             'company_ref' => $row['company_ref'], 'customer_id' => $row['customer_id'], 'checked_at' => $checked,
             'level' => mp_bd_saved_level($row['state'], $checked, $now, $row['state'] === 'refused' ? MP_BD_SAVED_REFUSED_SECONDS : MP_BD_SAVED_KINDS[$row['kind']][1]),
-            'failed_at' => $time($row['failed_at']), 'failure_code' => $row['failure_code']];
+            'failed_at' => $time($row['failed_at']), 'failure_code' => $row['failure_code'],
+            'failures' => (int)$row['failures']];   // in a row, since the last answer
     }
     $companies = $out[0]['companies'] ?? null;
     if (($companies['state'] ?? '') === 'ok') {
