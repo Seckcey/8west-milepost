@@ -219,12 +219,14 @@ function mp_bd_action_send(string $slug, array $config, array $row, ?callable $t
                 : $d['state'] === 'unknown' && $d['rule'] === null)
         : mp_security_gateway_keys_exact($d, ['state', 'removed']) && $d['removed'] === ($d['state'] === 'succeeded') && in_array($d['state'], ['succeeded', 'unknown'], true);
     if (!$fits) return ['outcome' => 'lost'];
-    return ['outcome' => 'answered', 'state' => $d['state'], 'final' => $d['state'] === 'succeeded', 'reason' => '',
+    return ['outcome' => 'answered', 'state' => $d['state'], 'final' => $d['state'] === 'succeeded',
+        'reason' => $d['state'] === 'succeeded' && ($d['created'] ?? true) === false ? MP_BD_ACTION_ALREADY : '',
         'action_ref' => $d['rule']['rule_ref'] ?? '', 'result' => isset($d['created']) ? ['created' => $d['created']] : []];
 }
 
-/** What came of a saved change. It only asks: nothing is ever sent again. $seconds: how long it may take at most. */
-function mp_bd_action_ask_again(string $slug, array $raw, array $row, ?callable $transport = null, ?int $now = null, ?int $seconds = null): array
+/** What came of a saved change. It only asks: nothing is ever sent again. $seconds: how long it may take at most.
+ * $rules: the answer of mp_bd_exclusions_read(), when there is one already. */
+function mp_bd_action_ask_again(string $slug, array $raw, array $row, ?callable $transport = null, ?int $now = null, ?int $seconds = null, ?array $rules = null): array
 {
     $seconds ??= MP_BD_EXCLUSIONS_SECONDS;
     if (in_array($row['kind'], MP_BD_COMPUTER_ACTIONS, true)) {
@@ -237,7 +239,7 @@ function mp_bd_action_ask_again(string $slug, array $raw, array $row, ?callable 
         return !$known && ($read['reason'] ?? '') === 'action_not_found' && strtotime($row['created_at'] . ' UTC') <= ($now ?? time()) - MP_BD_ACTION_SENDING_SECONDS
             ? ['outcome' => 'refused', 'reason' => 'not_sent'] : ['outcome' => 'lost'];
     }
-    $read = mp_bd_exclusions_read($slug, $raw, $transport, $now, $seconds);
+    $read = $rules ?? mp_bd_exclusions_read($slug, $raw, $transport, $now, $seconds);
     if (!$read['ok']) return ['outcome' => 'lost'];
     $request = json_decode($row['request_json'], true, 16, JSON_THROW_ON_ERROR);
     $add = $row['kind'] === 'exclusion_add';

@@ -9,6 +9,7 @@ require_once __DIR__ . '/bitdefender_actions.php';
 require_once __DIR__ . '/bitdefender_cut_off.php';
 
 const MP_BD_ISOLATION_KINDS = ['isolate', 'reconnect'];
+const MP_BD_ISOLATION_MOVED = 'By now Milepost links this computer to another record at Bitdefender. Look at it again before you do this.';
 
 function mp_bd_isolation_url(int $agentId): string
 {
@@ -60,6 +61,15 @@ function mp_bd_isolation_record(PDO $pdo, string $slug, array $raw, array $agent
     };
 }
 
+/** The record it has right now, or null when Milepost can't tell. */
+function mp_bd_isolation_ref(PDO $pdo, int $agentId): ?string
+{
+    $raw = cfg('security_gateway', []);
+    $slug = (string)bd_deploy_tenant_slug($pdo, tenant_require());
+    $agent = is_array($raw) && mp_bd_actions_config($slug, $raw, 'isolation') !== null ? mp_bd_isolation_computer($pdo, (string)$agentId) : null;
+    return $agent === null ? null : mp_bd_isolation_record($pdo, $slug, $raw, $agent)['ref'];
+}
+
 /** Bitdefender has taken the last request and is not done with it. */
 function mp_bd_isolation_waiting(?array $row): bool
 {
@@ -70,7 +80,7 @@ function mp_bd_isolation_waiting(?array $row): bool
 function mp_bd_isolation_refusal(string $kind, array $live, array $agent, array $post): ?string
 {
     $computer = $live['computer'];
-    if ($post['record'] !== $computer['endpoint_ref']) return 'By now Milepost links this computer to another record at Bitdefender. Look at it again before you do this.';
+    if ($post['record'] !== $computer['endpoint_ref']) return MP_BD_ISOLATION_MOVED;
     if (strcasecmp($computer['name'], $post['computer_name']) !== 0) return MP_BD_ACTION_REASONS['computer_changed'];
     // "Already connected" does not count while Bitdefender still works on cutting it off; the Gateway decides that.
     if (($live['can'][$kind] ?? '') !== '') return mp_bd_action_reason_text($live['can'][$kind]);
@@ -112,7 +122,7 @@ function mp_bd_isolation_line(?array $row): string
 /** Milepost's own record of one computer: the last request, and whether it is cut off (mp_bd_cut_off_computers()). */
 function mp_bd_isolation_known(PDO $pdo, int $agentId): array
 {
-    return ['row' => mp_bd_action_latest($pdo, $agentId, MP_BD_ISOLATION_KINDS), 'cut' => mp_bd_cut_off_computers($pdo)[$agentId] ?? null];
+    return ['row' => mp_bd_action_latest($pdo, $agentId, MP_BD_ISOLATION_KINDS, mp_bd_isolation_ref($pdo, $agentId)), 'cut' => mp_bd_cut_off_computers($pdo)[$agentId] ?? null];
 }
 
 /** A card with the way in. It asks nobody: the state itself is on the page behind the button. $known: mp_bd_isolation_known() */
@@ -124,13 +134,12 @@ function mp_bd_isolation_card(array $agent, array $known, bool $admin, string $h
     if ($cut !== null && $cut['sure'] && $row['kind'] === 'reconnect') {
         $line = 'Cut off from the network since ' . mp_bd_workspace_time(gmdate('Y-m-d\TH:i:s\Z', (int)strtotime($cut['since'] . ' UTC'))) . '. ' . $line;
     }
-    if (!$admin && $line === '') return;
     ?>
   <section class="card" id="bitdefender-network">
     <h3><?= e($heading) ?></h3>
     <?php if ($line !== ''): ?><p><?= e($line) ?></p><?php endif; ?>
-    <?php if ($admin && $cut === null): ?><p class="muted small">In an attack, Bitdefender can cut this computer off from the network, so that nothing spreads.</p><?php endif; ?>
-    <p><a class="btn-ghost" href="<?= e(mp_bd_isolation_url((int)$agent['id'])) ?>"><?= !$admin ? 'See its state' : ($cut !== null ? 'Reconnect…' : 'Cut off from the network…') ?></a></p>
+    <?php if ($cut === null): ?><p class="muted small">In an attack, <?= $admin ? 'Bitdefender can cut' : 'an administrator can have Bitdefender cut' ?> this computer off from the network, so that nothing spreads.</p><?php endif; ?>
+    <p><a class="btn-ghost" href="<?= e(mp_bd_isolation_url((int)$agent['id'])) ?>"><?= !$admin ? 'Check whether it is cut off' : ($cut !== null ? 'Reconnect…' : 'Cut off from the network…') ?></a></p>
   </section>
 <?php
 }
@@ -151,7 +160,10 @@ function mp_bd_isolation_render(array $m): void
     ?>
   <section id="bd-isolation" class="bd-package"<?php if ($asking): ?> data-bd-action-src="<?= e($url . '&fragment=1') ?>"<?php endif; ?><?php if ($open): ?> data-bd-again="<?= $row['state'] === 'running' ? 5 : 30 ?>"<?php endif; ?>>
     <?php if ($m['record']['ref'] === null): ?><p class="bd-notice"><?= e($m['record']['why']) ?></p>
-    <?php elseif ($m['refusal'] !== null): ?><p class="bd-notice" role="alert"><?= e($m['refusal']) ?></p><p><a class="btn-ghost" href="<?= e($url) ?>">Try again</a></p>
+    <?php elseif ($m['refusal'] !== null): ?><p class="bd-notice" role="alert"><?= e($m['refusal']) ?></p>
+    <?php if ($row !== null && ($open || in_array($row['state'], ['refused', 'failed', 'unknown'], true))): ?><p>The last request. <?= e(mp_bd_action_text($row)) ?></p>
+    <?php elseif (($line = mp_bd_isolation_line($row)) !== ''): ?><p>Milepost's own record: <?= e($line) ?></p><?php endif; ?>
+    <p><a class="btn-ghost" href="<?= e($url) ?>">Try again</a></p>
     <?php elseif ($asking): ?>
     <p data-bd-status>Asking Bitdefender whether this computer is cut off…</p>
     <noscript><a class="btn-primary" href="<?= e($url . '&live=1') ?>">Show its state</a></noscript>

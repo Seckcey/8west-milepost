@@ -44,7 +44,7 @@ try {
     };
     $run = mp_run_active_tenants($pdo, static function () use ($pdo, $raw, $slug, $deadline, &$total, &$answered): void {
         // First, and with a limit of its own: someone may be waiting to hear that a computer is cut off.
-        foreach (mp_bd_actions_pass($pdo, (string)$slug(tenant_require()), $raw, min($deadline, hrtime(true) + 60 * 1_000_000_000)) as $key => $value) {
+        foreach (mp_bd_actions_pass($pdo, (string)$slug(tenant_require()), $raw, min($deadline, hrtime(true) + 100 * 1_000_000_000)) as $key => $value) {
             if ($value > 0) $total["changes_$key"] = ($total["changes_$key"] ?? 0) + $value;
         }
         $total['software'] += mp_bd_software_refresh($pdo, 500);

@@ -32,7 +32,7 @@ function mp_bd_threat_actions_render(array $m): void
     <p>Milepost's own Agent set off <?= count($alerts) === 1 ? 'an alert' : count($alerts) . ' alerts' ?> here. If it was your own script or task, Bitdefender can stop reporting it.</p>
     <p><a class="btn-ghost" href="<?= e(mp_bd_exclude_url($m['clientId'], $m['ref'])) ?>">Exclude this alert…</a></p>
     <?php else: ?>
-    <p>Milepost's own Agent did not set off an alert here, as far as Bitdefender says. Milepost can exclude only alerts from its own Agent. For anything else, use GravityZone.</p>
+    <p><?= e(mp_bd_exclusion_none($m['details'])) ?></p>
     <?php endif; ?>
     <p><a href="bitdefender_exclusions.php">See what is excluded</a></p>
   </section>

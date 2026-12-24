@@ -19,6 +19,11 @@
     if (announce) announce.textContent = text;
   }
 
+  // What a person should hear about a section: its state, and what it says about it.
+  function words(card) {
+    return [...card.querySelectorAll('h2, [role="status"], [role="alert"]')].map((part) => part.textContent.trim().replace(/[.]$/, '')).join('. ');
+  }
+
   function again(seconds) { window.setTimeout(load, seconds * 1000); }
 
   async function load() {
@@ -38,17 +43,20 @@
       const parsed = new DOMParser().parseFromString(await response.text(), 'text/html');
       const next = parsed.body.firstElementChild;
       if (!next || next.id !== card.id || next.nextElementSibling) throw new Error('Missing section');
-      // The first answer may be a refusal. A later one keeps what is shown and asks once more.
-      if (response.status === 503 && card.dataset.bdAgain) throw new Error('No answer');
+      // The first answer may be a refusal. A later one keeps what is shown and asks once more, unless the change itself is over.
+      if (response.status === 503 && card.dataset.bdAgain && next.dataset.bdAgain) throw new Error('No answer');
       if (card.querySelector('[data-bd-sent]')) return;
+      // Someone began to type while the answer was on its way.
+      if (card.querySelector('input:focus')) return again(5);
       const focused = card.contains(document.activeElement) ? document.activeElement.id : '';
-      const before = card.querySelector('[role="status"], h2');
-      const said = before ? before.textContent : '';
+      const said = words(card);
       card.replaceWith(next);
       failures = 0;
-      if (focused) (document.getElementById(focused) || next).focus();
-      const now = next.querySelector('[role="status"], [role="alert"], h2');
-      if (announce && now && now.textContent !== said) announce.textContent = now.textContent;
+      if (focused) {
+        next.tabIndex = -1;   // for when the button that had the keyboard is gone
+        (document.getElementById(focused) || next).focus();
+      }
+      if (announce && words(next) !== said) announce.textContent = words(next);
       if (next.dataset.bdAgain) again(Number(next.dataset.bdAgain));
     } catch {
       failures += 1;

@@ -38,6 +38,12 @@ function mp_operator_alert_language(array $alert): array
     } elseif ($metric === 'bitdefender_threat') {
         if ($message === '') $title = 'Bitdefender found a threat';
         $summary = 'Open the threat to see what happened and what Bitdefender did about it.';
+    } elseif ($metric === 'offline' && str_starts_with($message, 'Offline — cut off')) {   // mp_bd_cut_off_offline()
+        $title = 'This computer was cut off from the network on purpose';
+        $summary = 'An administrator did that through Bitdefender. Until it is reconnected on its page in Milepost, it can not check in.';
+    } elseif ($metric === 'offline' && str_starts_with($message, 'Offline — someone asked')) {
+        $title = 'This computer may be cut off from the network on purpose';
+        $summary = 'Someone asked Bitdefender for that, and it is not confirmed. Look at its network state on its page in Milepost before troubleshooting.';
     } elseif ($metric === 'offline') {
         $title = 'This computer has not checked in';
         $summary = 'It may be turned off or disconnected. Check with the person using it before troubleshooting.';
