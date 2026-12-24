@@ -469,6 +469,7 @@ $first = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $p
 $again = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
 benefit_check([$first[0], $other[3], $again[3]] === ['err', 'started', 'recorded'] && benefit_count($pdo, 'jobs') === 4,
     'an answer that is lost and asked for again starts and tells nothing twice');
+benefit_check($first[1] === 'This installation was already started. Only its confirmation is still missing, and Milepost gets that by itself. Nothing was started twice.', 'and whoever lost it is told what Milepost knows itself');
 // The installation is there already, and only the answer about it is still on its way to the first. The second finds it and leaves the telling to the first.
 $outcome = static fn(string $id): array => tenant_query($pdo, 'SELECT gateway_outcome, allocation_id IS NOT NULL AS allocated FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $id])->fetch(PDO::FETCH_NUM);
 foreach (['arrives' => [['ok', 'started'], 'started'], 'is lost' => [['err', null], 'unknown']] as $label => [$told, $stored]) foreach (['', ' after a try that reached nobody'] as $tried) {
@@ -488,6 +489,222 @@ foreach (['arrives' => [['ok', 'started'], 'started'], 'is lost' => [['err', nul
     $again = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
     benefit_check($again[3] === 'recorded' && $outcome($first[2]) === ['started', 1] && benefit_count($pdo, 'jobs') === $jobs + 1, "the answer $label: asking again tells of no other one");
 }
+
+// 4h'. The state of the allocation decides, not the HTTP status: a repeated request is answered 200 with whatever the Gateway stored.
+$rejected = '';
+$answers = static function (string $state, bool $own = true, int $status = 200) use (&$rejected): callable {
+    return static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use ($state, $own, $status, &$rejected): array {
+        $key = $rejected = json_decode($body, true)['allocation_request_key'];
+        return ['status' => $status, 'error' => '', 'body' => json_encode(['allocation_request_key' => $key, 'allocation' => ['allocation_id' => str_repeat('6', 32),
+            'canonical_allocation_request_key' => $own ? $key : str_repeat('7', 32), 'allocation_revision' => '3', 'state' => $state, 'allocation_unit' => 'household_device',
+            'offer_key' => 'home_family_care_2', 'authority_basis' => 'trial', 'lease_expires_at' => time() + 50, 'protection_resource_id' => str_repeat('8', 32)]])];
+    };
+};
+foreach (['active' => ['active', 'shared'], 'unresolved' => ['active', 'shared'], 'started' => ['started', 'shared'], 'reserved' => ['unknown', 'unknown'],
+    'committing' => ['unknown', 'unknown'], 'unknown' => ['unknown', 'unknown'], 'rejected' => ['refused', 'refused'], 'released' => ['refused', 'refused'],
+    'replaced' => ['refused', 'refused']] as $state => $expected) {
+    benefit_check([mp_cbp_gateway_allocate($config, $intentC, $answers($state))['status'], mp_cbp_gateway_allocate($config, $intentC, $answers($state, false))['status']] === $expected,
+        "an allocation that is $state, its own and a shared one");
+}
+// Bitdefender's side is the reason. The same confirmation again is answered 200, and still nothing was started.
+$jobs = benefit_count($pdo, 'jobs');
+$refusedReview = $review();
+$provider = 'The installation was refused before it started. Nothing was sent to this computer. Ask an administrator to check this client\'s plan and package in Client setup. Then review the installation again.';
+foreach (['the first answer' => 422, 'the same confirmation again' => 200] as $label => $status) {
+    $told = mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $refusedReview, $answers('rejected', true, $status));
+    benefit_check($told === ['err', $provider, $told[2]] && $outcome($told[2]) === ['refused', 0] && benefit_count($pdo, 'jobs') === $jobs, "$label: refused, and it says why");
+}
+// The refusal belongs to another request of the same computer. It says nothing about this one.
+foreach (['rejected', 'released', 'replaced'] as $state) {
+    benefit_check(mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $review(), $answers($state, false))[1]
+        === 'An earlier request for this computer has ended, and nothing was sent for this one. Review the installation again.', "an earlier request that is $state says so");
+}
+$benefitText = static fn(int $status): array => mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $review(),
+    static fn(): array => ['status' => $status, 'error' => '', 'body' => '{"error":"refused"}']);
+benefit_check($benefitText(403)[1] === 'The customer\'s benefit does not cover this computer right now. Nothing was sent to it. An administrator has to check the benefit.', 'the benefit itself is the reason of a 403');
+// Its first answer was lost and nothing was started in time. Bitdefender has nothing to do with that.
+$lateReview = $review();
+$lateId = mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $lateReview, $lost)[2];
+$late = tenant_query($pdo, 'SELECT * FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $lateId])->fetch();
+$closes = static function (mixed ...$sent) use ($read, $late, $answers): array { $read($late, time() - 10); return $answers('rejected', true, 422)(...$sent); };
+$told = mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $lateReview, $closes);
+benefit_check($told === ['err', 'This request was not started in time, so it is closed. Nothing was sent to this computer. Review the installation again.', $lateId],
+    'a request that was closed because it never started says that');
+// Corrected: a new review is a new request with a new key, and starts normally.
+$new = mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $review(), $transport);
+benefit_check([$new[0], $new[3]] === ['ok', 'started'] && $outcome($new[2]) === ['started', 1] && benefit_count($pdo, 'jobs') === $jobs + 1,
+    'after the correction a new review starts one installation');
+
+// 4h''. The five-minute job asks the Gateway to confirm included protection while Bitdefender is on the computer.
+$clock = time();   // one clock for these cases, so that a slow run compares equal times
+$ago = static fn(int $seconds): string => gmdate('Y-m-d H:i:s', $clock - $seconds);
+$pdo->exec("UPDATE customer_benefit_protection_intents SET gateway_outcome = 'refused' WHERE intent_id = '{$shortIntent['intent_id']}'");   // its review is over, and it has its own case below
+$place = static function (string $id, int $waiting, int $succeeded, string $state = 'succeeded', bool $link = true) use ($pdo, $ago): void {
+    $pdo->prepare("UPDATE customer_benefit_protection_intents SET gateway_outcome = 'started', updated_at = ? WHERE intent_id = ?")->execute([$ago($waiting), $id]);
+    $pdo->prepare('UPDATE bitdefender_deployments SET state = ?, link_delivered_at = ?, updated_at = ? WHERE id = (SELECT deployment_id FROM customer_benefit_protection_intents WHERE intent_id = ?)')
+        ->execute([$state, $link ? $ago($succeeded + 60) : null, $ago($succeeded), $id]);
+};
+$keyOf = static fn(string $id): string => (string)$pdo->query("SELECT allocation_request_key FROM customer_benefit_protection_intents WHERE intent_id = '$id'")->fetchColumn();
+[$older, $younger] = [$loopId, $new[2]];
+$place($older, 10800, 10000);
+$place($younger, 7200, 7000);
+$asked = [];
+$says = [];
+$confirms = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use (&$asked, &$says, $pdo, $uuid): array {
+    $in = json_decode($body, true);
+    $asked[] = $key = $in['allocation_request_key'];
+    $intent = tenant_query($pdo, 'SELECT * FROM customer_benefit_protection_intents WHERE tenant_id = ? AND allocation_request_key = ?', [7, $key])->fetch();
+    benefit_check(!$pdo->inTransaction() && $method === 'POST' && $url === 'https://gateway.example.invalid/v1/tenants/8west/customers/' . $uuid . '/allocations/' . $intent['allocation_id'] . '/reconcile'
+        && $in === ['identity_tenant' => $intent['identity_tenant'], 'member_subject' => $intent['member_subject'],
+            'device_identity_sha256' => $intent['device_identity_sha256'], 'allocation_request_key' => $key], 'the confirmation asks with the original four facts, and holds no lock');
+    $state = $says[$key] ?? 'active';
+    if ($state === 'lost') throw new RuntimeException('connection reset');
+    return ['status' => $state === 'unproven' ? 202 : 200, 'error' => '', 'headers' => [], 'body' => json_encode(['allocation_request_key' => $key, 'allocation' => [
+        'allocation_id' => $intent['allocation_id'], 'canonical_allocation_request_key' => $key, 'allocation_revision' => '4', 'state' => $state === 'unproven' ? 'started' : $state,
+        'allocation_unit' => 'household_device', 'offer_key' => 'home_family_care_2', 'authority_basis' => 'trial', 'lease_expires_at' => time(),
+        'protection_resource_id' => $intent['protection_resource_id']]])];
+};
+$confirm = static function () use (&$asked, $pdo, $confirms): array { $asked = []; return array_values(bd_worker_confirm_included($pdo, $confirms)); };
+$work = static fn(): array => [benefit_count($pdo, 'jobs'), benefit_count($pdo, 'bitdefender_deployments'),
+    $pdo->query('SELECT intent_id, disposition, deployment_id, job_id FROM customer_benefit_protection_intents ORDER BY intent_id')->fetchAll(PDO::FETCH_NUM),
+    $pdo->query('SELECT id, state, updated_at FROM bitdefender_deployments ORDER BY id')->fetchAll(PDO::FETCH_NUM)];
+$before = $work();
+$settings = $CONFIG['customer_protection'];
+foreach (['switched off' => ['enabled' => false] + $settings, 'not configured' => ['enabled' => true], 'configured wrongly' => ['bridge_key' => 'x'] + $settings] as $label => $changed) {
+    $CONFIG['customer_protection'] = $changed;
+    benefit_check($confirm() === [0, 0] && $asked === [], "included protection $label: nobody is asked");
+}
+$CONFIG['customer_protection'] = $settings;
+$says[$keyOf($older)] = 'unproven';
+benefit_check($confirm() === [2, 1] && $asked === [$keyOf($older), $keyOf($younger)] && $outcome($older)[0] === 'started' && $outcome($younger)[0] === 'active',
+    'the longest waiting first; one without proof does not keep the next from being confirmed');
+benefit_check($confirm() === [0, 0] && $asked === [], 'a confirmed one is never asked about again, the other not right away');
+foreach (['lost', 'started', 'rejected'] as $answer) {
+    $place($older, 3700, 10000);
+    $says[$keyOf($older)] = $answer;
+    benefit_check($confirm() === [1, 0] && $outcome($older)[0] === 'started', "about an hour later it is asked again; an answer that is $answer confirms nothing");
+}
+$says = [];
+$place($older, 600, 700);
+benefit_check($confirm() === [0, 0], 'tried ten minutes ago, after the installation succeeded: not yet');
+$place($older, 600, 60, 'awaiting_enrollment');
+benefit_check($confirm() === [0, 0], 'an installation that has not succeeded is not asked about');
+$place($older, 600, 60, 'succeeded', false);
+benefit_check($confirm() === [0, 0] && $asked === [], 'nor one that never got a link because Bitdefender was there already: the Gateway can never confirm it');
+$place($older, 600, 60);
+$pdo->exec('UPDATE agents SET is_archived = 1 WHERE id = 13');
+benefit_check($confirm() === [0, 0], 'nor an archived computer');
+$pdo->exec('UPDATE agents SET is_archived = 0 WHERE id = 13');
+benefit_check($confirm() === [1, 1] && $outcome($older) === ['active', 1], 'an installation that just succeeded is asked about in the next run');
+foreach (['unresolved', 'replaced'] as $state) {
+    $place($older, 7200, 7000);
+    $says = [$keyOf($older) => $state];
+    benefit_check($confirm() === [1, 1] && $outcome($older)[0] === 'active', "an allocation that is $state was confirmed before");
+}
+$place($older, 10000, 10000);
+$place($younger, 7000, 7000);
+benefit_check($work() === $before, 'confirming started, repeated and changed no installation');
+// More than one run can ask about: the rest has its turn in the next one.
+$says = [];
+$copy = static function (string $table, string $key, mixed $id, array $change) use ($pdo): void {
+    $source = array_replace($pdo->query("SELECT * FROM $table WHERE $key = " . $pdo->quote((string)$id))->fetch(), $change);
+    $pdo->prepare("INSERT INTO $table (" . implode(',', array_keys($source)) . ') VALUES (' . implode(',', array_fill(0, count($source), '?')) . ')')->execute(array_values($source));
+};
+foreach (range(1, BD_WORKER_CONFIRMS) as $i) {
+    $copy('bitdefender_deployments', 'id', $pdo->query("SELECT deployment_id FROM customer_benefit_protection_intents WHERE intent_id = '$older'")->fetchColumn(),
+        ['id' => 900 + $i, 'job_id' => 900 + $i, 'idempotency_key' => "copy-$i"]);
+    $copy('customer_benefit_protection_intents', 'intent_id', $older, ['intent_id' => str_repeat('0', 31) . $i, 'deployment_id' => 900 + $i, 'job_id' => 900 + $i,
+        'allocation_request_key' => str_repeat('0', 31) . $i, 'confirmation_receipt_ref' => "copy-$i", 'updated_at' => $ago(20000 - $i)]);
+}
+benefit_check($confirm() === [BD_WORKER_CONFIRMS, BD_WORKER_CONFIRMS] && !in_array($keyOf($older), $asked, true) && $confirm() === [2, 2], 'a few in each run, the longest waiting first');
+$pdo->exec('DELETE FROM customer_benefit_protection_intents WHERE deployment_id > 900');
+$pdo->exec('DELETE FROM bitdefender_deployments WHERE id > 900');
+// Two computers of one client whose answer never comes, both waiting longest. The next client still has its turn in the same run.
+$slowUuid = '11111111-89ab-4def-8123-456789abcdef';
+foreach ([950 => '9', 951 => '8'] as $id => $digit) {
+    $copy('bitdefender_deployments', 'id', $pdo->query("SELECT deployment_id FROM customer_benefit_protection_intents WHERE intent_id = '$older'")->fetchColumn(),
+        ['id' => $id, 'job_id' => $id, 'idempotency_key' => "copy-slow-$id"]);
+    $copy('customer_benefit_protection_intents', 'intent_id', $older, ['intent_id' => str_repeat($digit, 32), 'deployment_id' => $id, 'job_id' => $id, 'customer_id' => $slowUuid,
+        'allocation_request_key' => str_repeat($digit, 32), 'confirmation_receipt_ref' => "copy-slow-$id", 'gateway_outcome' => 'started', 'updated_at' => $ago(30000)]);
+}
+$place($older, 7200, 7000);
+$limits = [];
+$slow = static function (string $url, array $headers, int $timeout, mixed ...$sent) use (&$limits, $slowUuid, $confirms): array {
+    $limits[] = $timeout;
+    if (!str_contains($url, $slowUuid)) return $confirms($url, $headers, $timeout, ...$sent);
+    sleep($timeout);
+    return ['status' => 0, 'error' => 'transport_error', 'body' => ''];
+};
+benefit_check(array_values(bd_worker_confirm_included($pdo, $slow, 23)) === [3, 1] && $limits[0] === 20 && $limits[2] <= 3 && $outcome($older)[0] === 'active',
+    'a slow computer takes at most twenty seconds, and the next client is confirmed before the second one of the same client is asked about');
+$pdo->prepare('UPDATE customer_benefit_protection_intents SET updated_at = ? WHERE deployment_id = 950')->execute([$ago(30000)]);
+$limits = [];
+benefit_check(array_values(bd_worker_confirm_included($pdo, $slow, 2)) === [1, 0] && $limits === [2], 'and never more than what is left of the run');
+$pdo->exec('DELETE FROM customer_benefit_protection_intents WHERE deployment_id > 900');
+$pdo->exec('DELETE FROM bitdefender_deployments WHERE id > 900');
+
+// 4h'''. Bitdefender did not answer, so the outcome of a request stayed open. The Gateway ties every later request of that computer to it, and settles it
+//        only when the first one is repeated with its own key. The five-minute job does that once its review has ended. It can start nothing.
+$pdo->exec("UPDATE bitdefender_deployments SET state = 'canceled' WHERE agent_id = 16");
+$gateway = ['bitdefender' => false, 'keys' => [], 'units' => [], 'asked' => [], 'refusals' => []];
+$service = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use (&$gateway, $pdo, $uuid, $start, $read, $dispatch): array {
+    $in = json_decode($body, true);
+    $gateway['asked'][] = $key = $in['allocation_request_key'];
+    benefit_check(str_ends_with($url, "/customers/$uuid/allocations") && !$pdo->inTransaction(), 'the original request is repeated, and no lock is held');
+    $intent = tenant_query($pdo, 'SELECT * FROM customer_benefit_protection_intents WHERE tenant_id = ? AND allocation_request_key = ?', [7, $key])->fetch();
+    benefit_check($in === ['identity_tenant' => $intent['identity_tenant'], 'member_subject' => $intent['member_subject'],
+        'device_identity_sha256' => $intent['device_identity_sha256'], 'allocation_request_key' => $key], 'with its own four facts');
+    $status = 200;
+    if (!isset($gateway['keys'][$key])) {
+        $live = array_filter($gateway['units'], static fn(array $unit): bool => $unit['device'] === $in['device_identity_sha256'] && $unit['state'] !== 'rejected');
+        $gateway['keys'][$key] = (string)(array_key_first($live) ?? $key);
+        if ($live === []) {
+            $gateway['units'][$key] = ['device' => $in['device_identity_sha256'], 'state' => 'unknown'];
+            if ($gateway['bitdefender']) try {
+                $dispatch($start($intent, time() + 50, $key));
+                $gateway['units'][$key]['state'] = 'started';
+            } catch (MpCbpRefused $e) {
+                $gateway['refusals'][] = $e->reason;
+                [$gateway['units'][$key]['state'], $status] = ['rejected', 422];
+            }
+        }
+    } elseif ($gateway['keys'][$key] === $key && $gateway['units'][$key]['state'] === 'unknown') {   // read back, never started
+        [$gateway['units'][$key]['state'], $status] = $read($intent, time() - 10)['disposition'] === 'job_created' ? ['started', 200] : ['rejected', 422];
+    }
+    $canonical = $gateway['keys'][$key];
+    $state = $gateway['units'][$canonical]['state'];
+    if ($canonical === $key && $state === 'unknown') $status = 202;
+    return ['status' => $status, 'error' => '', 'body' => json_encode(['allocation_request_key' => $key, 'allocation' => ['allocation_id' => $canonical,
+        'canonical_allocation_request_key' => $canonical, 'allocation_revision' => '3', 'state' => $state, 'allocation_unit' => 'household_device',
+        'offer_key' => 'home_family_care_2', 'authority_basis' => 'trial', 'lease_expires_at' => time() + 50, 'protection_resource_id' => str_repeat('2', 32)]])];
+};
+$asks = static fn(): array => mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $review(), $service);
+$ends = static fn(string $id): bool => $pdo->prepare('UPDATE customer_benefit_protection_intents SET review_expires_at = ? WHERE intent_id = ?')->execute([$ago(1), $id]);
+$repeats = static function () use (&$gateway, $pdo, $service): array { $gateway['asked'] = []; return array_values(bd_worker_confirm_included($pdo, $service)); };
+$jobs = benefit_count($pdo, 'jobs');
+$open = 'It is not known yet whether this installation was started. Milepost asks again by itself within about 20 minutes and starts nothing twice. Wait until then, and then review the installation again.';
+$one = $asks();
+benefit_check($one === ['err', $open, $one[2]] && $outcome($one[2]) === ['unknown', 0] && $repeats() === [0, 0], 'the outcome is open, and while its review lasts the job leaves it alone');
+$ends($one[2]);
+$two = $asks();
+benefit_check($two === ['err', $open, $two[2]] && $outcome($two[2]) === ['unknown', 0], 'a fresh review alone does not help');
+benefit_check($repeats() === [1, 0] && $gateway['asked'] === [$keyOf($one[2])] && $outcome($one[2]) === ['refused', 0] && benefit_count($pdo, 'jobs') === $jobs,
+    'the job repeats the first request: now it is known that nothing was started');
+$gateway['bitdefender'] = true;
+$three = $asks();
+benefit_check([$three[0], $three[3]] === ['ok', 'started'] && benefit_count($pdo, 'jobs') === $jobs + 1, 'and the next review installs');
+$ends($two[2]);
+benefit_check($repeats() === [1, 0] && $outcome($two[2]) === ['refused', 0] && $repeats() === [0, 0] && $gateway['asked'] === [], 'the second one is settled the same way, and nobody is asked again');
+// A request that never reached the Gateway: now it asks Milepost for the start. The review is over, so there is none.
+$never = $record(12);
+$ends($never['intent_id']);
+benefit_check($gateway['refusals'] === [] && $repeats() === [1, 0] && $gateway['asked'] === [$never['allocation_request_key']] && $gateway['refusals'] === ['customer_request_changed']
+    && $outcome($never['intent_id']) === ['refused', 0] && benefit_count($pdo, 'jobs') === $jobs + 1, 'a start asked for by the repeated request is refused and creates nothing');
+// No answer at all: it stays open and has its turn again in the next run.
+$never = $record(12);
+$ends($never['intent_id']);
+benefit_check(array_values(bd_worker_confirm_included($pdo, $lost)) === [1, 0] && $outcome($never['intent_id']) === ['unknown', 0] && $repeats() === [1, 0]
+    && $outcome($never['intent_id']) === ['refused', 0], 'an answer that does not come is asked for again in the next run');
 
 // 4i. One current statement per computer: a newer request supersedes (retained); the member is never
 //     chosen among several. The same request key replays and cannot change its statement.

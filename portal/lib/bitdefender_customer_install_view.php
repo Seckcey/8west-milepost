@@ -180,14 +180,14 @@ function bd_customer_replacement_next(?array $replacement, array $context): ?str
 }
 
 /**
- * Whether a replacement can be recorded on this computer now: the first time, again until its installation has started, or
- * after a newer one withdrew it. Then another computer was chosen meanwhile, and it may have been this one after all.
+ * Whether a replacement can be recorded on this computer now: the first time, again until its installation has started, once
+ * that failed, or after a newer one withdrew it. Then another computer was chosen meanwhile, and it may have been this one after all.
  */
 function bd_customer_replacement_may_record(array $m, array $context): bool
 {
     $replacement = $m['installationReplacement'] ?? null;
     return ($replacement['enabled'] ?? false) && !empty($replacement['candidates']) && $context['may_request'] && !empty($m['installationReview'])
-        && in_array($replacement['step']['state'] ?? null, [null, 'proposed', 'prepared', 'withdrawn'], true);
+        && in_array($replacement['step']['state'] ?? null, [null, 'proposed', 'prepared', 'withdrawn', 'failed'], true);
 }
 
 /**
@@ -227,10 +227,15 @@ function bd_customer_replacement_render(array $m, array $context): void
             'proposed', 'prepared' => $named ? "Recorded: $name replaces $from. Nothing is installed yet. Next is step 3." : 'Replacement recorded. Not installed yet.',
             'job_created' => $installing ? "Bitdefender is being installed on $name. Next is step 4. Until then the included protection has not moved."
                 : 'Installation started for the moved protection. Finish the replacement once this computer is protected.',
+            'failed' => "The installation on $name failed or was canceled, so it did not move the included protection." . match (true) {
+                $again => ' You can record the replacement again.',
+                $mayRecord && $from !== '' => " $from can't be recorded again: its included protection has moved to another computer, or is moving there now. Record another old computer only if $name replaces that one.",
+                default => '',
+            },
             'completed' => "Replacement finished. The client's included protection now belongs to $name.",
             default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.' . ($again ? ' If this is the right computer after all, record it again.' : ''),
         }) ?></p>
-        <?php if ($from !== '' && !$named): ?><p>Old computer: <strong><?= e($from) ?></strong></p><?php endif; ?>
+        <?php if ($from !== '' && !$named): ?><p><?= $step['state'] === 'failed' ? 'Recorded last time' : 'Old computer' ?>: <strong><?= e($from) ?></strong></p><?php endif; ?>
         <?php if ($refusal !== null): ?>
           <p><?= e(mp_cprp_reason_text($refusal)) ?><?= $mayRecord ? ' Record it again to go on. That replaces the earlier record.' : '' ?></p>
         <?php elseif ($next === 'install'): ?>

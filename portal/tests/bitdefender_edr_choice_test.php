@@ -193,18 +193,31 @@ edr_check(str_contains($html, 'Plan: Secure Essentials') && str_contains($html, 
 $html = $render(['clientSubscription' => ['subscription' => ['protection_model' => 'mspSecurePlus']]] + $model);
 edr_check(str_contains($html, 'Plan: Secure Plus') && str_contains($html, '<p>EDR: On</p>')
     && preg_match('/<input[^>]*value="on"[^>]*checked/', $html) === 1 && !str_contains($html, ' disabled'), 'default on remains available on Secure Plus');
+edr_check(!str_contains($html, 'expired') && !str_contains($render($model), 'expired'), 'a plan that runs is not called expired');
+$ended = ['clientSubscription' => ['subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => true]]] + $model;
+edr_check(str_contains($render($ended), '<p>Plan: Secure Plus. This plan has expired. Renew it in GravityZone.</p>')
+    && !str_contains($render(['user' => ['role' => 'tech']] + $ended), 'expired'), 'an expired plan says so to an administrator');
+$upgraded = ['autoRequests' => [['kind' => 'package', 'state' => 'done', 'template_reason' => 'edr_off_essentials']]];
+$html = $render($upgraded + ['clientSubscription' => ['subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false]]] + $model);
+$earlierPlan = '<p>EDR: On by default, but the last package was requested without it because the plan had no EDR then. An administrator can save EDR on here to make a package with it.</p>';
+edr_check(str_contains($html, '<p>Plan: Secure Plus</p>') && !str_contains($html, 'This plan has no EDR') && str_contains($html, $earlierPlan)
+    && !str_contains($html, ' disabled'), 'after an upgrade the earlier package only says how it was requested');
+$refused = ['autoRequests' => [['kind' => 'package', 'state' => 'needs_admin', 'template_reason' => 'edr_off_essentials']],
+    'clientSubscription' => ['subscription' => ['protection_model' => 'mspSecurePlus']]];
+edr_check(str_contains($render($refused + $model), $earlierPlan) && !str_contains($render($refused + $model), 'package was made'), 'a request that failed made no package');
+edr_check(str_contains($render($upgraded + $model), $essentialsStatus), 'the plan just read is still Essentials');
 $html = $render(['user' => ['role' => 'tech'], 'edrChoice' => ['edr_mode' => 'off']] + $model);
 edr_check(str_contains($html, 'EDR: Off') && str_contains($html, 'EDR is off for this client. An administrator chose this.')
     && str_contains($html, 'An administrator can change this.') && !str_contains($html, '<form'), 'technicians see the saved choice even before a package is queued');
 edr_check(!str_contains($html, 'Plan:') && !str_contains($html, 'Plan could not be read'), 'even a known plan line is admin only');
 $html = $render(['user' => ['role' => 'tech'], 'clientSubscription' => null, 'autoRequests' => [
     ['kind' => 'package', 'state' => 'done', 'template_reason' => 'edr_off_essentials']]] + $model);
-edr_check(str_contains($html, $essentialsStatus) && !str_contains($html, '<p>EDR: On</p>') && !str_contains($html, 'Plan could not be read')
+edr_check(str_contains($html, $earlierPlan) && !str_contains($html, 'This plan has no EDR') && !str_contains($html, '<p>EDR: On</p>') && !str_contains($html, 'Plan could not be read')
     && !str_contains($html, 'Plan:') && !str_contains($html, '<form'), 'the last Essentials template explains default EDR to a technician without a plan read');
 $html = $render(['clientSubscription' => null, 'client' => ['name' => '<script>'], 'autoRequests' => [
     ['kind' => 'package', 'state' => 'done', 'template_reason' => 'edr_off_license']]] + $model);
 edr_check(str_contains($html, 'Plan could not be read from Bitdefender.')
-    && str_contains(html_entity_decode($html, ENT_QUOTES, 'UTF-8'), "EDR: On by default. The current package was made without EDR because Bitdefender rejected it for this client's license.")
+    && str_contains(html_entity_decode($html, ENT_QUOTES, 'UTF-8'), "EDR: On by default, but the last package was requested without it because Bitdefender rejected EDR for this client's license. An administrator has to check the license in GravityZone. After that, saving EDR on here makes a package with it.")
     && !str_contains($html, ' disabled') && !str_contains($html, '<script>'), 'unknown plan still offers on; legacy fallback is explained safely');
 edr_check(str_contains($render(['clientSubscription' => null, 'planNote' => 'Plan: not <checked> yet.'] + $model), '<p>Plan: not &lt;checked&gt; yet.</p>')
     && str_contains($render(['planNote' => 'Plan: not checked yet.'] + $model), 'Plan: Secure Essentials'), 'a plan nobody read says why; a known plan is shown');

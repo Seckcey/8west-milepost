@@ -57,8 +57,8 @@ A current request always selects **included** protection and requires the checks
    requester, owner, package and admission. If the Gateway reports that the protection is already
    allocated or already shared in the household, Milepost returns to the client's **Computers**
    list and shows "No new installation started." with the computer's name and the reason: "This
-   computer already has its protection allocation. No second job was created." or "This computer
-   already uses its household protection allocation. No second job or seat was created."
+   computer already has its included protection. Nothing new was started." or "This computer
+   already uses its household's included protection. Nothing new was started."
 Signup, mapping, enrollment, page loads, reconciliation and bridge `resolve`/`read` never create a job.
 
 The start's review-window and lease checks use the clock read after it holds the intent row and the physical alias
@@ -165,8 +165,10 @@ what was recorded for the client (and company connection) the computer belongs t
 no replacement was recorded for this computer with its present client and company, **Record
 replacement** is under **Details, and replacing an old computer**, if the client has another
 computer whose included protection can move. A recorded replacement stands above it, names the old
-computer ("Old computer: …"), and can be recorded again until its installation has started, or
-after another replacement has withdrawn it. After a finished replacement the panel shows only that
+computer ("Recorded: … replaces …. Nothing is installed yet. Next is step 3.", "Old computer: …",
+or "Recorded last time: …" after a failed installation), and can be recorded again until its
+installation has started, once its installation failed or was canceled for certain, or after
+another replacement has withdrawn it. After a finished replacement the panel shows only that
 result:
 1. **Record replacement** (`replacement_propose`). The customer's owner or administrator has stated
    that the new computer is a different computer. A review lasts 15 minutes, so removing Bitdefender
@@ -176,7 +178,9 @@ result:
    its standard package, it is shown as text and chosen already) and press **Record replacement**
    (the form sends `INSTALL BITDEFENDER`, which the server checks). Milepost records the new
    computer's intent with the unchanged install seam and one immutable step
-   (`customer_protection_replacement_steps`). It creates no job and calls nothing.
+   (`customer_protection_replacement_steps`) together in one transaction, or neither (an intent
+   without its step would be sent to the Gateway as an ordinary request by the five-minute job). It
+   creates no job and calls nothing.
 2. **Install replacement on** followed by the computer's name (`replacement_install`; pressing it
    sends `INSTALL BITDEFENDER` again). The button is shown only while any other installation could
    start, never beside an open question, and its form names the package it will install ("Package
@@ -204,21 +208,26 @@ result:
    (`milepost-protection-replacement-prepare-v1`) and binds it to the step. Then, under the unit's
    root-intent lock, it creates the new computer's one canonical job for the CURRENT leaf's
    allocation and the ROOT resource. The job's lease is the grant's expiry, and the existing start
-   checks run after their locks. Once the installation has started, nothing else can be recorded for
-   that computer before **Finish replacement**.
+   checks run after their locks. While the installation is underway (including when it is not
+   certain that it ended, or while a succeeded installation waits to be finished), nothing else can
+   be recorded for that computer before **Finish replacement**.
 3. **Finish replacement** (`replacement_finalize`). The Gateway finalizes (`/replacements`) from a
    fresh OLD-computer read and the new computer's installed, licensed and current protection. Milepost
    verifies the signed result (`milepost-protection-replacement-commit-v1`) and records the completion.
-   A new head revision then names the new computer as the current leaf.
+   A new head revision then names the new computer as the current leaf. **Finish replacement** is
+   not offered for an installation that failed or was canceled for certain and cannot complete one;
+   until a move finishes, the unit stays with the computer that had it.
 
 Before the job's first installation link, `bd_install.php` asks for one more fresh grant for the same
 step, outside every lock, and rechecks the step and the grant under the handoff locks. A refusal
 delivers nothing and the job stays retryable.
 
 - One pending step per unit, and the replacement recorded last for a computer counts, also when it
-  names another old computer. A newer proposal for the same unit withdraws a pending step that has
-  no job yet; a step with its job blocks any other proposal for that unit or that computer until
-  **Finish replacement** finishes it.
+  names another old computer. A step with its job blocks other proposals for that unit or that
+  computer only while its installation is underway (including while it is not certain that the
+  installation ended, or while a succeeded installation waits for **Finish replacement**). A newer
+  proposal for the same unit withdraws a pending step that has no job yet or whose installation
+  failed or was canceled for certain, and the unit stays with the computer that had it.
 - Repeated replacements (A to B to C) move the same unit from its current leaf. The root and every
   step, event and head revision are retained.
 - A unit with a legacy `customer_protection_replacements` relationship is not adopted
@@ -239,7 +248,13 @@ endpoint is unverified.
 With admission off, the Gateway can still resolve and read every recorded request by its original
 key; every `start` is refused. A lost or uncertain Gateway or bridge response is recorded as
 unknown. The same review retries the same original key; nothing is replayed. After the lease, a
-bridge read closes a never-started intent so its absence is definitive.
+bridge read closes a never-started intent so its absence is definitive. While `enabled` is true,
+the five-minute reconcile job (`cron/bitdefender_reconcile.php`) repeats a request without an
+installation whose outcome stayed open (`pending` or `unknown`) with the same original key once its
+15-minute review is over, so it settles at the Gateway. Because the review is over, Milepost refuses
+any `start` for it, so nothing can start from it. The same job also asks the Gateway to confirm
+succeeded included-protection installations (that had an installer link of their own) so a later
+replacement can move them.
 
 ## Commercial orders: physical sidecar and association (default off)
 `customer_security_orders.physical_binding` (see `config/customer_security_orders.sample.php`) is

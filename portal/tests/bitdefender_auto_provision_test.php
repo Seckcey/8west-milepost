@@ -253,7 +253,8 @@ auto_check(!str_contains($signupSource, 'mp_bd_auto_enqueue') && !str_contains($
 $operatorSource = file_get_contents($portal . '/lib/managed_customer_operator.php');
 auto_check(str_contains($operatorSource, "(int)(\$result['client_id'] ?? 0)"), 'operator enqueue guards missing client_id');
 $cron = file_get_contents($portal . '/cron/bitdefender_reconcile.php');
-auto_check(str_contains($cron, 'bd_worker_run_tenant(') && str_contains($cron, 'mp_bd_auto_run_tenant('), 'one cron drives both workers');
+auto_check(str_contains($cron, 'bd_worker_run_tenant(') && str_contains($cron, 'mp_bd_auto_run_tenant(')
+    && str_contains($cron, 'bd_worker_confirm_included('), 'one cron drives all three workers');
 $page = file_get_contents($portal . '/public/bitdefender.php');
 $actions = file_get_contents($portal . '/lib/bitdefender_setup_actions.php');
 $csrfCheck = strpos($page, 'csrf_check();');

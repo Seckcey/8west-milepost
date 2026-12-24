@@ -7,7 +7,8 @@ declare(strict_types=1);
  * its original allocation key and allocation. Its CURRENT leaf is the intent and Gateway allocation now
  * holding it. A reviewed staff member proposes moving the unit from that leaf to a selected NEW intent
  * of the same member on another computer: one immutable step, with at most one pending step per unit
- * (a job-less pending step is withdrawn by a newer proposal; one with its job blocks any other).
+ * (a pending step without a job, or whose installation failed for certain, is withdrawn by a newer proposal;
+ * any other one with its job blocks it).
  *
  * Nothing moves on the proposal. Before the NEW computer's one canonical job is created (INSTALL), and
  * again before that job's first installation link is delivered, Milepost asks the Security Gateway for
@@ -226,9 +227,9 @@ function mp_cprp_gateway(array $config, string $operation, string $customerId, s
 
 /**
  * The CURRENT leaf's Gateway allocation, read back or confirmed by its original four facts. It never
- * reserves, starts or releases anything at the Gateway.
+ * reserves, starts or releases anything at the Gateway. $orReplaced also accepts one whose unit has moved on.
  */
-function mp_cprp_reconcile(array $config, array $facts, string $allocationId, ?callable $transport): array
+function mp_cprp_reconcile(array $config, array $facts, string $allocationId, ?callable $transport, bool $orReplaced = false): array
 {
     $r = mp_cprp_gateway($config, 'allocation_reconcile', $facts['customer_id'], $allocationId, ['identity_tenant' => $facts['identity_tenant'],
         'member_subject' => $facts['member_subject'], 'device_identity_sha256' => $facts['device_identity_sha256'],
@@ -240,7 +241,9 @@ function mp_cprp_reconcile(array $config, array $facts, string $allocationId, ?c
         throw new MpCbpRefused($r['status'] === 0 || $r['status'] >= 500 || $r['status'] === 202 ? 'replacement_outcome_unknown' : 'replacement_changed',
             $r['status'] === 0 || $r['status'] >= 500 ? 503 : 409);
     }
-    if (!in_array($allocation['state'], ['active', 'unresolved'], true)) throw new MpCbpRefused('replacement_original_unavailable');
+    if (!in_array($allocation['state'], $orReplaced ? ['active', 'unresolved', 'replaced'] : ['active', 'unresolved'], true)) {
+        throw new MpCbpRefused('replacement_original_unavailable');
+    }
     return $allocation;
 }
 
@@ -293,6 +296,15 @@ function mp_cprp_state(array $events): string
     return 'proposed';
 }
 
+/** Does this step's one installation keep the unit and the NEW computer? Not once it failed or was canceled for certain. */
+function mp_cprp_underway(PDO $pdo, string $stepId): bool
+{
+    $events = mp_cprp_events($pdo, $stepId);
+    return mp_cprp_state($events) === 'job_created' && tenant_query($pdo, 'SELECT 1 FROM bitdefender_deployments d
+        WHERE d.tenant_id = ? AND d.id = ? AND ' . bd_deploy_failed_sql($pdo),
+        [tenant_require(), (int)mp_cprp_event($events, 'job_created')['deployment_id']])->fetchColumn() === false;
+}
+
 function mp_cprp_event(array $events, string $kind): ?array
 {
     foreach ($events as $event) if ($event['event_kind'] === $kind) return $event;
@@ -328,14 +340,18 @@ function mp_cprp_scope_sha256(array $step): string
 /**
  * The CURRENT leaf on the named OLD computer: the single job-created benefit intent of this tenant,
  * client and verified customer whose agent still holds that intent's physical binding through the same
- * current alias.
+ * current alias. An intent whose unit is held elsewhere (it moved on, or its installation here failed) is none.
  */
 function mp_cprp_leaf_intent(PDO $pdo, array $ctx, int $oldAgentId): array
 {
     $rows = tenant_query($pdo, "SELECT i.* FROM customer_benefit_protection_intents i
         JOIN customer_physical_binding_aliases a ON a.tenant_id = i.tenant_id AND a.binding_id = i.physical_binding_id
           AND a.agent_id = i.agent_id AND a.id = i.physical_binding_revision AND a.superseded_at IS NULL
+        LEFT JOIN customer_protection_replacement_heads h ON h.tenant_id = i.tenant_id AND h.protection_resource_id = i.protection_resource_id
+          AND h.head_revision = (SELECT MAX(n.head_revision) FROM customer_protection_replacement_heads n
+            WHERE n.tenant_id = i.tenant_id AND n.protection_resource_id = i.protection_resource_id)
         WHERE i.tenant_id = ? AND i.agent_id = ? AND i.client_id = ? AND i.customer_id = ? AND i.disposition = 'job_created'
+          AND (h.current_intent_id IS NULL OR h.current_intent_id = i.intent_id)
           AND i.allocation_id IS NOT NULL AND i.protection_resource_id IS NOT NULL AND i.deployment_id IS NOT NULL",
         [$ctx['tenant_id'], $oldAgentId, $ctx['client_id'], $ctx['customer_id']])->fetchAll(PDO::FETCH_ASSOC);
     if (count($rows) !== 1) throw new MpCbpRefused('replacement_original_unavailable');
@@ -386,8 +402,8 @@ function mp_cprp_grant_facts(array $prepared, string $currentRevision): array
 /**
  * Inside one active-tenant write, under the unit's ROOT intent lock: record (or replay) the staff
  * proposal to move the unit from its CURRENT leaf on the OLD computer to the recorded NEW intent. It
- * creates no job and calls nothing. A job-less pending step of the unit is withdrawn; one with its
- * job blocks the proposal, and so does one of any unit that was started on the NEW computer and is not finished:
+ * creates no job and calls nothing. A pending step of the unit is withdrawn unless its installation is underway
+ * (mp_cprp_underway). That blocks the proposal, and so does one of any unit underway on the NEW computer:
  * its page shows the step recorded last. A unit with any legacy immediate relationship is never adopted.
  */
 function mp_cprp_record_step(PDO $pdo, array $ctx, array $leaf, array $new, array $user, int $now): array
@@ -414,7 +430,7 @@ function mp_cprp_record_step(PDO $pdo, array $ctx, array $leaf, array $new, arra
             return $replay;
         }
         $last = mp_cprp_last_recorded($pdo, (int)$next['agent_id']);
-        if ($last !== null && mp_cprp_state(mp_cprp_events($pdo, $last)) === 'job_created') throw new MpCbpRefused('replacement_started');
+        if ($last !== null && mp_cprp_underway($pdo, $last)) throw new MpCbpRefused('replacement_started');
         // The OLD computer must hold the unit's CURRENT leaf; the root never changes.
         $currentAllocation = $head === null ? (string)$root['allocation_id'] : (string)$head['current_allocation_id'];
         if (($head === null && $old['intent_id'] !== $root['intent_id']) || ($head !== null && $head['current_intent_id'] !== $old['intent_id'])
@@ -441,8 +457,7 @@ function mp_cprp_record_step(PDO $pdo, array $ctx, array $leaf, array $new, arra
         }
         if ($head !== null && $head['pending_step_id'] !== null) {
             $pending = mp_cprp_step($pdo, (string)$head['pending_step_id']);
-            $state = mp_cprp_state(mp_cprp_events($pdo, (string)$head['pending_step_id']));
-            if ($pending === null || !in_array($state, ['proposed', 'prepared'], true)) throw new MpCbpRefused('replacement_pending');
+            if ($pending === null || mp_cprp_underway($pdo, (string)$head['pending_step_id'])) throw new MpCbpRefused('replacement_pending');
             mp_cprp_append($pdo, $pending, 'withdrawn', [], $actor['id'], $now);
         }
         $revision = $head === null ? 1 : (int)$head['head_revision'] + 1;
@@ -482,7 +497,8 @@ function mp_cprp_record_step(PDO $pdo, array $ctx, array $leaf, array $new, arra
 /**
  * The replacement proposal branch of bd_deploy_handle_request, after the exact package and review
  * checks and the benefit context of the NEW computer: record the NEW intent with the unchanged seam,
- * then the step. Never calls the Gateway and creates no job.
+ * then the step, both or neither: bd_worker_confirm_included would send an intent without its step to the
+ * Gateway as an ordinary request. Never calls the Gateway and creates no job.
  * @return array{0:string,1:string,2:?string,3?:string} [flash level, message, intent id, optional refusal code]
  */
 function mp_cprp_handle_propose(PDO $pdo, array $ctx, array $agentRow, array $user, array $customer, array $package, array $review, mixed $replaces): array
@@ -491,8 +507,11 @@ function mp_cprp_handle_propose(PDO $pdo, array $ctx, array $agentRow, array $us
         if (!mp_cprp_replacement_enabled()) throw new MpCbpRefused('replacement_not_admitted');
         if (!mp_cprp_storage_ready($pdo)) throw new MpCbpRefused('protection_unavailable', 503);
         $leaf = mp_cprp_leaf_intent($pdo, $ctx, mp_cpr_replaces_agent_id($replaces, (int)$agentRow['id']));
-        $new = mp_cbp_record_intent($pdo, $ctx, $agentRow, $user, $customer, $package, $review, time());
-        mp_cprp_record_step($pdo, $ctx, $leaf, $new, $user, time());
+        $new = mp_active_tenant_write($pdo, $ctx['tenant_id'], static function () use ($pdo, $ctx, $agentRow, $user, $customer, $package, $review, $leaf): array {
+            $new = mp_cbp_record_intent($pdo, $ctx, $agentRow, $user, $customer, $package, $review, time());
+            mp_cprp_record_step($pdo, $ctx, $leaf, $new, $user, time());
+            return $new;
+        });
     } catch (MpCbpRefused $e) {
         return ['err', mp_cprp_reason_text($e->reason), null, $e->reason];
     } catch (MpBitdefenderDeployRefused $e) {
@@ -653,8 +672,9 @@ function mp_cprp_handle_install(PDO $pdo, array $agentRow, array $user, mixed $s
  * Finalization of a step with its one job: the Gateway's signed finalization (current OLD-off read and
  * NEW installed, licensed and current), verified here; then, under the unit's ROOT intent lock, the
  * completion is appended and a head revision names the NEW intent and successor allocation. An unknown
- * outcome is retried with the same request key; Milepost never fabricates a completion. It needs only
- * the existing Gateway identity, not NEW admission.
+ * outcome is retried with the same request key; Milepost never fabricates a completion. A try without
+ * proof raises the old allocation's revision at the Gateway, so each try reads the present one first.
+ * It needs only the existing Gateway identity, not NEW admission.
  * @return array{0:string,1:string,2:?string} [flash level, message, audit detail]
  */
 function mp_cprp_handle_finalize(PDO $pdo, array $agentRow, array $user, mixed $stepRef, ?callable $transport = null): array
@@ -668,10 +688,15 @@ function mp_cprp_handle_finalize(PDO $pdo, array $agentRow, array $user, mixed $
         $state = mp_cprp_state($events);
         if ($state === 'completed') return ['ok', 'This replacement is already finished. Nothing was changed.', null];
         $job = mp_cprp_event($events, 'job_created');
+        if ($state === 'withdrawn') throw new MpCbpRefused('replacement_not_pending');
         if ($state !== 'job_created' || $job === null) throw new MpCbpRefused('replacement_not_started');
+        // Without its link nothing is installed. A try now would only raise the revision that the link still needs.
+        if (mp_cprp_event($events, 'link_prepared') === null) throw new MpCbpRefused('replacement_unproven');
+        // 'replaced': the Gateway finished before and its answer was lost. The same request key brings that result again.
+        $current = mp_cprp_reconcile($config, mp_cprp_leaf_facts($pdo, $step), (string)$step['from_allocation_id'], $transport, true);
         $r = mp_cprp_gateway($config, 'replacement_finalize', (string)$step['customer_id'], (string)$step['from_allocation_id'], [
             'identity_tenant' => (string)$step['identity_tenant'], 'request_key' => (string)$step['step_request_key'],
-            'old_revision' => (string)$job['current_allocation_revision'], 'new_device_identity_sha256' => (string)$step['new_device_identity_sha256']],
+            'old_revision' => $current['allocation_revision'], 'new_device_identity_sha256' => (string)$step['new_device_identity_sha256']],
             $transport);
         if ($r['status'] !== 200) {
             throw match ($r['status']) {
@@ -749,7 +774,8 @@ function mp_cprp_handle_post(PDO $pdo, array $agentRow, array $user, array $post
 /**
  * The replacement section of one computer's installation page: the customer computers whose included
  * protection could move here, and this computer's latest step with its state, the old computer's name, the package it will
- * install and what stops this person from installing it, given the packages the client has now.
+ * install and what stops this person from installing it, given the packages the client has now. A step whose
+ * installation failed for certain has the state 'failed' here.
  * Both only for $customer, the client and company it belongs to now: a computer can move to another client. Store reads only.
  */
 function mp_cprp_view(PDO $pdo, array $agentRow, array $customer, int $userId, array $packages): ?array
@@ -770,7 +796,7 @@ function mp_cprp_view(PDO $pdo, array $agentRow, array $customer, int $userId, a
     $candidates = [];
     if ($enabled) {
         // The computer that has the protection now (the latest head names it once it has moved), while nothing is being installed for another one.
-        $rows = tenant_query($pdo, "SELECT i.agent_id FROM customer_benefit_protection_intents i
+        $rows = tenant_query($pdo, "SELECT i.agent_id, h.pending_step_id FROM customer_benefit_protection_intents i
             JOIN customer_physical_binding_aliases a ON a.tenant_id = i.tenant_id AND a.binding_id = i.physical_binding_id
               AND a.agent_id = i.agent_id AND a.id = i.physical_binding_revision AND a.superseded_at IS NULL
             LEFT JOIN customer_protection_replacement_heads h ON h.tenant_id = i.tenant_id AND h.protection_resource_id = i.protection_resource_id
@@ -778,15 +804,16 @@ function mp_cprp_view(PDO $pdo, array $agentRow, array $customer, int $userId, a
                 WHERE n.tenant_id = i.tenant_id AND n.protection_resource_id = i.protection_resource_id)
             WHERE i.tenant_id = ? AND i.client_id = ? AND i.customer_id = ? AND i.agent_id <> ? AND i.disposition = 'job_created' AND i.protection_resource_id IS NOT NULL
               AND (h.current_intent_id IS NULL OR h.current_intent_id = i.intent_id)
-              AND NOT EXISTS (SELECT 1 FROM customer_protection_replacement_step_events e
-                WHERE e.tenant_id = i.tenant_id AND e.step_id = h.pending_step_id AND e.event_kind = 'job_created')
-            ORDER BY i.agent_id", [tenant_require(), $clientId, $binding['customer_id'], (int)$agentRow['id']])->fetchAll(PDO::FETCH_COLUMN);
-        foreach (array_unique(array_map('intval', $rows)) as $agentId) {
+            ORDER BY i.agent_id", [tenant_require(), $clientId, $binding['customer_id'], (int)$agentRow['id']])->fetchAll(PDO::FETCH_ASSOC);
+        $free = array_filter($rows, static fn(array $row): bool => $row['pending_step_id'] === null || !mp_cprp_underway($pdo, (string)$row['pending_step_id']));
+        foreach (array_unique(array_map('intval', array_column($free, 'agent_id'))) as $agentId) {
             if (($called = $name($agentId)) !== null) $candidates[] = ['agent_id' => $agentId, 'name' => $called];
         }
     }
+    $state = is_array($step) ? mp_cprp_state(mp_cprp_events($pdo, (string)$step['step_id'])) : null;
+    if ($state === 'job_created' && !mp_cprp_underway($pdo, (string)$step['step_id'])) $state = 'failed';
     return ['enabled' => $enabled, 'candidates' => $candidates, 'step' => is_array($step) ? ['step_ref' => (string)$step['step_id'],
-        'state' => mp_cprp_state(mp_cprp_events($pdo, (string)$step['step_id'])), 'from_agent_id' => (int)$step['from_agent_id'],
+        'state' => $state, 'from_agent_id' => (int)$step['from_agent_id'],
         'from_name' => $name((int)$step['from_agent_id']),
         'package' => json_decode((string)(mp_cprp_intent($pdo, (string)$step['new_intent_id'])['package_facts'] ?? ''), true) ?: null,
         'refusal' => mp_cprp_step_refusal($pdo, $step, $userId, $packages)] : null];
