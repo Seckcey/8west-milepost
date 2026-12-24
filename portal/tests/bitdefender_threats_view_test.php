@@ -35,7 +35,7 @@ $list = ['rows' => [$row(bd_test_incident(123, ['score' => 88, 'action' => 'part
         $row(bd_test_incident(124, ['name' => $hostile, 'attack_types' => ["Type <i>$hostile"], 'score' => 51, 'computer' => ['endpoint_ref' => 'ep_' . str_repeat('a', 32), 'name' => $hostile]])),
         $row(bd_test_extended(125, ['name' => '', 'attack_types' => [], 'score' => null]))],
     'counts' => ['open' => 3, 'all' => 9], 'matches' => 3, 'page' => 1, 'pages' => 1, 'answered' => 1, 'total' => 1, 'covered' => 1, 'oldest' => $now - 360, 'newest' => $now - 360, 'expired' => null,
-    'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'refused' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'more' => false, 'agent' => null, 'placed' => true, 'since' => null];
+    'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'refused' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'more' => false, 'agent' => null, 'placed' => true, 'since' => null, 'matched_at' => null];
 $names = [21 => 'Dune & Co', 22 => 'Harbor <b>', 23 => 'Alder', 24 => 'Bay', 25 => 'Cove', 26 => 'Dock', 27 => 'Echo'];
 $draw = static function (array $change = [], array $view = [], int $client = 21) use ($list, $names, $now): string {
     ob_start();
