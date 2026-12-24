@@ -4,7 +4,8 @@ declare(strict_types=1);
  * Alerts for the threats Bitdefender found, from the saved lists alone: Bitdefender is not asked here.
  *
  * The alert row is the memory. Its instance is the incident, and one incident has at most one alert, ever: a row in any
- * status says that it had its alert. So what a person closed stays closed.
+ * status says that it had its alert. So what a person closed stays closed. Its rule key also has the client whose list
+ * the incident came from: the computer may move to another client, and only that list knows when the threat is dealt with.
  *
  * An alert goes out by e-mail and to the helpdesk. Of Bitdefender's own text nothing may be in it: no name, path, user
  * or command. Nothing automatic follows one either (automation_matches()).
@@ -70,11 +71,11 @@ function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
     return $lists;
 }
 
-/** Every alert a threat of this tenant ever had, by incident. */
+/** Every alert a threat of this tenant ever had, by incident. client_id: whose list the incident came from. */
 function mp_bd_threat_alert_rows(PDO $pdo): array
 {
-    $st = $pdo->prepare("SELECT s.instance, s.id, s.agent_id, s.status, s.severity, a.client_id FROM agents a JOIN alerts s ON s.agent_id = a.id
-        WHERE a.tenant_id = ? AND s.metric_key = 'bitdefender_threat'");
+    $st = $pdo->prepare("SELECT s.instance, s.id, s.agent_id, s.status, s.severity, SUBSTRING_INDEX(SUBSTRING_INDEX(s.rule_key, ':', 2), ':', -1) AS client_id
+        FROM agents a JOIN alerts s ON s.agent_id = a.id WHERE a.tenant_id = ? AND s.metric_key = 'bitdefender_threat'");
     $st->execute([tenant_require()]);
     return $st->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
 }
@@ -97,19 +98,19 @@ function mp_bd_threat_alerts_sweep(PDO $pdo, string $slug, array $raw, ?int $now
             svc_notify_alert_event($tx, (int)$row['id'], 'resolved');
             $totals['resolved']++;
         };
-        $listed = [];
-        foreach ($lists as $list) {
+        foreach ($lists as $client => $list) {
+            $listed = [];
             foreach ($list['items'] as $incident) {
                 $ref = $incident['incident_ref'];
                 $listed[$ref] = true;
                 $row = $rows[$ref] ?? null;
-                if ($row !== null && $row['status'] === 'resolved') continue;
+                if ($row !== null && ($row['status'] === 'resolved' || (int)$row['client_id'] !== $client)) continue;
                 $severity = mp_bd_threat_alert_severity($incident);
                 if (!mp_bd_threat_alert_open($incident)) {
                     if ($row !== null && $incident['status'] !== 'unknown') $close($row);
                 } elseif ($row === null) {
                     $agent = (int)($list['agents'][$incident['computer']['endpoint_ref'] ?? ''] ?? 0);
-                    $rule = "bitdefender_threat:$ref";
+                    $rule = "bitdefender_threat:$client:$ref";
                     if ($severity === null || $agent === 0 || strtotime($incident['created_at']) < $since || maintenance_active_for_agent($agent, $now)
                         || alert_ignore_blocks_open($tx, $agent, $rule, 'bitdefender_threat')) continue;
                     $id = alert_insert($tx, $agent, $rule, 'bitdefender_threat', $ref, $severity, 'gt', null, null, mp_bd_threat_alert_message($incident), $at);
@@ -123,11 +124,9 @@ function mp_bd_threat_alerts_sweep(PDO $pdo, string $slug, array $raw, ?int $now
                     $totals['escalated']++;
                 }
             }
-        }
-        // A list that holds every open incident and not this one says that it is done.
-        foreach (array_diff_key($rows, $listed) as $row) {
-            $list = $lists[(int)$row['client_id']] ?? null;
-            if ($row['status'] !== 'resolved' && $list !== null && $list['open_total'] <= count(array_filter($list['items'], 'mp_bd_threat_alert_open'))) $close($row);
+            // A list that holds every open incident and not this one says that it is done.
+            if ($list['open_total'] > count(array_filter($list['items'], 'mp_bd_threat_alert_open'))) continue;
+            foreach (array_diff_key($rows, $listed) as $row) if ($row['status'] !== 'resolved' && (int)$row['client_id'] === $client) $close($row);
         }
         return $totals;
     });

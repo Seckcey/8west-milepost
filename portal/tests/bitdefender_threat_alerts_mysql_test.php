@@ -52,6 +52,7 @@ $incident = static fn(int $n, array $over = []): array => bd_test_incident($n, $
 $bindings = static fn(array $clients): array => ['companies' => [], 'assigned' => [],
     'bindings' => array_column(array_map(static fn(int $id): array => ['customer_id' => $customer($id), 'company_ref' => $company($id), 'mapping_revision' => 1], $clients), null, 'customer_id')];
 $sweep = static fn(int $at = 0, ?array $with = null): array => array_values(mp_bd_threat_alerts_sweep($pdo, '8west', $with ?? $raw, $at ?: $now));
+$key = static fn(int $n, int $client = 1): string => "bitdefender_threat:$client:" . bd_test_incident_ref($n);
 $alert = static fn(int $n): ?array => $rows('SELECT agent_id,rule_key,metric_key,instance,severity,status,message FROM alerts WHERE instance=?', [bd_test_incident_ref($n)])[0] ?? null;
 $state = static fn(int $n): ?string => ($found = $alert($n)) === null ? null : $found['status'] . ' ' . $found['severity'];
 $events = static fn(int $n): array => array_column($rows("SELECT d.event FROM alert_deliveries d JOIN alerts a ON a.id=d.alert_id WHERE a.instance=? AND d.status='pending' ORDER BY d.id", [bd_test_incident_ref($n)]), 'event');
@@ -77,9 +78,9 @@ ft_same([], $rows('SELECT id FROM alerts'), 'and none is there');
 ft_same([], $notes(['incident_alerts_since' => null] + $raw), 'nor a line about them');
 
 /* ── Which ones open ── */
-$pdo->prepare("INSERT INTO alert_ignores(tenant_id,scope,agent_id,rule_key,created_by) VALUES(1,'device',20,?,1)")->execute(['bitdefender_threat:' . bd_test_incident_ref(20)]);
+$pdo->prepare("INSERT INTO alert_ignores(tenant_id,scope,agent_id,rule_key,created_by) VALUES(1,'device',20,?,1)")->execute([$key(20)]);
 ft_same([6, 0, 0], $sweep(), 'six of them');
-ft_same(['agent_id' => 10, 'rule_key' => 'bitdefender_threat:' . bd_test_incident_ref(10), 'metric_key' => 'bitdefender_threat', 'instance' => bd_test_incident_ref(10),
+ft_same(['agent_id' => 10, 'rule_key' => $key(10), 'metric_key' => 'bitdefender_threat', 'instance' => bd_test_incident_ref(10),
     'severity' => 'critical', 'status' => 'open', 'message' => 'Bitdefender found a threat on this computer: High, not blocked. Incident 10.'], $alert(10), 'High and not blocked');
 ft_same(['open warning', 'open critical', 'open warning', 'open warning', 'open warning'], array_map($state, [11, 12, 13, 14, 15]), 'blocked, partly blocked, Medium, Medium and blocked, without a score');
 ft_same(['Bitdefender found a threat on this computer: High, blocked. Incident 11.', 'Bitdefender found a threat on this computer: High, partly blocked. Incident 12.',
@@ -105,7 +106,7 @@ ft_same('Threat found by Bitdefender', alert_metric_label($row['metric_key'], $r
 $words = mp_operator_alert_language($row);
 ft_same([$row['message'], 'Open the threat to see what happened and what Bitdefender did about it.'], [$words['title'], $words['summary']], 'what a technician reads');
 ft_same('Bitdefender found a threat', mp_operator_alert_language(['rule_key' => $row['rule_key']])['title'], 'also in the list of ignored alerts');
-ft_same([null, null], [mp_operator_alert_page(['client_id' => null] + $row), mp_operator_alert_page(['metric_key' => 'cpu'] + $row)], 'only a threat of a client has a page of its own');
+ft_same([null, null], [mp_operator_alert_page(['rule_key' => 'bitdefender_threat'] + $row), mp_operator_alert_page(['metric_key' => 'cpu'] + $row)], 'only a threat of a client has a page of its own');
 
 /* ── Nothing automatic follows ── */
 foreach (['automation', 'automation_dispatch', 'westy_automatic_queue', 'repair_recipes', 'westy_alert_queue', 'isolation'] as $lib) require_once "$app/lib/$lib.php";
@@ -166,6 +167,14 @@ $save(3, 'computers', $computers([40]), $later + 300);
 $save(3, 'incidents', $list([$incident(40, ['score' => 100])]), $later + 300);
 ft_same([2, 0, 7], $sweep($later + 300), 'two clients in one run');
 ft_same([null, 'open warning', 'open critical'], array_map($state, [27, 28, 40]), 'a computer that moved to another client gets none');
+// A computer that moves later takes its alert along. Whether the threat is dealt with, only the list it came from knows.
+$pdo->exec('UPDATE agents SET client_id=3 WHERE id=28');
+ft_same([[0, 0, 0], 'open warning'], [$sweep($later + 300), $state(28)], 'an alert outlives the move of its computer');
+$save(1, 'incidents', 'refused', $later + 400);
+ft_same([[0, 0, 0], 'open warning'], [$sweep($later + 400), $state(28)], 'the list of the new client does not close it');
+ft_same('bitdefender_threat.php?client_id=1&incident=' . bd_test_incident_ref(28), mp_operator_alert_page($alert(28) + ['client_id' => 3]), 'and it leads to the client whose threat it is');
+$save(1, 'incidents', $list([$incident(28, ['status' => 'closed', 'closed_at' => $stamp($later)])]), $later + 500);
+ft_same([[0, 0, 1], 'resolved warning'], [$sweep($later + 500), $state(28)], 'the list it came from does');
 tenant_unbind();
 tenant_scope(2, static function () use ($pdo, $raw, $save, $bindings, $computers, $list, $incident, $later): void {
     $save(0, 'companies', $bindings([2]), $later, 'two');

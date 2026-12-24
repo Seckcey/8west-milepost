@@ -271,7 +271,7 @@ foreach([false,true] as $overview){
 }
 
 // A threat Bitdefender found: its row leads to the threat, it cannot be ticked for Westy, and what cannot be an alert has its line.
-$threat = array_replace($alerts[0], ['id' => 102, 'rule_key' => 'bitdefender_threat:inc_' . str_repeat('a', 32), 'metric_key' => 'bitdefender_threat', 'instance' => 'inc_' . str_repeat('a', 32),
+$threat = array_replace($alerts[0], ['id' => 102, 'rule_key' => 'bitdefender_threat:1:inc_' . str_repeat('a', 32), 'metric_key' => 'bitdefender_threat', 'instance' => 'inc_' . str_repeat('a', 32),
     'message' => 'Bitdefender found a threat on this computer: High, not blocked. Incident 7.']);
 $on = ['security_gateway' => ['incident_alerts_since' => '2026-12-24T18:00:00Z']];
 $seen = $run($tech, $sql, [$threat, $alerts[1]], [], true, cfg: $on)['html'];

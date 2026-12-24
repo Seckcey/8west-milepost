@@ -70,11 +70,14 @@ function mp_operator_alert_language(array $alert): array
     return ['title' => $title, 'summary' => $summary, 'technical_detail' => $technical, 'review_label' => 'Review alert'];
 }
 
-/** PURE: the page about what an alert found, when it has one beside the computer's. Admins and technicians may open it. */
+/**
+ * PURE: the page about what an alert found, when it has one beside the computer's. Admins and technicians may open it.
+ * A threat stays with the client it was found for (its rule key has the number), also when its computer moved since.
+ */
 function mp_operator_alert_page(array $alert): ?string
 {
-    if (($alert['metric_key'] ?? '') !== 'bitdefender_threat' || (int)($alert['client_id'] ?? 0) <= 0) return null;
-    return 'bitdefender_threat.php?' . http_build_query(['client_id' => (int)$alert['client_id'], 'incident' => (string)$alert['instance']]);
+    if (($alert['metric_key'] ?? '') !== 'bitdefender_threat' || !preg_match('/^bitdefender_threat:([1-9][0-9]*):(.+)$/D', (string)($alert['rule_key'] ?? ''), $found)) return null;
+    return 'bitdefender_threat.php?' . http_build_query(['client_id' => (int)$found[1], 'incident' => $found[2]]);
 }
 
 /** PURE: strict UTC age. Unknown or future dates stay unknown rather than appearing freshly checked. */
