@@ -271,7 +271,7 @@ function s6_cases(PDO $p,int $resolve,array $foreign):void
     foreach([[118,$point],[118,$resolve+60],[101,$point],[102,$point],[103,$point]] as $i=>[$on,$time]){
         $threat=sprintf('inc_%032d',$i);
         s6_sql($p,"INSERT INTO alerts(id,agent_id,status,rule_key,metric_key,instance,opened_at) VALUES(?,?,'open',?,'bitdefender_threat',?,?)",
-            [3000+$i,$on,'bitdefender_threat:1:'.$threat,$threat,ai_supervisor_at($time)]);
+            [3000+$i,$on,'bitdefender_threat:1:00000001:'.$threat,$threat,ai_supervisor_at($time)]);
     }
     $reviewed=array_column($run()['reviews'],'case_id');
     s5_check($reviewed===[$beside['id']] && s6_qa($p,$beside)['reason_code']==='checks_passed'

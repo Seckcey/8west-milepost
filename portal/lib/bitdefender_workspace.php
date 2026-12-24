@@ -106,14 +106,21 @@ function mp_bd_workspace_links(array $endpoints, array $links, array $agents, in
 /**
  * On whose computer a threat is: the records on this client's list that belong to one of its computers for certain, by a
  * finished installation or an answer from staff. A shared name alone says nothing here, unlike in mp_bd_saved_links().
+ * A computer can have several: Bitdefender keeps the earlier record after a new installation, and a threat on that one
+ * was on this computer too.
  *
  * @return array<string,int> endpoint_ref => the computer
  */
 function mp_bd_threat_links(array $endpoints, array $installations, array $decisions, array $agents, int $tenant): array
 {
-    $refs = array_column($endpoints, null, 'endpoint_ref');
-    $proven = array_filter(bd_deploy_links_from($installations, $decisions, null), static fn(array $link): bool => $link['proven'] && isset($refs[$link['endpoint_ref']]));
-    return array_filter(array_column(mp_bd_workspace_links($endpoints, $proven, $agents, $tenant), 'milepost_agent_id', 'endpoint_ref'));
+    $claims = array_fill_keys(array_column($endpoints, 'endpoint_ref'), []);
+    foreach (bd_deploy_links_from($installations, $decisions, null) as $link) {
+        if ($link['proven'] && isset($claims[$link['endpoint_ref']])) $claims[$link['endpoint_ref']][$link['agent_id']] = true;
+    }
+    $own = array_column(array_filter($agents, static fn(array $agent): bool => (int)$agent['tenant_id'] === $tenant && (int)$agent['is_archived'] === 0), 'id', 'id');
+    $links = [];
+    foreach ($claims as $ref => $by) if (count($by) === 1 && isset($own[key($by)])) $links[$ref] = key($by);
+    return $links;
 }
 
 function mp_bd_workspace_protection_text(array $endpoint): string

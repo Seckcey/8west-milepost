@@ -72,11 +72,11 @@ function mp_operator_alert_language(array $alert): array
 
 /**
  * PURE: the page about what an alert found, when it has one beside the computer's. Admins and technicians may open it.
- * A threat stays with the client it was found for (its rule key has the number), also when its computer moved since.
+ * A threat stays with the client it was found for (its rule key has the number and the company), also when its computer moved since.
  */
 function mp_operator_alert_page(array $alert): ?string
 {
-    if (($alert['metric_key'] ?? '') !== 'bitdefender_threat' || !preg_match('/^bitdefender_threat:([1-9][0-9]*):(.+)$/D', (string)($alert['rule_key'] ?? ''), $found)) return null;
+    if (($alert['metric_key'] ?? '') !== 'bitdefender_threat' || !preg_match('/^bitdefender_threat:([1-9][0-9]*):[^:]+:(.+)$/D', (string)($alert['rule_key'] ?? ''), $found)) return null;
     return 'bitdefender_threat.php?' . http_build_query(['client_id' => (int)$found[1], 'incident' => $found[2]]);
 }
 

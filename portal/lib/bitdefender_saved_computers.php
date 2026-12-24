@@ -211,8 +211,9 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
         $open = $incidents === null ? []
             : array_count_values(array_column(array_column(array_filter($incidents['payload']['items'], 'mp_bd_incident_is_open'), 'computer'), 'endpoint_ref'));
         $threatened = [];
-        if ($report['state'] === 'ok' && $open !== []) {
-            foreach (mp_bd_threat_links($endpoints, $links, $decisions, $agents, $tenant) as $ref => $agent) $threatened[$agent] = $open[$ref] ?? 0;
+        // Not without the answers from staff: one of them may say that a record is not this computer.
+        if ($report['state'] === 'ok' && $open !== [] && $said !== null) {
+            foreach (mp_bd_threat_links($endpoints, $links, $decisions, $agents, $tenant) as $ref => $agent) $threatened[$agent] = ($threatened[$agent] ?? 0) + ($open[$ref] ?? 0);
         }
         $byAccount = !$customersOn || $report['state'] === 'not_connected';
         $last = $byAccount ? $accountList : (($own['state'] ?? '') === 'ok' ? $own : null);

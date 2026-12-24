@@ -41,7 +41,10 @@ function mp_bd_threat_url(int $clientId, string $ref): string
     return 'bitdefender_threat.php?' . http_build_query(['client_id' => $clientId, 'incident' => $ref]);
 }
 
-/** Which computer each of these clients' records at Bitdefender belongs to, by the saved lists: [client][endpoint_ref] => the computer. */
+/**
+ * Which computer each of these clients' records at Bitdefender belongs to, by the saved lists: [client][endpoint_ref] => the computer.
+ * None while the answers from staff can't be read: one of them may say that a record is not this computer.
+ */
 function mp_bd_threat_computers(PDO $pdo, array $answers, int $clientId): array
 {
     $st = $pdo->prepare('SELECT id, tenant_id, client_id, is_archived, hostname, display_name FROM agents
@@ -51,7 +54,7 @@ function mp_bd_threat_computers(PDO $pdo, array $answers, int $clientId): array
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $agent) $agents[(int)$agent['client_id']][(int)$agent['id']] = $agent;
     $links = bd_deploy_linked_installations($pdo);
     try { $decisions = bd_match_decision_rows($pdo); }
-    catch (BdMatchAnswersUnavailable) { $decisions = []; /* Then fewer computers are known. */ }
+    catch (BdMatchAnswersUnavailable) { return []; }
     $out = [];
     foreach ($answers as $client => $answer) {
         $computers = $answer['computers'] ?? null;
@@ -67,7 +70,7 @@ function mp_bd_threat_computers(PDO $pdo, array $answers, int $clientId): array
  *
  * since is null while every list shown is current. Otherwise it is the oldest time one of them stands for that may not be true
  * any more, and then nothing here means "none". placed: whether the record of $agent is known, without which nothing can be
- * said about it.
+ * said about it. matched_at: the time of the list of computers that says which records are $agent's, while it is not current.
  *
  * oldest, newest, expired, late, failed, covered and total are what mp_bd_saved_words() takes, counted in clients.
  *
@@ -75,7 +78,7 @@ function mp_bd_threat_computers(PDO $pdo, array $answers, int $clientId): array
  * @param ?array $agent only the threats on this computer
  * @return array{rows:list<array{incident:array,client_id:int,client:string,agent:?array}>,counts:array{open:int,all:int},matches:int,page:int,pages:int,
  *   answered:int,total:int,covered:int,oldest:?int,newest:?int,expired:?int,late:int,failed:array<int,array>,unknown:array<string,list<int>>,
- *   cut:array<int,array{0:int,1:int}>,more:bool,agent:?array,placed:bool,since:?int}
+ *   cut:array<int,array{0:int,1:int}>,more:bool,agent:?array,placed:bool,since:?int,matched_at:?int}
  */
 function mp_bd_threats(PDO $pdo, string $source, array $clients, int $clientId, array $view, ?array $agent = null, ?int $now = null): array
 {
@@ -83,7 +86,7 @@ function mp_bd_threats(PDO $pdo, string $source, array $clients, int $clientId, 
     $computers = mp_bd_threat_computers($pdo, array_filter($answers, static fn(array $answer): bool => $agent !== null || ($answer['incidents']['payload']['items'] ?? []) !== []), $clientId);
     $out = ['counts' => ['open' => 0, 'all' => 0], 'answered' => 0, 'total' => 0, 'covered' => 0, 'oldest' => null, 'newest' => null, 'expired' => null, 'late' => 0,
         'failed' => [], 'unknown' => ['not_connected' => [], 'refused' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'more' => false, 'agent' => $agent,
-        'placed' => $agent === null || in_array((int)$agent['id'], array_map('intval', array_column($computers[$clientId] ?? [], 'id')), true), 'since' => null];
+        'placed' => $agent === null || in_array((int)$agent['id'], array_map('intval', array_column($computers[$clientId] ?? [], 'id')), true), 'since' => null, 'matched_at' => null];
     $rows = [];
     foreach ($clients as $client) {
         $id = (int)$client['id'];
@@ -110,11 +113,9 @@ function mp_bd_threats(PDO $pdo, string $source, array $clients, int $clientId, 
         $out['oldest'] = min($out['oldest'] ?? PHP_INT_MAX, $answer['checked_at']);
         $out['newest'] = max($out['newest'] ?? 0, $answer['checked_at']);
         if ($answer['level'] === 'late') $out['late']++;
-        // Whose threats these are comes from the list of computers, so for one computer that one counts as well.
-        foreach ([$answer, ...($agent !== null && $out['placed'] ? [$answers[$id]['computers']] : [])] as $one) {
-            $since = mp_bd_saved_since($one);
-            if ($since !== null) $out['since'] = min($out['since'] ?? PHP_INT_MAX, $since);
-        }
+        $since = mp_bd_saved_since($answer);
+        if ($since !== null) $out['since'] = min($out['since'] ?? PHP_INT_MAX, $since);
+        if ($agent !== null && $out['placed']) $out['matched_at'] = mp_bd_saved_since($answers[$id]['computers']);
         $items = $answer['payload']['items'];
         $cut = mp_bd_incidents_cut($answer['payload']);
         if ($cut !== null) $out['cut'][$id] = $cut;
@@ -192,14 +193,19 @@ function mp_bd_threats_render_unknown(array $unknown, int $clientId, array $clie
 function mp_bd_threats_nothing(array $list, array $view, int $clientId, int $now): string
 {
     $none = $view['state'] === '' ? 'No open threats' : 'No threats';
+    $unknown = array_filter($list['unknown']) !== [];
     return match (true) {
         $list['cut'] !== [] => 'Nothing found among the threats listed here. Bitdefender has more open threats than are listed.',
-        $view['state'] === 'all' && $list['more'], $view['q'] !== '' && $list['since'] !== null => 'Nothing found among the threats listed here.',
+        $view['state'] === 'all' && $list['more'],
+        $view['q'] !== '' && ($unknown || $list['since'] !== null || $list['matched_at'] !== null) => 'Nothing found among the threats listed here.',
         $view['q'] !== '' => 'No threats match your search.',
+        // Not a word about when there were none: this is not the time of a check for threats.
+        $list['matched_at'] !== null => "$none are listed for this computer. Milepost last read this client's computers "
+            . mp_bd_saved_when($list['matched_at'], $now) . ', so this may be incomplete.',
         $list['since'] !== null => $clientId > 0 ? "$none at the last check that worked, " . mp_bd_saved_when($list['since'], $now) . '.'
             : "$none in the lists shown here. Not every list is up to date.",
         $list['agent'] !== null => "$none are listed for this computer.",
-        array_filter($list['unknown']) !== [] => "$none at the clients that could be read.",
+        $unknown => "$none at the clients that could be read.",
         default => "$none.",
     };
 }

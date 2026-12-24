@@ -152,6 +152,7 @@ printf("background: %d calls in three hours (simulated in %.0f s); every client'
     $calls, (hrtime(true) - $started) / 1e9, array_key_first($oldest), max($oldest) / 60, $known['packages'], $known['plan'] ?? 0);
 ft_check(array_key_first($oldest) <= 4, 'the first round about every computer');
 ft_check(max($oldest) < MP_BD_SAVED_LATE_SECONDS, 'no client\'s computers are ever older than usual');
+ft_check(isset($threatAge), 'every client\'s threats were read');
 printf("every client's threats never older than %d minutes\n", $threatAge / 60);
 // So many clients at 8 a run take an hour and a run or two. Each one's turn still comes.
 ft_check($threatAge < (intdiv(count($connected), MP_BD_SAVED_INCIDENT_CLIENTS) + 3) * MP_BD_SAVED_RUN_SECONDS, 'every client\'s threats have their turn');

@@ -6,7 +6,8 @@ declare(strict_types=1);
  * The alert row is the memory. Its instance is the incident, and one incident has at most one alert on a computer: a row
  * in any status says that it had its alert. So what a person closed stays closed. An archived computer counts no more: all
  * its alerts close with it, and that says nothing about the threat. Its rule key also has the client whose list
- * the incident came from: the computer may move to another client, and only that list knows when the threat is dealt with.
+ * the incident came from, and that client's company at Bitdefender: the computer may move to another client, the client may
+ * be connected to another company, and only the list of the first one knows when the threat is dealt with.
  *
  * An alert goes out by e-mail and to the helpdesk. Of Bitdefender's own text nothing may be in it: no name, path, user
  * or command. Nothing automatic follows one either (automation_matches()).
@@ -50,7 +51,8 @@ function mp_bd_threat_alert_open(array $incident): bool
 
 /**
  * Each client's list while it still counts. agents: which computer of this client a record is for certain, or null while
- * that is not known. closes: it is new and no check failed since, so it may close alerts.
+ * that is not known. old: the computers that staff said a record is not. company: whose list it is, as a rule key has it.
+ * closes: it is new and no check failed since, so it may close alerts.
  */
 function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
 {
@@ -60,22 +62,32 @@ function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
     $st->execute([tenant_require()]);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $agent) $agents[(int)$agent['client_id']][] = $agent;
     [$installations, $decisions] = [bd_deploy_linked_installations($pdo), bd_match_decision_rows($pdo)];
+    $old = [];
+    foreach ($decisions as $said) if ($said['decision'] === 'old_record') $old[$said['endpoint_ref']][$said['agent_id']] = true;
     foreach ($answers as $client => $answer) {
         if (!$usable($answer['incidents'] ?? null)) continue;
         $linked = $usable($answer['computers'] ?? null) ? mp_bd_threat_links($answer['computers']['payload'], $installations, $decisions, $agents[$client] ?? [], tenant_require()) : null;
-        $lists[$client] = $answer['incidents']['payload'] + ['agents' => $linked,
+        $lists[$client] = $answer['incidents']['payload'] + ['agents' => $linked, 'old' => $old, 'company' => substr($answer['incidents']['company_ref'], -8),
             'closes' => $answer['incidents']['level'] === 'current' && $answer['incidents']['failed_at'] === null];
     }
     return $lists;
 }
 
+/** Whether the computer with this incident's alert turned out not to be the one: staff said so, or its record is another computer's now. */
+function mp_bd_threat_alert_misplaced(array $incident, array $row, array $list): bool
+{
+    [$record, $agent] = [$incident['computer']['endpoint_ref'] ?? '', (int)$row['agent_id']];
+    return isset($list['old'][$record][$agent]) || ($list['agents'][$record] ?? $agent) !== $agent;
+}
+
 /**
- * The alert of each incident, in any status, on the computers that are not archived. client_id: whose list the incident
- * came from. Locked, they are as the last person left them and stay so until the transaction ends.
+ * The alert of each incident, in any status, on the computers that are not archived. client_id and company: whose list the
+ * incident came from. Locked, they are as the last person left them and stay so until the transaction ends.
  */
 function mp_bd_threat_alert_rows(PDO $pdo, bool $lock = false): array
 {
-    $st = $pdo->prepare("SELECT s.instance, s.id, s.agent_id, s.status, s.severity, SUBSTRING_INDEX(SUBSTRING_INDEX(s.rule_key, ':', 2), ':', -1) AS client_id
+    $st = $pdo->prepare("SELECT s.instance, s.id, s.agent_id, s.status, s.severity, SUBSTRING_INDEX(SUBSTRING_INDEX(s.rule_key, ':', 2), ':', -1) AS client_id,
+            SUBSTRING_INDEX(SUBSTRING_INDEX(s.rule_key, ':', 3), ':', -1) AS company
         FROM agents a JOIN alerts s ON s.agent_id = a.id WHERE a.tenant_id = ? AND a.is_archived = 0 AND s.rule_key LIKE 'bitdefender\\_threat:%'");
     $st->execute([tenant_require()]);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
@@ -118,14 +130,15 @@ function mp_bd_threat_alerts_sweep(PDO $pdo, string $slug, array $raw, ?int $now
                     if ($row !== null && $list['closes'] && $incident['status'] !== 'unknown') $close($row);
                 } elseif ($row === null) {
                     $agent = (int)($list['agents'][$incident['computer']['endpoint_ref'] ?? ''] ?? 0);
-                    $rule = "bitdefender_threat:$client:$ref";
+                    $rule = "bitdefender_threat:$client:{$list['company']}:$ref";
                     if ($severity === null || $agent === 0 || strtotime($incident['created_at']) < $since || maintenance_active_for_agent($agent, $now)
                         || alert_ignore_blocks_open($tx, $agent, $rule, 'bitdefender_threat')) continue;
                     $id = alert_insert($tx, $agent, $rule, 'bitdefender_threat', $ref, $severity, 'gt', null, null, mp_bd_threat_alert_message($incident), $at);
                     alert_enqueue($tx, $id, 'open', [], alert_dependency_reason($tx, $agent));
                     svc_notify_alert_event($tx, $id, 'opened');
                     $totals['opened']++;
-                } elseif ($severity === 'critical' && $row['severity'] !== 'critical' && !maintenance_active_for_agent((int)$row['agent_id'], $now)) {
+                } elseif ($severity === 'critical' && $row['severity'] !== 'critical' && !mp_bd_threat_alert_misplaced($incident, $row, $list)
+                    && !maintenance_active_for_agent((int)$row['agent_id'], $now)) {
                     // As alerts_apply() does it.
                     $tx->prepare("UPDATE alerts SET severity = 'critical', message = ? WHERE id = ?")->execute([mp_bd_threat_alert_message($incident), (int)$row['id']]);
                     alert_enqueue($tx, (int)$row['id'], 'escalate', [], alert_dependency_reason($tx, (int)$row['agent_id']));
@@ -134,15 +147,18 @@ function mp_bd_threat_alerts_sweep(PDO $pdo, string $slug, array $raw, ?int $now
             }
             // A list that holds every open incident and not this one says that it is done.
             if (!$list['closes'] || $list['open_total'] > count(array_filter($list['items'], 'mp_bd_threat_alert_open'))) continue;
-            foreach (array_diff_key($rows, $listed) as $row) if ($row['status'] !== 'resolved' && (int)$row['client_id'] === $client) $close($row);
+            foreach (array_diff_key($rows, $listed) as $row) {
+                if ($row['status'] !== 'resolved' && (int)$row['client_id'] === $client && $row['company'] === $list['company']) $close($row);
+            }
         }
         return $totals;
     });
 }
 
 /**
- * What Needs attention says about threats that no alert speaks for: the open ones that can't have one, and the clients
- * whose threats nobody could check for a day, or never yet in three tries.
+ * What Needs attention says about threats that no alert speaks for: the open ones that can't have one, or not yet, those
+ * whose alert is on a computer that turned out not to be the one, and the clients whose threats nobody could check for a
+ * day, or never yet in three tries.
  *
  * @return list<array{text:string,href:string}>
  */
@@ -154,12 +170,20 @@ function mp_bd_threat_alert_notes(PDO $pdo, array $raw, ?int $now = null): array
     $answers = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), null, ['incidents', 'computers'], $now);
     $connected = $answers[0]['companies']['payload']['bindings'] ?? [];
     $rows = mp_bd_threat_alert_rows($pdo);
-    $without = $unchecked = $never = [];
+    $without = $unmatched = $misplaced = $unchecked = $never = [];
     foreach (mp_bd_threat_alert_lists($pdo, $answers) as $client => $list) {
         foreach ($list['items'] as $incident) {
-            if (!mp_bd_threat_alert_open($incident) || mp_bd_threat_alert_severity($incident) === null || isset($rows[$incident['incident_ref']])
-                || strtotime($incident['created_at']) < $since) continue;
-            if ($incident['computer'] === null || ($list['agents'] !== null && !isset($list['agents'][$incident['computer']['endpoint_ref']]))) $without[] = $client;
+            if (!mp_bd_threat_alert_open($incident) || mp_bd_threat_alert_severity($incident) === null) continue;
+            $row = $rows[$incident['incident_ref']] ?? null;
+            if ($row !== null) {
+                if (mp_bd_threat_alert_misplaced($incident, $row, $list)) $misplaced[] = $client;
+            } elseif (strtotime($incident['created_at']) < $since) {
+                continue;
+            } elseif ($incident['computer'] !== null && $list['agents'] === null) {
+                $unmatched[] = $client;
+            } elseif (!isset($list['agents'][$incident['computer']['endpoint_ref'] ?? ''])) {
+                $without[] = $client;
+            }
         }
     }
     foreach ($answers as $client => $answer) {
@@ -174,6 +198,12 @@ function mp_bd_threat_alert_notes(PDO $pdo, array $raw, ?int $now = null): array
     $n = count($without);
     if ($n > 0) $notes[] = $note($n . ($n === 1 ? " open threat can't become an alert" : " open threats can't become alerts")
         . ", because the computer isn't linked in Milepost or several computers are involved.", $without);
+    $n = count($unmatched);
+    if ($n > 0) $notes[] = $note($n === 1 ? "1 open threat can't become an alert yet, because its client's computers could not be read from Bitdefender."
+        : "$n open threats can't become alerts yet, because their clients' computers could not be read from Bitdefender.", $unmatched);
+    $n = count($misplaced);
+    if ($n > 0) $notes[] = $note($n === 1 ? 'The alert of 1 open threat is on the wrong computer, because the answer about its Bitdefender record was changed.'
+        : "The alerts of $n open threats are on the wrong computers, because the answers about their Bitdefender records were changed.", $misplaced);
     foreach ([['have not been checked in the last day.', $unchecked], ['could not be checked yet.', $never]] as [$what, $clients]) {
         $n = count($clients);
         if ($n > 0) $notes[] = $note("Bitdefender threats of $n " . ($n === 1 ? 'client' : 'clients') . " $what", $clients);

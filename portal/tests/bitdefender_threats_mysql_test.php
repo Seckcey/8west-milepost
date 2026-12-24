@@ -192,6 +192,10 @@ $drawn = static function (array $list, int $client, string $search = '', ?int $n
 $g->incidents[3] = [];
 $refresh(3);
 ft_check(str_contains($drawn($sought, 3, 'nothing like this'), 'Nothing found among the threats listed here. Bitdefender has more open threats than are listed.'), 'a search in a list that was cut');
+$search = static fn(int $client): string => $drawn($list($client, ['q' => 'nothing like this']), $client, 'nothing like this');
+ft_check(str_contains($search(3), 'No threats match your search.'), 'a search in one that is known');
+$html = $search(0);
+ft_check(str_contains($html, 'Nothing found among the threats listed here.') && !str_contains($html, 'No threats match'), 'a search among clients of whom one is not known');
 ft_check(str_contains($drawn($list(3), 3), 'No open threats.'), 'a client that answered with none');
 $html = $drawn($list(3, now: time() + 7200), 3, now: time() + 7200);
 ft_check(str_contains($html, 'No open threats at the last check that worked, 2 hours ago (') && !str_contains($html, 'No open threats.') && str_contains($html, 'This check is older than usual.'), 'two hours later that is no longer known');
@@ -225,6 +229,24 @@ ft_same([11 => 2, 12 => 1], array_intersect_key($sorted($counts(1)), [11 => 0, 1
 ft_same([2, 0], [$counts(0)[11], $counts(0)[30]], 'also among all clients; what is not known counts nothing');
 ft_same([0], array_values(array_unique($counts(1, false))), 'and nothing at all while the switch is off');
 
+/* ── Bitdefender keeps the earlier record of a computer after a new installation ── */
+[$had, $threatsBefore] = [$g->computers[1], $g->incidents[1]];
+$answer->execute([11, 1, $company(1), $ep(16)]);
+$g->computers[1][] = ['online_state' => 'offline', 'last_seen_at' => gmdate('Y-m-d\TH:i:s\Z', time() - 864000)] + $endpoint(16);
+$g->incidents[1][] = bd_test_incident(110, ['score' => 20] + $on(16));
+$both = static fn(): array => [$counts(1)[11], $counts(1)[12], $numbers($list(1, [], ['id' => 11])), $list(1, [], ['id' => 11])['placed']];
+ft_same(['saved', 'saved', [3, 1, [102, 101, 110], true]], [$refresh(1), $refresh(1, 'computers'), $both()], 'a threat on that one was on this computer too');
+$answer->execute([12, 1, $company(1), $ep(16)]);
+ft_same([2, 1, [102, 101], true], $both(), 'what two computers claim is nobody\'s, and each keeps its own');
+$pdo->prepare("UPDATE bitdefender_match_decisions SET decision='old_record' WHERE agent_id=11 AND endpoint_ref=?")->execute([$ep(16)]);
+ft_same([2, 2, [102, 101], true], $both(), 'until staff say that it is not the one');
+$pdo->exec('ALTER TABLE bitdefender_match_decisions RENAME COLUMN decided_at TO unreadable');
+ft_same([0, 0, [], false], $both(), 'while nobody can read what staff said, a computer has no threats');
+ft_same([[102, 106, 105, 101, 107, 110, 103], []], [$numbers($list(1)), array_filter(array_column($list(1)['rows'], 'agent'))], 'and the client\'s list has them all, without a computer');
+$pdo->exec('ALTER TABLE bitdefender_match_decisions RENAME COLUMN unreadable TO decided_at');
+$pdo->prepare('DELETE FROM bitdefender_match_decisions WHERE endpoint_ref=?')->execute([$ep(16)]);
+[$g->computers[1], $g->incidents[1]] = [$had, $threatsBefore];
+
 /* ── Whose computer it is: a name alone never says so ── */
 foreach ([14, 15] as $id) $agent->execute([$id, 1, bin2hex(random_bytes(32)), 'SHARED-NAME', "Desk $id"]);
 // An earlier version kept a shared name as the link, before anything proved it.
@@ -249,7 +271,16 @@ ft_check(str_contains($html, 'which Bitdefender record belongs to Desk 15') && !
 $g->incidents[1] = [];
 $refresh(1);
 ft_same([true, false], [$list(1, [], $desk(14))['placed'], $list(1, [], $desk(15))['placed']], 'also when the client has no threats at all');
-ft_check(str_contains($drawn($list(1, [], $desk(14)), 1), 'No open threats are listed for this computer.'), 'a computer that is known and has none');
+ft_check(str_contains($drawn($list(1, [], $desk(14)), 1), 'No open threats are listed for this computer.</p>'), 'a computer that is known and has none');
+// Which records are its own comes from the list of computers, and that one is older than the check for threats.
+$aged = $pdo->prepare("UPDATE bitdefender_saved_status SET checked_at = checked_at + INTERVAL ? SECOND WHERE kind='computers' AND scope_id=1");
+$aged->execute([-7200]);
+$html = $drawn($list(1, [], $desk(14)), 1);
+ft_check(str_contains($html, 'No open threats are listed for this computer. Milepost last read this client&#039;s computers 2 hours ago (') && str_contains($html, '), so this may be incomplete.')
+    && !str_contains($html, 'at the last check that worked') && !str_contains($html, 'older than usual'), 'then the page does not say when there were none');
+ft_check(str_contains($drawn($list(1, ['q' => 'nothing like this'], $desk(14)), 1, 'nothing like this'), 'Nothing found among the threats listed here.'), 'nor that a search found everything');
+ft_check(str_contains($drawn($list(1), 1), 'No open threats.'), 'for the whole client the list of computers does not matter');
+$aged->execute([7200]);
 $g->incidents[1] = [bd_test_incident(108, $on(14)), bd_test_incident(109, $on(14))];
 $g->over = ['open_total' => 412, 'total' => 900];
 $refresh(1);
@@ -284,14 +315,16 @@ foreach (range(39, 49) as $n) {
 $refresh(0, 'companies');
 $refresh(3);
 $clock = 0;
-$slow = static function (string $url, mixed ...$rest) use ($transport, &$clock): array {
-    if (basename($url) === 'incidents') $clock += 20_000_000_000;
-    return $transport($url, ...$rest);
+$takes = ['incidents' => 20];
+$slow = static function (string $url, mixed ...$rest) use ($transport, &$clock, &$takes): array {
+    $answer = $transport($url, ...$rest);
+    if ($answer['status'] !== 409) $clock += ($takes[basename($url)] ?? 0) * 1_000_000_000;   // that one the Gateway knows itself
+    return $answer;
 };
-$pass = static function () use ($pdo, $raw, $slow, $g, &$clock): array {
+$pass = static function (int $seconds = 240) use ($pdo, $raw, $slow, $g, &$clock): array {
     $clock = 0;
     $g->asked = [];
-    $total = mp_bd_saved_pass($pdo, '8west', $raw, 240 * 1_000_000_000, $slow, static function () use (&$clock): int { return $clock; }, static function (int $ns) use (&$clock): void { $clock += $ns; });
+    $total = mp_bd_saved_pass($pdo, '8west', $raw, $seconds * 1_000_000_000, $slow, static function () use (&$clock): int { return $clock; }, static function (int $ns) use (&$clock): void { $clock += $ns; });
     return [array_map(static fn(string $line): int => (int)explode(' ', $line)[1], array_values(array_filter($g->asked, static fn(string $line): bool => str_ends_with($line, ' incidents')))), $total];
 };
 $pdo->exec('UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() + INTERVAL 1 DAY');
@@ -307,6 +340,37 @@ $pdo->exec("UPDATE bitdefender_saved_status SET due_at = CASE WHEN scope_id IN (
 $g->asked = [];
 mp_bd_saved_pass($pdo, '8west', $raw, PHP_INT_MAX, $transport, static fn(): int => 0, static fn(int $ns): null => null);
 ft_same(['GET 40 incidents', 'GET 40 status-computers', 'GET 41 status-computers', 'GET 41 incidents'], $g->asked, 'the second list waits, the computers do not');
+$dueAgain = static fn() => $pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL IF(kind='incidents', 1000, 10) SECOND WHERE scope_id IN (40,41) AND kind IN ('incidents','computers')");
+// Somebody else had a list a moment ago, so the Gateway waited before it asked for this one. The next one is as far away as ever.
+$dueAgain();
+$takes = ['incidents' => 14, 'status-computers' => 2];
+$pass();
+ft_same(['GET 40 incidents', 'GET 40 status-computers', 'GET 41 status-computers', 'GET 41 incidents'], $g->asked, 'also when the first one had to wait');
+// What goes first must have time enough, or the list has its turn after all.
+$g->computers[41] = array_map($endpoint, range(2001, 2240));
+$refresh(41, 'computers');
+$dueAgain();
+$pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() + INTERVAL 1 DAY WHERE scope_id=40 AND kind='computers'");
+$takes = ['incidents' => 1];
+[$clientsAsked, $total] = $pass(60);
+ft_same([[40, 41], ['GET 40 incidents', 'GET 41 incidents'], 1], [$clientsAsked, $g->asked, $total['left']], 'too many computers for the rest of this run do not end it');
+$g->computers[41] = [];
+$refresh(41, 'computers');
+
+/* ── Without a company list the Gateway says who is not connected. That costs no call and no one's turn ── */
+foreach (range(31, 38) as $n) $add->execute([$n, "Client $n", $customer($n)]);
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='companies'");
+$pdo->exec("UPDATE bitdefender_saved_status SET due_at = IF(kind='incidents' AND scope_id BETWEEN 40 AND 49, UTC_TIMESTAMP() - INTERVAL 10 SECOND, UTC_TIMESTAMP() + INTERVAL 1 DAY)");
+$g->fail = ['customer-companies' => [503, 'busy']];
+$takes = ['incidents' => 20];
+[$clientsAsked, $total] = $pass();
+$g->fail = [];
+ft_same([[...range(31, 38), ...range(40, 47)], 8, 2], [$clientsAsked, $total['incidents'], $total['left']], 'eight that are not connected go first, and eight connected ones are asked all the same');
+ft_same(['result' => 'saved', 'calls' => 0], mp_bd_saved_refresh($pdo, '8west', $raw, 31, 'incidents', 0, $transport), 'no call');
+$refresh(0, 'companies');
+$pdo->exec('DELETE FROM clients WHERE id BETWEEN 31 AND 38');
+$pdo->exec('DELETE FROM bitdefender_saved_status WHERE scope_id BETWEEN 31 AND 38');
+$pdo->exec('UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() + INTERVAL 1 DAY');
 
 /* ── Questions that fail slowly leave time for the others ── */
 $pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL IF(kind='incidents', 1000, 10) SECOND WHERE scope_id BETWEEN 40 AND 49 AND kind='incidents' OR scope_id = 40 AND kind='computers'");

@@ -14,7 +14,7 @@ approve('script', 2);
 approve('automation', 2);
 $threat = 'inc_' . str_repeat('a', 32);
 $insert = $p->prepare("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at) VALUES(?,1,?,?,?,'critical','open',UTC_TIMESTAMP())");
-$insert->execute([10, "bitdefender_threat:1:$threat", 'bitdefender_threat', $threat]);
+$insert->execute([10, "bitdefender_threat:1:00000001:$threat", 'bitdefender_threat', $threat]);
 $run = static function () use ($root): string {
     $process = proc_open([PHP_BINARY, "$root/cron/automation_run.php"], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['redirect', 1]], $pipes);
     $said = stream_get_contents($pipes[1]);

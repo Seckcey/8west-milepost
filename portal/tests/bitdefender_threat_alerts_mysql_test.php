@@ -45,10 +45,11 @@ tenant_bind(1);
 $rows = static fn(string $sql, array $args = []): array => (static function (PDOStatement $st) use ($args): array { $st->execute($args); return $st->fetchAll(PDO::FETCH_ASSOC); })($pdo->prepare($sql));
 
 /* ── What the background check saved ── */
-$save = static function (int $client, string $kind, array|string $data, int $at, string $slug = '8west') use ($pdo, $raw, $company): void {
+$connected = [];   // a client that is connected to another company than the one with its own number
+$save = static function (int $client, string $kind, array|string $data, int $at, string $slug = '8west') use ($pdo, $raw, $company, &$connected): void {
     $ticket = mp_bd_saved_begin($pdo, mp_bd_saved_source($slug, $raw), $client, $kind, null, $at + 90000);
     ft_check(!isset($ticket['skip']), 'the question was taken');
-    $answer = ['company_ref' => $client > 0 ? $company($client) : '', 'checked_at' => $at];
+    $answer = ['company_ref' => $client > 0 ? $company($connected[$client] ?? $client) : '', 'checked_at' => $at];
     ft_check(mp_bd_saved_finish($pdo, $ticket, match ($data) { 'failed' => ['failure' => 'unavailable'], 'refused' => ['state' => 'refused'] + $answer,
         default => ['state' => 'ok', 'data' => $data] + $answer }, $at), 'and answered');
 };
@@ -56,10 +57,12 @@ $computers = static fn(array $ids): array => array_map(static fn(int $id): array
     'name' => "PC-$id", 'last_seen_at' => $stamp($now), 'observed_at' => $stamp($now), 'online_state' => 'online'], $ids);
 $list = static fn(array $items, array $over = []): array => array_intersect_key(bd_test_incident_list([], $items, $over), array_flip(['open_total', 'total', 'items']));
 $incident = static fn(int $n, array $over = []): array => bd_test_incident($n, $over + ['created_at' => $stamp($now - 3600), 'name' => "Secret.Detection.$n", 'score' => 60]);
-$bindings = static fn(array $clients): array => ['companies' => [], 'assigned' => [],
-    'bindings' => array_column(array_map(static fn(int $id): array => ['customer_id' => $customer($id), 'company_ref' => $company($id), 'mapping_revision' => 1], $clients), null, 'customer_id')];
+$bindings = static function (array $clients) use ($customer, $company, &$connected): array {
+    return ['companies' => [], 'assigned' => [], 'bindings' => array_column(array_map(static fn(int $id): array => ['customer_id' => $customer($id),
+        'company_ref' => $company($connected[$id] ?? $id), 'mapping_revision' => 1], $clients), null, 'customer_id')];
+};
 $sweep = static fn(int $at = 0, ?array $with = null): array => array_values(mp_bd_threat_alerts_sweep($pdo, '8west', $with ?? $raw, $at ?: $now));
-$key = static fn(int $n, int $client = 1): string => "bitdefender_threat:$client:" . bd_test_incident_ref($n);
+$key = static fn(int $n, int $client = 1): string => "bitdefender_threat:$client:" . sprintf('%08d', $client) . ':' . bd_test_incident_ref($n);
 $alert = static fn(int $n): ?array => $rows('SELECT agent_id,rule_key,metric_key,instance,severity,status,message FROM alerts WHERE instance=?', [bd_test_incident_ref($n)])[0] ?? null;
 $state = static fn(int $n): ?string => ($found = $alert($n)) === null ? null : $found['status'] . ' ' . $found['severity'];
 $events = static fn(int $n): array => array_column($rows("SELECT d.event FROM alert_deliveries d JOIN alerts a ON a.id=d.alert_id WHERE a.instance=? AND d.status='pending' ORDER BY d.id", [bd_test_incident_ref($n)]), 'event');
@@ -198,9 +201,10 @@ ft_same([[], [0, 0, 0]], [array_column($notes(at: $now + 900), 'text'), $sweep($
 ft_same([['text' => 'Bitdefender threats of 1 client have not been checked in the last day.', 'href' => 'bitdefender.php?tab=threats&client_id=1']], $notes(at: $later), 'which is said after a day');
 $save(1, 'incidents', $list([$second[3], ...array_map(static fn(int $n): array => $incident($n, ['created_at' => $stamp($now + ($n - 20) * 40000)]), range(21, 26))]), $later);
 ft_same([0, 0, 0], $sweep($later), 'without the computers nobody knows whose they are');
-ft_same([], $notes(at: $later), 'and nothing is said about it');
+ft_same([['text' => "6 open threats can't become alerts yet, because their clients' computers could not be read from Bitdefender.", 'href' => 'bitdefender.php?tab=threats&client_id=1']],
+    $notes(at: $later), 'which is said');
 $save(1, 'computers', $computers(range(10, 39)), $later);
-ft_same([6, 0, 0], $sweep($later), 'then each of them gets its alert');
+ft_same([[6, 0, 0], []], [$sweep($later), $notes(at: $later)], 'then each of them gets its alert');
 
 /* ── Another client, another tenant ── */
 $pdo->exec('UPDATE agents SET client_id=3 WHERE id=27');
@@ -217,6 +221,36 @@ ft_same([[0, 0, 0], 'open warning'], [$sweep($later + 400), $state(28)], 'the li
 ft_same('bitdefender_threat.php?client_id=1&incident=' . bd_test_incident_ref(28), mp_operator_alert_page($alert(28) + ['client_id' => 3]), 'and it leads to the client whose threat it is');
 $save(1, 'incidents', $list([$incident(28, ['status' => 'closed', 'closed_at' => $stamp($later)])]), $later + 500);
 ft_same([[0, 0, 1], 'resolved warning'], [$sweep($later + 500), $state(28)], 'the list it came from does');
+
+/* ── A client that is connected to another company at Bitdefender ── */
+$save(1, 'incidents', $list([$incident(34)]), $later + 510);
+ft_same([1, 0, 0], $sweep($later + 510), 'a threat of the first company');
+$connected[1] = 7;
+$save(0, 'companies', $bindings([1, 3]), $later + 520);
+$save(1, 'computers', $computers(range(10, 39)), $later + 520);
+$save(1, 'incidents', $list([]), $later + 520);
+ft_same([[0, 0, 0], 'open warning'], [$sweep($later + 520), $state(34)], 'the list of the new company says nothing about it');
+$connected = [];
+$save(0, 'companies', $bindings([1, 3]), $later + 530);
+$save(1, 'computers', $computers(range(10, 39)), $later + 530);
+$save(1, 'incidents', $list([]), $later + 530);
+ft_same([[0, 0, 1], 'resolved warning'], [$sweep($later + 530), $state(34)], 'that of the first one does');
+
+/* ── Someone says later that the record is not this computer ── */
+$says = static fn(int $id, string $decision) => $pdo->prepare('UPDATE bitdefender_match_decisions SET decision=? WHERE agent_id=?')->execute([$decision, $id]);
+$save(1, 'incidents', $list([$incident(35), $incident(36)]), $later + 540);
+ft_same([[2, 0, 0], []], [$sweep($later + 540), $notes(at: $later + 540)], 'two threats have their alerts');
+$says(35, 'old_record');
+$save(1, 'incidents', $list([$incident(35, ['score' => 90]), $incident(36, ['score' => 90])]), $later + 550);
+$wrong = [['text' => 'The alert of 1 open threat is on the wrong computer, because the answer about its Bitdefender record was changed.', 'href' => 'bitdefender.php?tab=threats&client_id=1']];
+ft_same([[0, 1, 0], 'open warning', 'open critical', $wrong], [$sweep($later + 550), $state(35), $state(36), $notes(at: $later + 550)], 'that alert gets no worse there, and a person hears of it');
+$link(37, 1, 1, 35);
+ft_same([[0, 0, 0], 1, $wrong], [$sweep($later + 550), count($rows('SELECT id FROM alerts WHERE instance=?', [bd_test_incident_ref(35)])), $notes(at: $later + 550)],
+    'also once it is known whose record it is: there is no second alert');
+$pdo->prepare("UPDATE alerts SET status='resolved' WHERE instance=?")->execute([bd_test_incident_ref(35)]);
+ft_same($wrong, $notes(at: $later + 550), 'nor does closing the wrong one hide the threat');
+$save(1, 'incidents', $list([]), $later + 560);
+ft_same([[0, 0, 1], []], [$sweep($later + 560), $notes(at: $later + 560)], 'until it is dealt with');
 
 /* ── An archived computer, and the same one enrolled again ── */
 $of = static fn(int $n): array => array_map(static fn(array $row): array => [(int)$row['agent_id'], $row['status']], $rows('SELECT agent_id,status FROM alerts WHERE instance=? ORDER BY id', [bd_test_incident_ref($n)]));
@@ -254,7 +288,8 @@ $meanwhile = static function (int $checks, int $at, callable $hold) use ($app, $
     }
     for ($n = $i = 0; $n < $checks && $i < 60; $i++) {
         usleep(200000);   // MySQL refreshes this table only when nobody read it for a tenth of a second
-        $n = (int)$other->query("SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'")->fetchColumn();
+        $n = (int)$other->query('SELECT COUNT(DISTINCT w.REQUESTING_ENGINE_TRANSACTION_ID) FROM performance_schema.data_lock_waits w
+            JOIN information_schema.innodb_trx holding ON holding.trx_id = w.BLOCKING_ENGINE_TRANSACTION_ID WHERE holding.trx_mysql_thread_id = CONNECTION_ID()')->fetchColumn();
     }
     $other->commit();
     $said = array_map(static function (array $one): string { $said = stream_get_contents($one[1]); proc_close($one[0]); return $said; }, $running);

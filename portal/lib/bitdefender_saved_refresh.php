@@ -149,7 +149,8 @@ function mp_bd_saved_refresh(PDO $pdo, string $slug, array $raw, int $scope, str
         }
         // Ended by our own time limit, which looks like a lost connection.
         if (($outcome['failure'] ?? '') === 'unavailable' && hrtime(true) >= $end) $outcome['failure'] = 'slow';
-        $calls = mp_bd_saved_calls($outcome['asked'] ?? $kind, $kind === 'companies' ? count($outcome['data']['companies'] ?? []) : count($companies['payload']['companies'] ?? []),
+        // The Gateway knows itself who is not connected, and then it asks nobody.
+        $calls = $kind === 'incidents' && ($outcome['state'] ?? '') === 'not_connected' ? 0 : mp_bd_saved_calls($outcome['asked'] ?? $kind, $kind === 'companies' ? count($outcome['data']['companies'] ?? []) : count($companies['payload']['companies'] ?? []),
             is_array($outcome['data'] ?? null) && array_is_list($outcome['data']) ? count($outcome['data']) : 0);
     }
     $saved = mp_bd_saved_finish($pdo, $ticket, $outcome);
@@ -204,28 +205,31 @@ function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?ca
     $due = mp_bd_saved_due($pdo, $slug, $raw, time());
     $nextList = 0;
     while ($due !== []) {
-        $index = array_key_first($due);
-        // The Gateway would only wait before the next list of incidents, so meanwhile another question goes first.
-        if ($due[$index][1] === 'incidents' && $clock() < $nextList) {
-            foreach ($due as $other => [, $kind]) {
-                if ($kind === 'incidents') continue;
-                $index = $other;
-                break;
-            }
-        }
-        [$scope, $kind] = $due[$index];
-        if ($kind === 'incidents' && $total['incidents'] >= $incidentClients) {
-            unset($due[$index]);
+        $first = array_key_first($due);
+        if ($due[$first][1] === 'incidents' && $total['incidents'] >= $incidentClients) {
+            unset($due[$first]);
             $total['left']++;
             continue;
         }
+        $try = [$first];
+        // The Gateway would only wait before the next list of incidents, so meanwhile another question goes first, if there is time for it.
+        if ($due[$first][1] === 'incidents' && $clock() < $nextList) {
+            $others = array_filter($due, static fn(array $question): bool => $question[1] !== 'incidents');
+            if ($others !== []) array_unshift($try, array_key_first($others));
+        }
         $wait = $started + intdiv($total['calls'] * 1_000_000_000, MP_BD_SAVED_CALLS_PER_SECOND) - $clock();
         $left = $deadline - $clock() - max(0, $wait);
-        $known = mp_bd_saved_read($pdo, $source, $scope > 0 ? [$scope] : [], [$kind, 'companies']);
-        $companies = $known[0]['companies'] ?? null;
+        $fits = false;
+        foreach ($try as $index) {
+            [$scope, $kind] = $due[$index];
+            $known = mp_bd_saved_read($pdo, $source, $scope > 0 ? [$scope] : [], [$kind, 'companies']);
+            $companies = $known[0]['companies'] ?? null;
+            $needs = min(MP_BD_SAVED_BACKGROUND_SECONDS, max(MP_BD_SAVED_VISIT_SECONDS, mp_bd_saved_seconds($kind, $companies, $known[$scope][$kind] ?? null)));
+            $fits = $left >= $needs * 1_000_000_000;
+            if ($fits) break;
+        }
         // A question that could not finish in time is left for the next pass.
-        $needs = min(MP_BD_SAVED_BACKGROUND_SECONDS, max(MP_BD_SAVED_VISIT_SECONDS, mp_bd_saved_seconds($kind, $companies, $known[$scope][$kind] ?? null)));
-        if ($left < $needs * 1_000_000_000) {
+        if (!$fits) {
             $total['left'] += count($due);
             break;
         }
@@ -252,7 +256,8 @@ function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?ca
         // One about a client that is not connected asks nobody and takes no one's turn.
         if ($kind === 'incidents' && ($done['calls'] > 0 || $done['result'] === 'failed')) {
             $total['incidents']++;
-            $nextList = $began + MP_BD_SAVED_INCIDENT_PACE_SECONDS * 1_000_000_000;
+            // From the answer on: the Gateway may have waited for its turn before it asked.
+            $nextList = $clock() + MP_BD_SAVED_INCIDENT_PACE_SECONDS * 1_000_000_000;
         }
         $total['calls'] += $done['calls'];
     }
