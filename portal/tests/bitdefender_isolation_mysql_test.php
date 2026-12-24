@@ -197,6 +197,9 @@ $pdo->exec("UPDATE bitdefender_actions SET kind = 'reconnect'");
 $has($send(1, "$page&fragment=1")[1], ['The Security Gateway is busy', '<p role="status">The last request. &lt;b&gt;Desk&lt;/b&gt; was connected to the network again.'], [], 'and that it was reconnected');
 $pdo->exec("UPDATE bitdefender_actions SET kind = 'isolate'");
 $g->fail = [];
+$pdo->exec("UPDATE bitdefender_actions SET state = 'failed', reason = 'task_failed'");
+$has($send(1, "$page&fragment=1")[1], ['<h2><span class="tag tag-st-open">Cut off from the network</span></h2>', 'role="status">The last request. Cut off from the network: not done.', 'Asked for at '], [], 'cut off in GravityZone after a request that did not work: that is told as the last request, with its time');
+$pdo->exec("UPDATE bitdefender_actions SET state = 'done', reason = ''");
 
 /* ── Linked to another record by now ── */
 $pdo->exec("UPDATE bitdefender_actions SET target_ref = '{$ep(2)}'");

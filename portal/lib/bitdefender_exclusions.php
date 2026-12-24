@@ -163,8 +163,8 @@ function mp_bd_exclusions_render(array $m): void
     <?php else: ?>
     <p class="bd-help">Read from Bitdefender at <?= gmdate('H:i', $m['now']) ?> UTC.</p>
     <h2>Alerts from Milepost's own Agent (<?= count($ours) ?>)</h2>
-    <p class="bd-help">Bitdefender makes no incident from these alerts when Milepost's own Agent started the program. An administrator can remove them here, also one that was added in GravityZone.</p>
-    <?php if ($ours === []): ?><p class="bd-empty">None. You can exclude an alert from a threat that Milepost's Agent set off.</p><?php endif; ?>
+    <p class="bd-help">While one of these is switched on, Bitdefender makes no incident from its alert when Milepost's own Agent started the program. An administrator can remove them here, also one that was added in GravityZone.</p>
+    <?php if ($ours === []): ?><p class="bd-empty">None.<?= ($m['threats'] ?? false) ? " An administrator can exclude an alert on the page of a threat that Milepost's Agent set off." : '' ?></p><?php endif; ?>
     <?php foreach ($ours as $rule) mp_bd_exclusion_rule_render($rule, $m); ?>
     <h2>Other exclusions in GravityZone (<?= count($others) ?>)</h2>
     <p class="bd-help">Someone added these in GravityZone. Milepost only shows them. Change or remove them there.</p>

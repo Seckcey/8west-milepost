@@ -218,10 +218,10 @@ function mp_bd_isolation_render(array $m): void
     $said = match (true) {
         $row === null => '',
         $row['kind'] === 'isolate' && $row['state'] === 'done' => ($line = mp_bd_isolation_line($row)) === '' ? '' : "Milepost's own record: $line",
-        default => 'The last request. ' . mp_bd_action_text($row),
+        default => 'The last request. ' . ($row['state'] === 'done' ? mp_bd_action_text($row) : mp_bd_isolation_line($row)),
     };
     if ($said !== ''): ?><p role="status"><?= e($said) ?></p><?php endif; ?>
-    <p><a class="btn-ghost" href="<?= e($url) ?>">Try again</a></p>
+    <p><a class="btn-ghost" id="bd-try-again" href="<?= e($url) ?>">Try again</a></p>
     <?php elseif ($asking): ?>
     <p data-bd-status>Asking Bitdefender whether this computer is cut off…</p>
     <noscript><a class="btn-primary" href="<?= e($url . '&live=1') ?>">Show its state</a></noscript>
@@ -233,7 +233,7 @@ function mp_bd_isolation_render(array $m): void
     <h2><?= $isolated === null ? '<span class="tag">Can\'t tell</span>' : ($isolated ? '<span class="tag tag-st-open">Cut off from the network</span>' : '<span class="tag tag-st-resolved">Not cut off</span>') ?></h2>
     <p class="bd-help">Bitdefender's answer at <?= gmdate('H:i', $m['now']) ?> UTC.<?= $isolated === null ? ' It does not say whether this computer is cut off. Look in GravityZone.' : '' ?></p>
     <?php if ($row !== null && ($open || in_array($row['state'], ['refused', 'failed', 'unknown'], true))): ?>
-    <p class="bd-notice" role="status"><?= e(mp_bd_action_text($row)) ?></p>
+    <p class="bd-notice" role="status"><?= e(($open ? '' : 'The last request. ') . mp_bd_isolation_line($row)) ?></p>
     <?php elseif ($isolated && ($line = mp_bd_isolation_line($row)) !== ''): ?><p><?= e($line) ?></p><?php endif; ?>
     <dl class="bd-facts">
       <div><dt>Name at Bitdefender</dt><dd><?= e($computer['name']) ?></dd></div>

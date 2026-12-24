@@ -67,6 +67,7 @@ if ($method === 'POST') {
 
 $csrf = csrf_token();
 $rules = $refusal = null;
+$threats = mp_bd_incidents_config($slug, $raw) !== null;   // a switch of its own: without it there is no page of a threat
 if ($_GET !== []) {
     tenant_bind($tenantId);
     session_write_close();
@@ -78,7 +79,7 @@ if ($_GET !== []) {
         $refusal = isset(MP_BD_ACTION_REASONS[$read['reason'] ?? '']) ? MP_BD_ACTION_REASONS[$read['reason']] : 'Milepost could not read the exclusions from Bitdefender just now.';
     }
 }
-$model = ['rules' => $rules, 'refusal' => $refusal, 'names' => $names, 'admin' => $admin, 'csrf' => $csrf, 'now' => time(),
+$model = ['rules' => $rules, 'refusal' => $refusal, 'names' => $names, 'admin' => $admin, 'csrf' => $csrf, 'now' => time(), 'threats' => $threats,
     'open' => mp_bd_actions_unsettled(db(), MP_BD_EXCLUSION_KINDS)];
 if (isset($_GET['fragment'])) {
     security_headers();
@@ -94,7 +95,7 @@ layout_header('Excluded alerts', $user);
 ?>
 <link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
-  <p><a href="<?= e(mp_bd_workspace_url('threats')) ?>">← Threats</a></p>
+  <p><a href="<?= e(mp_bd_workspace_url($threats ? 'threats' : 'computers')) ?>">← <?= $threats ? 'Threats' : 'Protection' ?></a></p>
   <h1>Excluded alerts</h1>
   <p class="bd-subtitle">Alerts that Bitdefender no longer makes threats from.</p>
   <?php if ($notice !== null): ?><p class="bd-notice" role="<?= $notice['ok'] ? 'status' : 'alert' ?>"><?= e((string)$notice['text']) ?></p><?php endif; ?>
