@@ -65,20 +65,25 @@ function mp_bd_threat_computers(PDO $pdo, array $answers, int $clientId): array
  * The saved incidents of all clients, or of one, or of one computer of it. A client counts as answered only while its list
  * may still be shown; unknown says which clients did not and why. counts are before the search, matches after it.
  *
+ * since is null while every list shown is current. Otherwise it is the oldest time one of them stands for that may not be true
+ * any more, and then nothing here means "none". placed: whether the record of $agent is known, without which nothing can be
+ * said about it.
+ *
  * oldest, newest, expired, late, failed, covered and total are what mp_bd_saved_words() takes, counted in clients.
  *
  * @param array{state:string,q:string,page:int} $view what mp_bd_threats_query() returned
  * @param ?array $agent only the threats on this computer
  * @return array{rows:list<array{incident:array,client_id:int,client:string,agent:?array}>,counts:array{open:int,all:int},matches:int,page:int,pages:int,
  *   answered:int,total:int,covered:int,oldest:?int,newest:?int,expired:?int,late:int,failed:array<int,array>,unknown:array<string,list<int>>,
- *   cut:array<int,array{0:int,1:int}>,more:bool,agent:?array}
+ *   cut:array<int,array{0:int,1:int}>,more:bool,agent:?array,placed:bool,since:?int}
  */
 function mp_bd_threats(PDO $pdo, string $source, array $clients, int $clientId, array $view, ?array $agent = null, ?int $now = null): array
 {
     $answers = mp_bd_saved_read($pdo, $source, $clientId > 0 ? [$clientId] : null, ['incidents', 'computers'], $now);
-    $computers = mp_bd_threat_computers($pdo, array_filter($answers, static fn(array $answer): bool => ($answer['incidents']['payload']['items'] ?? []) !== []), $clientId);
+    $computers = mp_bd_threat_computers($pdo, array_filter($answers, static fn(array $answer): bool => $agent !== null || ($answer['incidents']['payload']['items'] ?? []) !== []), $clientId);
     $out = ['counts' => ['open' => 0, 'all' => 0], 'answered' => 0, 'total' => 0, 'covered' => 0, 'oldest' => null, 'newest' => null, 'expired' => null, 'late' => 0,
-        'failed' => [], 'unknown' => ['not_connected' => [], 'refused' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'more' => false, 'agent' => $agent];
+        'failed' => [], 'unknown' => ['not_connected' => [], 'refused' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'more' => false, 'agent' => $agent,
+        'placed' => $agent === null || in_array((int)$agent['id'], array_map('intval', array_column($computers[$clientId] ?? [], 'id')), true), 'since' => null];
     $rows = [];
     foreach ($clients as $client) {
         $id = (int)$client['id'];
@@ -105,10 +110,15 @@ function mp_bd_threats(PDO $pdo, string $source, array $clients, int $clientId, 
         $out['oldest'] = min($out['oldest'] ?? PHP_INT_MAX, $answer['checked_at']);
         $out['newest'] = max($out['newest'] ?? 0, $answer['checked_at']);
         if ($answer['level'] === 'late') $out['late']++;
+        // Whose threats these are comes from the list of computers, so for one computer that one counts as well.
+        foreach ([$answer, ...($agent !== null && $out['placed'] ? [$answers[$id]['computers']] : [])] as $one) {
+            $since = mp_bd_saved_since($one);
+            if ($since !== null) $out['since'] = min($out['since'] ?? PHP_INT_MAX, $since);
+        }
         $items = $answer['payload']['items'];
-        $listed = count(array_filter($items, static fn(array $item): bool => in_array($item['status'], ['open', 'in_progress'], true)));
-        if ($answer['payload']['open_total'] > $listed) $out['cut'][$id] = [$answer['payload']['open_total'], $listed];
-        if ($answer['payload']['total'] - $answer['payload']['open_total'] > count($items) - $listed) $out['more'] = true;
+        $cut = mp_bd_incidents_cut($answer['payload']);
+        if ($cut !== null) $out['cut'][$id] = $cut;
+        if ($answer['payload']['total'] - count($items) > ($cut === null ? 0 : $cut[0] - $cut[1])) $out['more'] = true;   // the closed ones that are missing
         foreach ($items as $incident) {
             $linked = $computers[$id][$incident['computer']['endpoint_ref'] ?? ''] ?? null;
             if ($agent !== null && (int)($linked['id'] ?? 0) !== (int)$agent['id']) continue;
@@ -178,17 +188,34 @@ function mp_bd_threats_render_unknown(array $unknown, int $clientId, array $clie
     echo "</div>\n";
 }
 
+/** Why the list is empty. "None" is said only of lists that are whole and current. */
+function mp_bd_threats_nothing(array $list, array $view, int $clientId, int $now): string
+{
+    $none = $view['state'] === '' ? 'No open threats' : 'No threats';
+    return match (true) {
+        $list['cut'] !== [] => 'Nothing found among the threats listed here. Bitdefender has more open threats than are listed.',
+        $view['state'] === 'all' && $list['more'], $view['q'] !== '' && $list['since'] !== null => 'Nothing found among the threats listed here.',
+        $view['q'] !== '' => 'No threats match your search.',
+        $list['since'] !== null => $clientId > 0 ? "$none at the last check that worked, " . mp_bd_saved_when($list['since'], $now) . '.'
+            : "$none in the lists shown here. Not every list is up to date.",
+        $list['agent'] !== null => "$none are listed for this computer.",
+        array_filter($list['unknown']) !== [] => "$none at the clients that could be read.",
+        default => "$none.",
+    };
+}
+
 /** Everything on the Threats tab that a newer answer can change. */
 function mp_bd_threats_render_results(array $list, array $view, int $clientId, array $clientNames, int $now): void
 {
     $agentId = (int)($list['agent']['id'] ?? 0);
     $to = static fn(array $change): string => e(mp_bd_threats_url($clientId, $change + ['page' => 1] + $view, $agentId) . '#bd-saved-title');
-    $partly = array_filter($list['unknown']) !== [];
     ?>
 <div data-bd-saved-results>
 <?php mp_bd_saved_render_words(mp_bd_saved_words($list, $clientId, $clientNames, $now)); ?>
 <?php mp_bd_threats_render_unknown($list['unknown'], $clientId, $clientNames); ?>
-    <?php if ($list['answered'] > 0): ?>
+    <?php if ($list['answered'] > 0 && !$list['placed']): ?>
+      <p class="bd-notice">Milepost doesn&#039;t know which Bitdefender record belongs to <?= e((string)($list['agent']['display_name'] ?: $list['agent']['hostname'])) ?>, so it can&#039;t say which threats are on it. <a href="<?= e(mp_bd_threats_url($clientId)) ?>#bd-saved-title">Show all threats of this client</a></p>
+    <?php elseif ($list['answered'] > 0): ?>
     <?php foreach ($list['cut'] as $id => [$open, $here]): ?>
       <p class="bd-notice"><?= $clientId > 0 ? '' : e((string)($clientNames[$id] ?? 'A client') . ': ') ?>Bitdefender has <?= (int)$open ?> open threats. The <?= (int)$here ?> that changed last are here.</p>
     <?php endforeach; ?>
@@ -212,10 +239,7 @@ function mp_bd_threats_render_results(array $list, array $view, int $clientId, a
     </div>
     <?php if ($view['state'] === 'all' && $list['more']): ?><p class="bd-help">Bitdefender has more closed ones than are listed here. Of each client, this list has the open ones and the 100 that changed last.</p><?php endif; ?>
     <?php if ($list['rows'] === []): ?>
-      <p class="bd-empty" data-bd-computer-count><?= match (true) {
-          $view['q'] !== '' => 'No threats match your search. <a href="' . $to(['q' => '']) . '">Clear the search</a>',
-          default => ($view['state'] === '' ? 'No open threats' : 'No threats') . ($agentId > 0 ? ' are listed for this computer.' : ($partly ? ' at the clients that could be read.' : '.')),
-      } ?></p>
+      <p class="bd-empty" data-bd-computer-count><?= e(mp_bd_threats_nothing($list, $view, $clientId, $now)) ?><?php if ($view['q'] !== ''): ?> <a href="<?= $to(['q' => '']) ?>">Clear the search</a><?php endif; ?></p>
     <?php else: ?>
     <p class="bd-help" data-bd-computer-count><?= (int)$list['matches'] ?><?= $view['state'] === '' ? ' open' : '' ?> <?= $list['matches'] === 1 ? 'threat' : 'threats' ?><?php if ($view['q'] !== ''): ?> found. <a href="<?= $to(['q' => '']) ?>">Clear the search</a><?php endif; ?></p>
     <div class="bd-table-scroll bd-computer-directory bd-threats"><table><caption class="sr-only">Threats, the open and the worst first</caption><thead><tr><th scope="col">Severity</th><th scope="col">Threat</th><?php if ($clientId === 0): ?><th scope="col">Client</th><?php endif; ?><th scope="col">Computer</th><th scope="col">Blocked</th><th scope="col">Status</th><th scope="col">Last change</th></tr></thead><tbody>

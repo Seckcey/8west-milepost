@@ -151,6 +151,13 @@ function mp_bd_incident_read(string $slug, string $customer, string $ref, array 
         && mp_bd_incident_details_valid($read['data']) ? $read : ['ok' => false, 'error' => 'invalid_response'];
 }
 
+/** [open at Bitdefender, of these in the list] when a client's list does not hold every open one, else null. */
+function mp_bd_incidents_cut(array $list): ?array
+{
+    $listed = count(array_filter($list['items'], static fn(array $item): bool => in_array($item['status'], ['open', 'in_progress'], true)));
+    return $list['open_total'] > $listed ? [$list['open_total'], $listed] : null;
+}
+
 /** Whether someone still has to look at it. One whose status is not known counts as open: nobody said it is done. */
 function mp_bd_incident_is_open(array $incident): bool
 {

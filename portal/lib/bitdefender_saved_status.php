@@ -143,6 +143,12 @@ function mp_bd_saved_read(PDO $pdo, string $source, ?array $clientIds, array $ki
     return $out;
 }
 
+/** The time an answer stands for when it may not be true any more: it is late, or the last check failed. Null while it is current. */
+function mp_bd_saved_since(array $answer): ?int
+{
+    return $answer['level'] === 'late' || $answer['failed_at'] !== null ? $answer['checked_at'] : null;
+}
+
 /** Runs $work in its own short transaction. Bitdefender is never asked inside one. */
 function mp_bd_saved_transaction(PDO $pdo, callable $work): mixed
 {

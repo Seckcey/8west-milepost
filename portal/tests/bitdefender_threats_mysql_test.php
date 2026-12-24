@@ -156,18 +156,31 @@ $g->over = ['open_total' => 412, 'total' => 900];
 $refresh(3);
 $g->over = [];
 $cut = $list(3, ['page' => 3]);
+$sought = $list(3, ['q' => 'nothing like this']);
 ft_same([3, 3, 20, 120, [3 => [412, 120]], true], [$cut['page'], $cut['pages'], count($cut['rows']), $cut['matches'], $cut['cut'], $cut['more']], 'pages of 50, and a list that was cut says so');
 ft_same(3, $list(3, ['page' => 9])['page'], 'a page that does not exist is the last one');
 
 /* ── What is not known is never "none" ── */
-$drawn = static function (array $list, int $client): string {
+$drawn = static function (array $list, int $client, string $search = '', ?int $now = null): string {
     ob_start();
-    mp_bd_threats_render_results($list, ['state' => '', 'q' => '', 'page' => 1], $client, [1 => 'Acme', 3 => 'Birch', 4 => 'Cedar'], time());
+    mp_bd_threats_render_results($list, ['state' => '', 'q' => $search, 'page' => 1], $client, [1 => 'Acme', 3 => 'Birch', 4 => 'Cedar'], $now ?? time());
     return (string)ob_get_clean();
 };
 $g->incidents[3] = [];
 $refresh(3);
+ft_check(str_contains($drawn($sought, 3, 'nothing like this'), 'Nothing found among the threats listed here. Bitdefender has more open threats than are listed.'), 'a search in a list that was cut');
 ft_check(str_contains($drawn($list(3), 3), 'No open threats.'), 'a client that answered with none');
+$html = $drawn($list(3, now: time() + 7200), 3, now: time() + 7200);
+ft_check(str_contains($html, 'No open threats at the last check that worked, 2 hours ago (') && !str_contains($html, 'No open threats.') && str_contains($html, 'This check is older than usual.'), 'two hours later that is no longer known');
+$g->fail = ['incidents' => [409, 'busy']];
+$refresh(3);
+$html = $drawn($list(3), 3);
+ft_check(str_contains($html, 'No open threats at the last check that worked, less than a minute ago (') && !str_contains($html, 'No open threats.') && str_contains($html, 'Bitdefender was busy'), 'nor after a check that failed');
+$some = $list();
+ft_same([true, [3]], [$some['since'] !== null, array_keys($some['failed'])], 'nor among all clients');
+$g->fail = [];
+$refresh(3);
+ft_same(null, $list()['since'], 'until it works again');
 ft_same([[4], false], [$list(4)['unknown']['not_connected'], str_contains($drawn($list(4), 4), 'No open threats')], 'a client that is not connected');
 $g->fail = ['incidents' => [409, 'incidents_refused']];
 $refresh(3);
@@ -204,4 +217,37 @@ foreach ([['awaiting_enrollment', 'confirmed'], ['succeeded', 'high']] as $proof
     $installation->execute($proof);
     ft_same([14, 1, 0, [108], []], $whose(), 'until it is proven: ' . implode(', ', $proof));
 }
+
+/* ── A computer whose record is not known ── */
+$desk = static fn(int $id): array => ['id' => $id, 'display_name' => "Desk $id", 'hostname' => ''];
+ft_same([true, false], [$list(1, [], $desk(14))['placed'], $list(1, [], $desk(15))['placed']], 'only a proven record says whose threats these are');
+$html = $drawn($list(1, [], $desk(15)), 1);
+ft_check(str_contains($html, 'which Bitdefender record belongs to Desk 15') && !str_contains($html, 'No open threats'), 'the page says that it does not know');
+$g->incidents[1] = [];
+$refresh(1);
+ft_same([true, false], [$list(1, [], $desk(14))['placed'], $list(1, [], $desk(15))['placed']], 'also when the client has no threats at all');
+ft_check(str_contains($drawn($list(1, [], $desk(14)), 1), 'No open threats are listed for this computer.'), 'a computer that is known and has none');
+$g->incidents[1] = [bd_test_incident(108, $on(14)), bd_test_incident(109, $on(14))];
+$g->over = ['open_total' => 412, 'total' => 900];
+$refresh(1);
+$g->over = [];
+
+/* ── The count says how good it is ── */
+$beside = static function (?int $now = null) use ($pdo, $source, $clients): array {
+    foreach (mp_bd_saved_computers($pdo, $source, $clients, 1, true, [], $now, true)['rows'] as $row) if ($row['agent']['id'] == 14) return [$row['threats'], $row['threats_more'], $row['threats_at']];
+};
+$checked = $read(1)['checked_at'];
+ft_same([2, true, null], $beside(), 'a list that was cut holds at least these');
+$refresh(1);
+ft_same([2, false, null], $beside(), 'a whole and current one needs no words');
+$checked = $read(1)['checked_at'];
+ft_same([2, false, $checked], $beside(time() + 7200), 'an old one has its time');
+$g->fail = ['incidents' => [409, 'busy']];
+$refresh(1);
+ft_same([2, false, $checked], $beside(), 'and so has one whose last check failed');
+$g->fail = [];
+$refresh(1);
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='computers' AND scope_id=1");
+ft_same([false, []], [$list(1, [], $desk(14))['placed'], $list(1, [], $desk(14))['rows']], 'without the client\'s computers nobody can say whose they are');
+ft_same([108, 109], $numbers($list(1)), 'and the client\'s own list still has them');
 echo "PASS bitdefender threats\n";

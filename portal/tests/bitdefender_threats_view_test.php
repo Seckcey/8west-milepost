@@ -35,7 +35,7 @@ $list = ['rows' => [$row(bd_test_incident(123, ['score' => 88, 'action' => 'part
         $row(bd_test_incident(124, ['name' => $hostile, 'attack_types' => ["Type <i>$hostile"], 'score' => 51, 'computer' => ['endpoint_ref' => 'ep_' . str_repeat('a', 32), 'name' => $hostile]])),
         $row(bd_test_extended(125, ['name' => '', 'attack_types' => [], 'score' => null]))],
     'counts' => ['open' => 3, 'all' => 9], 'matches' => 3, 'page' => 1, 'pages' => 1, 'answered' => 1, 'total' => 1, 'covered' => 1, 'oldest' => $now - 360, 'newest' => $now - 360, 'expired' => null,
-    'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'refused' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'more' => false, 'agent' => null];
+    'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'refused' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'more' => false, 'agent' => null, 'placed' => true, 'since' => null];
 $names = [21 => 'Dune & Co', 22 => 'Harbor <b>', 23 => 'Alder', 24 => 'Bay', 25 => 'Cove', 26 => 'Dock', 27 => 'Echo'];
 $draw = static function (array $change = [], array $view = [], int $client = 21) use ($list, $names, $now): string {
     ob_start();
@@ -77,6 +77,28 @@ tv_check(str_contains($draw(['cut' => [21 => [412, 300]]]), 'Bitdefender has 412
     && str_contains($draw(['cut' => [21 => [412, 300]]], client: 0), 'Dune &amp; Co: Bitdefender has 412 open threats. The 300 that changed last are here.'), 'a list that was cut says so');
 tv_check(str_contains($draw(['more' => true], ['state' => 'all']), 'Bitdefender has more closed ones') && !str_contains($draw(['more' => true]), 'more closed ones'), 'so does the list of all');
 tv_check(str_contains($draw($none, ['q' => $hostile]), 'No threats match your search.') && str_contains($draw($none, ['q' => $hostile]), 'value="' . $safe . '"'), 'a search without a result');
+foreach ([['cut' => [21 => [412, 300]]], ['cut' => [21 => [412, 300]], 'since' => $now - 7200]] as $change) {
+    foreach ([['q' => 'pc'], ['q' => 'pc', 'state' => 'all'], []] as $view) {
+        $html = $draw($change + $none, $view);
+        tv_check(str_contains($html, 'Nothing found among the threats listed here. Bitdefender has more open threats than are listed.') && !str_contains($html, 'No threats') && !str_contains($html, 'No open threats'), 'nothing in a list that was cut is not "none"');
+    }
+}
+tv_check(str_contains($draw(['cut' => [21 => [412, 300]], 'agent' => $linked] + $none), 'Bitdefender has more open threats than are listed.'), 'nor is it for one computer');
+$html = $draw(['more' => true] + $none, ['state' => 'all']);
+tv_check(str_contains($html, 'Nothing found among the threats listed here.') && !str_contains($html, 'No threats') && !str_contains($html, 'more open threats than'), 'closed ones that are not here');
+$html = $draw(['since' => $now - 7200] + $none);
+tv_check(str_contains($html, 'No open threats at the last check that worked, 2 hours ago (12:31 UTC).') && !str_contains($html, 'No open threats.'), 'one client that answered with none, but not lately');
+tv_check(str_contains($draw(['since' => $now - 7200] + $none, ['state' => 'all']), 'No threats at the last check that worked, 2 hours ago (12:31 UTC).'), 'the same for all of its threats');
+$html = $draw(['since' => $now - 7200] + $none, client: 0);
+tv_check(str_contains($html, 'No open threats in the lists shown here. Not every list is up to date.') && !str_contains($html, 'No open threats.'), 'all clients, and one of them did not answer lately');
+$html = $draw(['since' => $now - 7200] + $none, ['q' => 'pc']);
+tv_check(str_contains($html, 'Nothing found among the threats listed here.') && str_contains($html, 'Clear the search') && !str_contains($html, 'No threats match'), 'a search in an older list');
+
+/* ── One computer ── */
+$html = $draw(['agent' => $linked, 'placed' => false] + $none);
+tv_check(str_contains($html, 'Milepost doesn&#039;t know which Bitdefender record belongs to Front &lt;desk&gt;, so it can&#039;t say which threats are on it.')
+    && str_contains($html, '<a href="bitdefender.php?tab=threats&amp;client_id=21#bd-saved-title">Show all threats of this client</a>'), 'a computer whose record is not known');
+tv_check(!str_contains($html, 'data-bd-computer-count') && !str_contains($html, '<small>0</small>') && !str_contains($html, 'No open threats') && !str_contains($html, 'bd-computer-tools'), 'gets no list and no zero');
 $html = $draw(['agent' => $linked]);
 tv_check(str_contains($html, 'Only threats on <strong>Front &lt;desk&gt;</strong>.') && str_contains($html, 'href="bitdefender.php?tab=threats&amp;client_id=21#bd-saved-title">Show all of this client</a>') && str_contains($html, 'agent_id=5&amp;state=all'), 'one computer\'s threats stay that computer\'s');
 $html = $draw(['pages' => 3, 'page' => 2, 'matches' => 120], ['page' => 2]);

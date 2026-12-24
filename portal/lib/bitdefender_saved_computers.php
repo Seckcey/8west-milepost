@@ -148,7 +148,8 @@ function mp_bd_saved_report(?array $client, ?array $answer, bool $customersOn, ?
  *   oldest:?int,newest:?int,expired:?int,late:int,failed:array<int,array{at:int,code:string,shown:bool}>,unlinked:?list<array>,reported:?int,active_licenses:?int,
  *   report:?string,account:?array,chosen:?array{agent:array,state:array}}
  *
- * With $threats a row also has threats: how many open ones the saved list has on that computer.
+ * With $threats a row also has threats: how many open ones the saved list has on that computer. threats_more: Bitdefender
+ * has more than the list holds. threats_at: the time of the list when it is not current.
  */
 function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $clientId, bool $customersOn, array $view = [], ?int $now = null, bool $threats = false): array
 {
@@ -218,7 +219,9 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
             if ($check['level'] === 'late') $result['late']++;
         }
         $incidents = $answers[$id]['incidents'] ?? null;
-        $open = !mp_bd_saved_usable($incidents) || $incidents['state'] !== 'ok' ? []
+        if (!mp_bd_saved_usable($incidents) || $incidents['state'] !== 'ok') $incidents = null;
+        $about = ['threats_more' => $incidents !== null && mp_bd_incidents_cut($incidents['payload']) !== null, 'threats_at' => $incidents === null ? null : mp_bd_saved_since($incidents)];
+        $open = $incidents === null ? []
             : array_count_values(array_column(array_column(array_filter($incidents['payload']['items'], 'mp_bd_incident_is_open'), 'computer'), 'endpoint_ref'));
         $threatened = [];
         if ($report['state'] === 'ok' && $open !== []) {
@@ -247,7 +250,7 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
             if ($noAv) $result['no_av']++;
             $name = (string)($row['display_name'] ?: $row['hostname']);
             if ($agent === ($view['agent'] ?? 0)) $result['chosen'] = ['agent' => $row, 'state' => $state];
-            $rows[] = ['agent' => $row, 'state' => $state, 'status' => $status, 'no_av' => $noAv, 'threats' => $threatened[$agent] ?? 0, 'client' => (string)($client['name'] ?? 'Unassigned'), 'name' => $name,
+            $rows[] = ['agent' => $row, 'state' => $state, 'status' => $status, 'no_av' => $noAv, 'threats' => $threatened[$agent] ?? 0] + $about + ['client' => (string)($client['name'] ?? 'Unassigned'), 'name' => $name,
                 'sort' => [$order[$status['key']], !$noAv, mb_strtolower($name), $agent]];
         }
         if ($clientId > 0 && $report['state'] === 'ok') {

@@ -268,7 +268,9 @@ ft_check(str_contains($html, 'href="bitdefender.php?tab=threats&amp;client_id=1&
 $html = $send(3, "$threats&agent_id=11")[1];
 ft_check(str_contains($html, 'Only threats on <strong>PC-11</strong>.') && str_contains($html, 'Bad &lt;script&gt;') && !str_contains($html, 'id="client-installation"'), 'one computer\'s threats');
 ft_check(str_contains($html, 'data-mp-palette-open'), 'are an ordinary page: ' . substr($html, 0, 200));
-ft_check(str_contains($send(3, "$threats&agent_id=10")[1], 'No open threats are listed for this computer.'), 'another computer has none');
+$html = $send(3, "$threats&agent_id=10")[1];
+ft_check(str_contains($html, 'Milepost doesn&#039;t know which Bitdefender record belongs to PC-10, so it can&#039;t say which threats are on it.') && !str_contains($html, 'No open threats')
+    && !str_contains($html, 'Bad &lt;script') && str_contains($html, '>Show all threats of this client</a>'), 'of another computer nobody knows the record, so nothing is said about it');
 foreach (["$threats&agent_id=30", "$threats&agent_id=12", "$threats&state=look", 'bitdefender.php?tab=threats&agent_id=11', 'bitdefender.php?tab=threats&client_id=2'] as $bad) ft_same(404, $send(1, $bad)[0], $bad);
 ft_same(403, $send(1, $threats, ['csrf' => $csrf])[0], 'nothing can be sent to it');
 [$status, $html, $headers] = $send(3, $threat);
