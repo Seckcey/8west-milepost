@@ -679,8 +679,8 @@ function mp_cbp_allocation_status(string $state, bool $own): string
 /**
  * One signed POST to the ACKed Gateway allocation route with the intent's ORIGINAL key. Lost,
  * 202 or unreadable outcomes are 'unknown' and are later retried with the SAME key and facts.
- * 'provider': the installation itself was refused, not the benefit.
- * @return array{status:string,allocation:?array,provider?:bool}
+ * 'refusal' says what was refused: the 'benefit', this installation's 'start', or an 'earlier' request of the same computer.
+ * @return array{status:string,allocation:?array,refusal?:string}
  */
 function mp_cbp_gateway_allocate(array $config, array $intent, ?callable $transport = null): array
 {
@@ -703,10 +703,11 @@ function mp_cbp_gateway_allocate(array $config, array $intent, ?callable $transp
     $allocation = mp_cbp_allocation_view($data, $intent);
     if ($status === 200 && $allocation !== null) {
         $own = $allocation['canonical_allocation_request_key'] === $intent['allocation_request_key'];
-        return ['status' => mp_cbp_allocation_status($allocation['state'], $own), 'allocation' => $allocation, 'provider' => $allocation['state'] === 'rejected'];
+        return ['status' => mp_cbp_allocation_status($allocation['state'], $own), 'allocation' => $allocation,
+            'refusal' => $own && $allocation['state'] === 'rejected' ? 'start' : 'earlier'];
     }
     return match ($status) {
-        400, 403, 404, 422 => ['status' => 'refused', 'allocation' => $allocation, 'provider' => $status === 422],
+        400, 403, 404, 422 => ['status' => 'refused', 'allocation' => $allocation, 'refusal' => $status === 422 ? 'start' : 'benefit'],
         409 => ['status' => 'conflict', 'allocation' => null],
         default => ['status' => 'unknown', 'allocation' => $allocation],
     };
@@ -766,14 +767,16 @@ function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $use
         'active' => ['ok', 'This computer already has its protection allocation. No second job was created.', $intent['intent_id'], 'not_needed'],
         'shared' => ['ok', 'This computer already uses its household protection allocation. No second job or seat was created.', $intent['intent_id'], 'not_needed'],
         'refused' => ['err', match (true) {
-            !($result['provider'] ?? false) => 'The customer benefit does not currently allow protection for this computer. Nothing was sent to it.',
+            $result['refusal'] === 'earlier' => 'An earlier request for this computer has ended, and nothing was sent for this one. Review the installation again.',
+            $result['refusal'] === 'benefit' => 'The customer benefit does not currently allow protection for this computer. Nothing was sent to it.',
             // Closed by the Gateway's read-back after a lost answer (mp_cbp_bridge_read): Bitdefender refused nothing.
             (mp_cprp_intent($pdo, (string)$intent['intent_id'])['disposition'] ?? null) === 'start_closed'
                 => 'This request was not started in time, so it is closed. Nothing was sent to this computer. Review the installation again.',
-            default => 'This client\'s plan or package at Bitdefender does not fit the included protection. Nothing was sent to this computer. An admin checks it in Client setup. Then review the installation again.',
+            default => 'The installation was refused before it started. Nothing was sent to this computer. An admin checks this client\'s plan and package in Client setup. Then review the installation again.',
         }, $intent['intent_id']],
         'conflict' => ['err', 'This computer or request conflicts with an existing protection allocation. Nothing new was started.', $intent['intent_id']],
-        default => ['err', 'The protection outcome is not known yet. Refresh later: Milepost reads back this same request and will not start a second one.', $intent['intent_id']],
+        // bd_worker_confirm_included repeats this request once its review is over: 15 minutes at most, and the next run of the job.
+        default => ['err', 'It is not known yet whether this installation was started. Milepost asks again by itself within about 20 minutes, and starts nothing twice. Review the installation again after that.', $intent['intent_id']],
     };
 }
 

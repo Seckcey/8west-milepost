@@ -211,11 +211,16 @@ install_check($inOrder($html, 'This replacement was withdrawn by a newer one. No
     'withdrawn: it can be recorded again, and not installed');
 $html = $page(model: ['installationReplacement' => ['candidates' => [['agent_id' => 14, 'name' => 'Other desk']]] + $named(['state' => 'withdrawn'])['installationReplacement']]);
 install_check(str_contains($html, 'Record replacement</button>') && !str_contains($html, 'record it again'), 'its old computer is being replaced elsewhere: only another one can be chosen');
-foreach (['proposed', 'withdrawn'] as $state) {
+// Its installation failed for certain. The page says so instead of offering to finish it.
+$html = $page(model: $named(['state' => 'failed']));
+install_check($inOrder($html, 'The installation on &lt;b&gt;Desk&lt;/b&gt; failed or was canceled, so the included protection has not moved. You can record the replacement again.', 'Old computer: <strong>Old &lt;desk&gt;</strong>', 'Record replacement</button>')
+    && bd_test_button_confirms($html, 'replacement_propose', 'Record replacement') && !str_contains($html, 'replacement_finalize') && !str_contains($html, 'replacement_install'),
+    'failed: it can be recorded again, and neither finished nor installed');
+foreach (['proposed', 'withdrawn', 'failed'] as $state) {
     foreach (['no review' => ['installationReview' => null], 'no computer to replace' => ['installationReplacement' => ['candidates' => []] + $named(['state' => $state])['installationReplacement']],
         'switched off' => ['installationReplacement' => ['enabled' => false] + $named(['state' => $state])['installationReplacement']]] as $without => $model) {
         $html = $page(model: $model + $named(['state' => $state]));
-        install_check(!str_contains($html, 'replacement_propose') && !str_contains($html, 'record it again'), "$state, $without: no form that can only be refused");
+        install_check(!str_contains($html, 'replacement_propose') && !str_contains($html, 'record it again') && !str_contains($html, 'You can record'), "$state, $without: no form that can only be refused");
     }
 }
 install_check(!str_contains($page(model: $recorded), 'Old computer:'), 'nothing about an old computer that is not known any more');
@@ -228,7 +233,7 @@ install_check($primary($html) === ['Install replacement on <b>Desk</b>'] && str_
 $finish = $page(model: $named(['state' => 'job_created']));
 install_check($inOrder($finish, 'This moves the client\'s included protection from Old &lt;desk&gt; to &lt;b&gt;Desk&lt;/b&gt;. Milepost checks first that &lt;b&gt;Desk&lt;/b&gt; is protected.', 'Finish replacement</button>', 'value="install_computer"')
     && $primary($finish) === ['Finish replacement'], 'the same for one to finish, which says what it does');
-foreach (['completed', 'withdrawn'] as $state) {
+foreach (['completed', 'withdrawn', 'failed'] as $state) {
     $html = $page(model: $named(['state' => $state]));
     install_check($inOrder($html, 'value="install_computer"', 'id="client-replacement"') && $primary($html) === ['Install on <b>Desk</b>'], "$state: the ordinary installation comes first");
 }

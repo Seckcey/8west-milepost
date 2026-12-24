@@ -435,7 +435,7 @@ foreach ([20 => ['active', 'This computer already has its protection allocation.
     }
     $passed("the list tells the truth about an allocation that is $outcome");
 }
-// The client's plan at Bitdefender does not fit. The same form again (the back button) gets the stored refusal, which starts nothing either.
+// Refused before its start. The same form again (the back button) gets the stored refusal, which starts nothing either.
 $request(28);
 [$route, $form, $cookie] = $reviewed(28);
 $jobs = $counts()[1];
@@ -444,8 +444,8 @@ foreach (['refused', 'refused before'] as $outcome) {
     [$status, , $headers] = ft_test_request($route, 'POST', http_build_query($form), ['Content-Type: application/x-www-form-urlencoded', ...$cookie]);
     ft_same([303, bd_customer_install_url(1, 28), $jobs], [$status, $headers['location'] ?? '', $counts()[1]], "$outcome goes back to the computer");
     $html = ft_test_request(explode('#', bd_customer_install_url(1, 28))[0], 'GET', null, $cookie)[1];
-    ft_check(str_contains($html, 'plan or package at Bitdefender does not fit the included protection. Nothing was sent to this computer.')
-        && !str_contains($html, 'Installation started'), "$outcome says what is wrong and starts nothing");
+    ft_check(str_contains($html, 'The installation was refused before it started. Nothing was sent to this computer. An admin checks this client&#039;s plan and package in Client setup.')
+        && !str_contains($html, 'Installation started'), "$outcome says what to do and starts nothing");
 }
 $list = ft_test_request(mp_bd_workspace_url('computers', 1), 'GET', null, $cookie);
 ft_check($list[0] === 200 && str_contains($list[1], 'Sample-28') && !str_contains($list[1], 'Installation started on Sample-28'), 'the list of the client is as before');

@@ -2,7 +2,8 @@
 /**
  * Check existing installation receipts. Independently process queued company and package creation
  * for a current tenant administrator, and have the Security Gateway confirm included protection
- * that was installed. The installed five-minute cron drives all three phases.
+ * that was installed and settle requests for it whose outcome stayed open. The installed five-minute
+ * cron drives all three phases.
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }

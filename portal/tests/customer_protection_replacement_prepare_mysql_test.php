@@ -437,21 +437,82 @@ $p->exec("UPDATE jobs SET status='error',exit_code=1,output='outcome=link_unavai
 bd_deploy_recover_from_job($p,bd_deploy_by_id($p,(int)$deploymentD['id']));
 $endedD=bd_deploy_by_id($p,(int)$deploymentD['id']);
 check($endedD['state']==='failed' && $endedD['link_delivered_at']===null,'no link left Milepost and the agent\'s later result changes nothing: '.$endedD['state_reason']);
+// That installation is over for certain. D's page says so, and the same replacement is recorded there again and installed.
+$failedText=static fn(array $agent):string=>e('The installation on '.($agent['display_name']?:$agent['hostname']).' failed or was canceled, so the included protection has not moved.');
+$seen=$reviewPage($agentD,1,str_repeat('b',48));
+check(str_contains($seen,$failedText($agentD).' You can record the replacement again.') && bd_test_form($seen,'replacement_finalize')===null
+    && bd_test_button_confirms($seen,'replacement_propose','Record replacement') && str_contains($seen,'<option value="'.$agentB['id'].'">'),'the page of the new computer says that it failed and offers to record it again');
+$failedD=$stepD;
+[$level,$message]=$propose($agentD,(string)$agentB['id']);
+$stepD=$latestStep($agentD);
+check($level==='ok' && $stepD['step_id']!==$failedD['step_id'] && mp_cprp_state(mp_cprp_events($p,$failedD['step_id']))==='withdrawn'
+    && mp_cprp_head($p,(string)$rootA['protection_resource_id'])['pending_step_id']===$stepD['step_id'],'a newer record withdraws the one whose installation failed: '.$message);
+$gw['calls']=[];
+[$level,$message]=mp_cprp_handle_finalize($p,$agentD,['id'=>1],$failedD['step_id'],$transport);
+check([$level,$message,$gw['calls']]===['err',mp_cprp_reason_text('replacement_not_pending'),[]],'which can never be finished, and nobody is asked');
+[$level,$message]=mp_cprp_handle_install($p,$agentD,['id'=>1],$stepD['step_id'],$transport);
+check($level==='ok' && $jobs($agentD)===2,'the same computer gets its second installation: '.$message);
 $agentE=$device();
-[$level]=$propose($agentE,(string)$agentB['id']);
-check($level==='err' && $jobs($agentE)===0 && $latestStep($agentE)===false,'a pending step with its job blocks any other proposal');
+[$level,$message]=$propose($agentE,(string)$agentB['id']);
+check([$level,$message]===['err',mp_cprp_reason_text('replacement_pending')] && $jobs($agentE)===0 && $latestStep($agentE)===false,'a pending step whose installation is on its way blocks any other proposal');
+/** The computer fetches its installation, as it does through bd_install.php. */
+$fetches=static function(array $agent)use($p,$linkTransport):string {
+    $deployment=bd_deploy_latest_for_agent($p,(int)$agent['id']);
+    $job=$p->query('SELECT * FROM jobs WHERE id='.(int)$deployment['job_id'])->fetch(PDO::FETCH_ASSOC);
+    $p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".(int)$job['id']);
+    $key=$p->query('SELECT * FROM agents WHERE id='.(int)$agent['id'])->fetch(PDO::FETCH_ASSOC);
+    return bd_link_exchange($p,$key,(int)$job['id'],$deployment,json_decode($job['payload'],true)['ticket'],$GLOBALS['CONFIG']['security_gateway'],$linkTransport);
+};
+/** Its result, and what became of the installation. */
+$reports=static function(array $agent,string $outcome)use($p):array {
+    $deployment=bd_deploy_latest_for_agent($p,(int)$agent['id']);
+    $p->exec("UPDATE jobs SET status='error',exit_code=1,output='outcome=$outcome' WHERE id=".(int)$deployment['job_id']);
+    bd_deploy_recover_from_job($p,bd_deploy_by_id($p,(int)$deployment['id']));
+    return array_intersect_key(bd_deploy_by_id($p,(int)$deployment['id']),['state'=>1,'state_reason'=>1]);
+};
+$linkDelay=0;
+check($fetches($agentD)==='https://download.example.test/replacement','and fetches it');
 // The begun step D is finished and read back with replacement admission off: OFF stops only NEW effects.
-$link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentD),$transport);
-$p->beginTransaction();mp_cprp_link_recheck($p,$link);$p->commit();
 $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false;
 [$level]=mp_cprp_handle_finalize($p,$agentD,['id'=>1],$stepD['step_id'],$transport);
 $head=mp_cprp_head($p,(string)$rootA['protection_resource_id']);
-check($level==='ok' && $head['current_intent_id']===$intentOf($agentD)['intent_id'] && $head['root_intent_id']===$rootA['intent_id'] && (int)$head['head_revision']===5,
+check($level==='ok' && $head['current_intent_id']===$intentOf($agentD)['intent_id'] && $head['root_intent_id']===$rootA['intent_id'] && (int)$head['head_revision']===6,
     'the unit moved B → D with replacement admission off; the root and every revision are retained');
 $v2=mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request(json_encode(['version'=>1,'action'=>'replacement-read-v2','tenant_key'=>'8west','customer_id'=>$customer,
     'allocation_request_key'=>$rootA['allocation_request_key'],'relationship_ref'=>$stepB['step_id']],JSON_UNESCAPED_SLASHES)),time(),false);
 $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=true;
 check($v2['step']['state']==='completed' && $v2['completion']['allocation_id']===$successorB,'the completed first step still reads back by the root key, replacement admission off');
+$agentE=$device();
+[$level,$message]=$propose($agentE,(string)$agentD['id']);
+check($level==='ok' && $latestStep($agentE)['from_intent_id']===$stepD['new_intent_id'],'the computer that needed two installations can be replaced itself one day: '.$message);
+
+// 8b. The other way: the link is refused, the installation fails, and the protection moves to another computer instead.
+[$agentX,$rootX]=$originalUnit();$agentY=$device();$gw['commit']=null;
+$installs=static fn(array $agent):array=>mp_cprp_handle_install($p,$agent,['id'=>1],$latestStep($agent)['step_id'],$transport);
+$offers=static fn(array $agent):bool=>in_array((int)$agentX['id'],array_column(mp_cprp_view($p,$agent,$benefitCustomer,1,[$package])['candidates'],'agent_id'),true);
+check($propose($agentY,(string)$agentX['id'])[0]==='ok' && $installs($agentY)[0]==='ok','recorded and installed on Y');
+$agentZ=$device();
+$gw['prepare']=409;
+check(denied(fn()=>$fetches($agentY)) && [$offers($agentY),$offers($agentZ),$propose($agentZ,(string)$agentX['id'])[1],$propose($agentY,(string)$agentX['id'])[1]]
+    ===[false,false,mp_cprp_reason_text('replacement_pending'),mp_cprp_reason_text('replacement_started')],'its link is refused; until the installation is over, nothing else can be recorded');
+$gw['prepare']=200;
+check($reports($agentY,'link_unavailable')['state']==='failed' && $offers($agentY) && $offers($agentZ),'it is over, and the old computer can be chosen again on both');
+$stepY=$latestStep($agentY);
+check($propose($agentZ,(string)$agentX['id'])[0]==='ok' && mp_cprp_state(mp_cprp_events($p,$stepY['step_id']))==='withdrawn' && $installs($agentZ)[0]==='ok'
+    && $fetches($agentZ)==='https://download.example.test/replacement','the same protection is installed on Z');
+// The installer ran there. While nobody knows how it ended, that installation keeps the protection and its computer.
+check($reports($agentZ,'unknown_error')===['state'=>'pending_verification','state_reason'=>'unknown_error'] && !$offers($agentY)
+    && [$propose($agentY,(string)$agentX['id'])[1],$propose($agentZ,(string)$agentX['id'])[1]]===[mp_cprp_reason_text('replacement_pending'),mp_cprp_reason_text('replacement_started')]
+    && !str_contains($reviewPage($agentZ),$failedText($agentZ)) && bd_test_form($reviewPage($agentZ),'replacement_finalize')!==null,'an unclear end blocks as before');
+check($reports($agentZ,'installer_exit_nonzero')['state']==='failed' && $offers($agentZ) && str_contains($reviewPage($agentZ),$failedText($agentZ)),'the installer itself says that it failed: now it is over');
+$stepZ=$latestStep($agentZ);
+check($propose($agentY,(string)$agentX['id'])[0]==='ok' && mp_cprp_state(mp_cprp_events($p,$stepZ['step_id']))==='withdrawn' && $installs($agentY)[0]==='ok'
+    && $fetches($agentY)==='https://download.example.test/replacement','back to Y, with a second installation');
+$gw['calls']=[];
+[$level]=mp_cprp_handle_finalize($p,$agentZ,['id'=>1],$stepZ['step_id'],$transport);
+check($level==='err' && $gw['calls']===[],'the withdrawn one is never finished, although its link was delivered');
+[$level,$message]=mp_cprp_handle_finalize($p,$agentY,['id'=>1],$latestStep($agentY)['step_id'],$transport);
+check($level==='ok' && mp_cprp_head($p,(string)$rootX['protection_resource_id'])['current_intent_id']===$latestStep($agentY)['new_intent_id'],'and the protection moves to Y: '.$message);
 
 // 9. A unit with a legacy immediate relationship is never adopted.
 [$agentF,$rootF]=$originalUnit(); $agentG=$device();
@@ -672,7 +733,7 @@ check($level==='ok' && $jobs($agentS)===1,'the same replacement starts while the
 
 // 15. The five-minute job confirms an allocation while Bitdefender is still there, so that it can be replaced one day.
 [,$rootK]=$originalUnit($seen);
-$p->exec("UPDATE bitdefender_deployments SET state='succeeded',updated_at=UTC_TIMESTAMP()+INTERVAL 1 SECOND WHERE id=".(int)$rootK['deployment_id']);
+$p->exec("UPDATE bitdefender_deployments SET state='succeeded',link_delivered_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP()+INTERVAL 1 SECOND WHERE id=".(int)$rootK['deployment_id']);
 $p->exec("UPDATE bitdefender_deployments SET state='succeeded' WHERE id IN (".(int)$newB['deployment_id'].','.(int)$intentOf($agentD)['deployment_id'].')');
 $p->exec("UPDATE customer_benefit_protection_intents SET intent_revision=intent_revision+1,updated_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE intent_id IN ("
     .$p->quote($newB['intent_id']).','.$p->quote($intentOf($agentD)['intent_id']).')');
