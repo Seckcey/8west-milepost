@@ -668,7 +668,8 @@ layout_header('Detailed reports', $user, false);
   <h3>GravityZone and MDR remain the security systems of record.</h3>
   <p>Milepost displays provider evidence and can request a separately gated Quick Scan.
     Administrators can also install BEST from a supported managed Windows computer's Actions tab when deployment is enabled.
-    Milepost cannot uninstall BEST, change policy, quarantine files, isolate devices, approve MDR responses, or alter licensing.
+    Through this connection Milepost cannot uninstall BEST, change policy, quarantine files, isolate devices, approve MDR responses, or alter licensing.
+    What administrators can change on one computer is on that computer's own page, where it is switched on.
     A requested scan is not reported as successful until the gateway records a terminal provider result.</p>
   <p>BEST is Bitdefender's endpoint security software. EDR is endpoint detection and response; MDR is the provider's managed detection and response service.</p>
   <h3>Current approved API boundary</h3>
