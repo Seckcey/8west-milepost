@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.11",
+  "version": "0.5.13",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -103,7 +103,8 @@
         "Save name",
         "Rename this PC",
         "Right now",
-        "Network"
+        "Network",
+        "Bitdefender on this computer"
       ],
       "related": [
         "mp-run-tool",
@@ -111,7 +112,10 @@
         "mp-updates-status",
         "mp-rename-computer",
         "mp-bitdefender-install",
-        "mp-bitdefender-cut-off"
+        "mp-bitdefender-cut-off",
+        "mp-bitdefender-modules",
+        "mp-bitdefender-logs",
+        "mp-bitdefender-uninstall"
       ],
       "anchor": "computer-page",
       "audience_label": "Technician or Administrator",
@@ -120,7 +124,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-24",
-        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
+        "commit": "2580ef937f207ed79e64454a54a02d9a44141547"
       },
       "body": {
         "format": "blocks",
@@ -133,7 +137,7 @@
             "type": "steps",
             "items": [
               "In **All computers**, choose the computer’s name. Read the strip at the top for **Signed in**, **Client**, **System**, and **Address**. An online computer shows **Up for** and **Last report**. An offline one shows **Last seen**.",
-              "Use **Overview** for items that need attention, **Updates and software** for software, and **Run** for available checks. Use **Activity** for alerts and recent work. **Details** holds hardware facts and performance readings. On Windows, **Overview** has a **Right now** card with a **Disks** tile. It shows reported fixed and removable disks, with the system disk first; network drives are not listed. Each row can show its drive letter, label, a usage bar, free and total space, and file system. If no reading arrived in the last 15 minutes, **as of** gives the time of the last disk list in UTC. Up to 32 disks appear; more are counted below. If none are reported, it says **No disk information yet.** On Windows, **Run** has the **Network** card, where an administrator can cut the computer off from the network or reconnect it and a technician can check whether it is cut off; Mac and Linux computers have no **Network** card (if you don't see it on Windows, ask 8 West IT to turn it on; see Cut a computer off from the network, and reconnect it).",
+              "Use **Overview** for items that need attention, **Updates and software** for software, and **Run** for available checks. Use **Activity** for alerts and recent work. **Details** holds hardware facts and performance readings. On Windows, **Overview** has a **Right now** card with a **Disks** tile. It shows reported fixed and removable disks, with the system disk first; network drives are not listed. Each row can show its drive letter, label, a usage bar, free and total space, and file system. If no reading arrived in the last 15 minutes, **as of** gives the time of the last disk list in UTC. Up to 32 disks appear; more are counted below. If none are reported, it says **No disk information yet.** On Windows, **Run** has the **Network** card, where an administrator can cut the computer off from the network or reconnect it and a technician can check whether it is cut off; Mac and Linux computers have no **Network** card (if you don't see it on Windows, ask 8 West IT to turn it on; see Cut a computer off from the network, and reconnect it). On a Windows computer, administrators also see the **Bitdefender on this computer** card on **Run** to switch protection modules on or off, collect Bitdefender's logs, or uninstall Bitdefender; each feature can be switched off, so if you don't see the card or one of those options, ask 8 West IT to turn it on (see Switch a Bitdefender protection module on or off, Collect Bitdefender's logs from a computer, and Uninstall Bitdefender).",
               "If an offline Windows computer offers **Wake**, choose it to ask another online computer on the same local network to send the wake signal. Check back for **Online** to see if it woke up.",
               "To change the display name, open **More actions**, then **Rename**. On Windows, administrators see **Rename or move**. Enter the **Display name** and choose **Save** on Windows or **Save name** on a Mac or Linux computer. Only an administrator can move a computer to another client. At the top, **Rename this PC** changes the real Windows name; see the rename computer guide."
             ]
@@ -150,7 +154,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "The Network card, who can use it and all labels checked against the Milepost code at 6e8a6754. The rest is as approved for 99691931."
+        "verdict": "The card Bitdefender on this computer, its tab, role and switches, checked against the Milepost code at 2580ef93. The rest is as approved before."
       }
     },
     {
@@ -1854,7 +1858,9 @@
         "mp-bitdefender-protection",
         "mp-bitdefender-replacement",
         "mp-computer-page",
-        "mp-run-tool"
+        "mp-run-tool",
+        "mp-bitdefender-modules",
+        "mp-bitdefender-uninstall"
       ],
       "anchor": "bitdefender-install",
       "audience_label": "Technician or Administrator",
@@ -1863,7 +1869,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-24",
-        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
+        "commit": "2580ef937f207ed79e64454a54a02d9a44141547"
       },
       "body": {
         "format": "blocks",
@@ -1959,7 +1965,7 @@
           },
           {
             "type": "paragraph",
-            "text": "**These parts of the package are still off** can show for a few minutes after an installation. If they stay off, turn them on in GravityZone."
+            "text": "**These parts of the package are still off** can show for a few minutes after an installation. If they stay off, an administrator can switch supported modules on in Milepost on a Windows workstation (see Switch a Bitdefender protection module on or off), or turn them on in GravityZone."
           },
           {
             "type": "paragraph",
@@ -1985,7 +1991,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "One new search word, body unchanged. What changed in the install pages since e8aac235 and every message quoted here checked against the Milepost code at 6e8a6754. Tried in Milepost's help search."
+        "verdict": "One sentence on switching modules, two links. Checked against the Milepost code at 2580ef93. The rest is as approved for 6e8a6754."
       }
     },
     {
@@ -2039,8 +2045,12 @@
         "mp-bitdefender-replacement",
         "mp-computer-page",
         "mp-bitdefender-threats",
+        "mp-bitdefender-detections",
         "mp-bitdefender-cut-off",
-        "mp-bitdefender-exclude-alert"
+        "mp-bitdefender-exclude-alert",
+        "mp-bitdefender-modules",
+        "mp-bitdefender-logs",
+        "mp-bitdefender-uninstall"
       ],
       "anchor": "bitdefender-protection",
       "audience_label": "Technician or Administrator",
@@ -2049,14 +2059,14 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-24",
-        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
+        "commit": "2580ef937f207ed79e64454a54a02d9a44141547"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**Purpose and prerequisites.** Open **Protection** as a technician or administrator to see which computers Bitdefender protects, why others are not protected, what to do next, and what Milepost can do with Bitdefender."
+            "text": "**Purpose and prerequisites.** Open **Protection** as a technician or administrator to see which computers Bitdefender protects, why others are not, and what to do next."
           },
           {
             "type": "paragraph",
@@ -2080,7 +2090,7 @@
           },
           {
             "type": "paragraph",
-            "text": "**Can't tell** means Milepost lacks current evidence to decide. Milepost never treats this as unprotected and will not offer **Install**. **Check now** refreshes that client. **Open computer** opens the computer when it needs a client or its system is unknown. If the client is not connected, an administrator connects it first."
+            "text": "**Can't tell** means Milepost lacks current evidence to decide. Milepost never treats this as unprotected and will not offer **Install**. **Check now** refreshes that client. **Open computer** opens the computer when it needs a client or its system is unknown."
           },
           {
             "type": "paragraph",
@@ -2108,6 +2118,7 @@
               "Show which computers Bitdefender protects, for every client.",
               "Show the threats Bitdefender found and how they unfolded, for every client whose plan includes EDR.",
               "Cut a computer off from the network and reconnect it, or exclude an alert that Milepost's own Agent set off. An admin does that. Either can be switched off.",
+              "Switch some Bitdefender modules on or off, collect its logs, or uninstall it on a Windows computer. An admin does that. Each can be switched off.",
               "Connect a client to Bitdefender and create its installation package. An admin does that.",
               "Install Bitdefender on Windows computers, on up to 10 of one client at once. Admins and technicians can do that.",
               "Install on a computer that is offline as soon as it is back, for up to 7 days.",
@@ -2125,7 +2136,7 @@
               "Install Bitdefender on Macs or Linux computers.",
               "Promise that it works on a Windows server. That has not been tested yet.",
               "Promise that another antivirus is removed. That depends on the package and on that product.",
-              "Uninstall Bitdefender.",
+              "Switch modules or uninstall Bitdefender on a Windows server.",
               "Stop a program or change an incident. Use GravityZone for that.",
               "Change policies, plans, licenses or existing packages. Use GravityZone for that."
             ]
@@ -2136,13 +2147,13 @@
           },
           {
             "type": "paragraph",
-            "text": "**Who to ask.** Ask an admin to connect a client, create a package, or check the connection. Use GravityZone for policies, plans, licenses, or incident changes. Ask 8 West IT if cutting off or excluding alerts is missing, reports stay unavailable, or an unlinked record is unclear."
+            "text": "**Who to ask.** Ask an admin to connect a client, create a package, or check the connection. Ask 8 West IT if an action above is missing, reports stay unavailable, or an unlinked record is unclear."
           }
         ]
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Changed parts checked against the Milepost code at 6e8a6754: what Milepost can and cannot do, who to ask, background checks. The rest is as approved for 4d7159f4."
+        "verdict": "Modules, logs and uninstalling in both lists, checked against the Milepost code at 2580ef93. The rest is as approved before."
       }
     },
     {
@@ -2162,7 +2173,8 @@
         "old computer",
         "new computer",
         "swap",
-        "Bitdefender replacement"
+        "Bitdefender replacement",
+        "uninstall Bitdefender"
       ],
       "ui_labels": [
         "Protection",
@@ -2179,7 +2191,8 @@
       ],
       "related": [
         "mp-bitdefender-install",
-        "mp-bitdefender-protection"
+        "mp-bitdefender-protection",
+        "mp-bitdefender-uninstall"
       ],
       "anchor": "bitdefender-replacement",
       "audience_label": "Technician or Administrator",
@@ -2188,7 +2201,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-24",
-        "commit": "78c270f336a95e7769e92d02537c6e77898727b3"
+        "commit": "2580ef937f207ed79e64454a54a02d9a44141547"
       },
       "body": {
         "format": "blocks",
@@ -2200,9 +2213,9 @@
           {
             "type": "steps",
             "items": [
-              "On the old computer, uninstall Bitdefender yourself, because Milepost can't uninstall it. Wait until Bitdefender no longer shows it installed or licensed on that computer.",
-              "Open **Protection**, choose the client, and press **View**. In the new computer's row, press **Install** to open its review. Open **Details, and replacing an old computer** and find **Replacement computer** (it appears only if the client has another computer whose included protection can move). Choose the **Old computer** and, if there is a choice, the package. Then press **Record replacement**. Nothing is installed yet.",
-              "Within 15 minutes of opening the review in step 2, press **Install replacement on** followed by the new computer's name. Milepost first checks with Bitdefender that the old computer no longer has protection. If it still does, nothing is installed and Milepost says why.",
+              "Decide how to remove Bitdefender from the old computer. If you remove it by hand (or if uninstalling in Milepost or moving included protection after a Milepost uninstall is switched off), uninstall Bitdefender on the old computer yourself and wait until Bitdefender no longer shows it installed or licensed there. If an administrator will uninstall it from Milepost on a Windows workstation instead, go to step 2 first so you record the replacement before uninstalling (see Uninstall Bitdefender).",
+              "Open **Protection**, choose the client, and press **View**. In the new computer's row, press **Install** to open its review. Open **Details, and replacing an old computer** and find **Replacement computer** (it appears only if the client has another computer whose included protection can move). Choose the **Old computer** and, if there is a choice, the package. Then press **Record replacement**. Nothing is installed yet. If an administrator is uninstalling Bitdefender from the old computer in Milepost, do that now (the link **Uninstall Bitdefender from** and its name is in **Replacement computer**) and wait until Milepost confirms it is removed.",
+              "Within 15 minutes of opening the review in step 2, press **Install replacement on** followed by the new computer's name. If more than 15 minutes passed while waiting for the uninstall, record the replacement again first. Milepost first checks with Bitdefender that the old computer no longer has protection. If it still does, or if Bitdefender still lists the old computer for a while after a Milepost uninstall, nothing is installed and Milepost says why; try again later.",
               "Wait until the new computer shows **Protected**, then press **Finish replacement**."
             ]
           },
@@ -2212,13 +2225,13 @@
           },
           {
             "type": "paragraph",
-            "text": "**If you need help.** If you chose the wrong old computer or package before the installation starts, open **Choose another old computer or package** and record it again. If the replacement was later recorded for another new computer, the page says this one was withdrawn; if this is the right computer after all, record it again there. If the installation on the new computer failed, its page says so, and you can record the replacement again there. If more than 15 minutes passed, record it again. If another person recorded it, have them install it, or record it again yourself. If the old computer still has Bitdefender, remove it there and try again. Ask an administrator or 8 West IT if the replacement still cannot finish."
+            "text": "**If you need help.** If you chose the wrong old computer or package before the installation starts, open **Choose another old computer or package** and record it again. If the replacement was later recorded for another new computer, the page says this one was withdrawn; if this is the right computer after all, record it again there. If the installation on the new computer failed, its page says so, and you can record the replacement again there. If more than 15 minutes passed, record it again. If another person recorded it, have them install it, or record it again yourself. If the old computer still has Bitdefender, remove it there (or have an administrator uninstall it in Milepost after recording the replacement) and try again. If uninstalling in Milepost is missing or says to remove Bitdefender on the computer itself, ask 8 West IT or remove it on the computer. Ask an administrator or 8 West IT if the replacement still cannot finish."
           }
         ]
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Checked against the Milepost code at 78c270f3: after a failed installation the page says so, and the replacement can be recorded again. The other steps did not change."
+        "verdict": "Uninstalling the old computer from Milepost and the order of the steps, checked against the Milepost code at 2580ef93. The rest is as approved before."
       }
     },
     {
@@ -2280,6 +2293,7 @@
       ],
       "related": [
         "mp-bitdefender-protection",
+        "mp-bitdefender-detections",
         "mp-work-alert",
         "mp-needs-attention",
         "mp-bitdefender-cut-off",
@@ -2292,14 +2306,14 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-24",
-        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
+        "commit": "ab6ee671e471510730058ec8b2424ebbd860559b"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**What a threat is, and where to find it.** A threat is suspicious activity or an attack that Bitdefender threat detection (EDR) found for a client whose plan includes EDR. Technicians and administrators can find threats in three places. Open **Protection**, pick **All clients** or a client under **Client**, press **View**, and open **Threats** (**Open** shows open threats, **All** adds recent closed ones, and **Search** filters the list). On **Computers** under **Protection**, a computer's row shows a line when it has open threats. On a threat alert, press **Review** on **Needs attention** or choose the alert's title on **Alerts** to open that threat's page."
+            "text": "**What a threat is, and where to find it.** A threat is suspicious activity or an attack that Bitdefender threat detection (EDR) found for a client whose plan includes EDR. Single files, web pages and ransomware are under **Detections**. Technicians and administrators can find threats in three places. Open **Protection**, pick **All clients** or a client under **Client**, press **View**, and open **Threats** (**Open** shows open threats, **All** adds recent closed ones, and **Search** filters the list). On **Computers** under **Protection**, a computer's row shows a line when it has open threats. On a threat alert, press **Review** on **Needs attention** or choose the alert's title on **Alerts** to open that threat's page."
           },
           {
             "type": "paragraph",
@@ -2342,7 +2356,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Changed parts checked against the Milepost code at 6e8a6754: cutting off and excluding from a threat page, and what Milepost cannot do. The rest is as approved for 4d7159f4."
+        "verdict": "Joined text of two approved changes: threats and detections, and cutting off and excluding from a threat page. Both checked against the Milepost code at ab6ee671. The rest is as approved for 4d7159f4."
       }
     },
     {
@@ -2463,6 +2477,128 @@
       }
     },
     {
+      "id": "mp-bitdefender-detections",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "See what Bitdefender blocked",
+      "summary": "See malware, phishing, and ransomware detections Bitdefender reported in the last 30 days, learn which results need a check, filter the list, and read page notices.",
+      "keywords": [
+        "detections",
+        "malware",
+        "phishing",
+        "ransomware on a computer",
+        "quarantine",
+        "GravityZone",
+        "Restored",
+        "Ignored",
+        "Still there",
+        "Only reported",
+        "Not known",
+        "Moved to quarantine",
+        "30 days",
+        "missing detections",
+        "what did Bitdefender block"
+      ],
+      "ui_labels": [
+        "Protection",
+        "Client",
+        "Detections",
+        "Computers",
+        "Threats",
+        "When",
+        "What",
+        "Computer",
+        "File or site",
+        "Result",
+        "All",
+        "Malware",
+        "Phishing",
+        "Ransomware",
+        "Search",
+        "Clear the search",
+        "Blocked",
+        "Deleted",
+        "Moved to quarantine",
+        "Cleaned",
+        "Restored",
+        "Ignored",
+        "Still there",
+        "Only reported",
+        "Not known",
+        "Check now",
+        "Show new results",
+        "Show all detections for this client",
+        "Open Client setup",
+        "No matching computer known in Milepost",
+        "Detections are missing or incomplete for some clients."
+      ],
+      "related": [
+        "mp-bitdefender-threats",
+        "mp-bitdefender-protection"
+      ],
+      "anchor": "bitdefender-detections",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 236,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-24",
+        "commit": "04dbac868602f69854926543889077a107434bd9"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What a detection is, and where to find it.** A detection is a single file, web page, or ransomware activity that Bitdefender stopped or saw (**Malware**, **Phishing**, or **Ransomware**). A threat under **Threats** is an attack Bitdefender put together from many signs. Technicians and administrators find detections in two places: open **Protection**, pick **All clients** or one client under **Client**, press **View**, and open **Detections**; or on **Computers**, choose a computer's detections link (**in the last 30 days**). New detections usually appear within a minute. Milepost checks clients in the background; open one client for **Check now**, and press **Show new results** if newer results arrive while you work. The **Detections** tab can be turned off; if you do not see it, ask 8 West IT."
+          },
+          {
+            "type": "paragraph",
+            "text": "**How to read one line.** Newest detections come first, 50 per page. **When** is the UTC time. **What** names what Bitdefender found (a malware name, **Phishing page**, **Fraud page**, **Untrusted page**, **Ransomware attack from another computer**, or **Ransomware attack started on this computer**), with its kind below if needed. **Client** shows on **All clients**. **Computer** links to the computer when matched; otherwise it shows Bitdefender's name with **No matching computer known in Milepost**, or **Bitdefender does not name the computer**. **File or site** shows the file or web site name as plain text (never a link), with a file count for ransomware, repeat count for phishing, or **Not reported**. **Result** shows what Bitdefender did."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What each result means.** Four results mean Bitdefender handled it: **Blocked**, **Deleted**, **Moved to quarantine**, and **Cleaned**. Five results need someone, and the count line shows how many are **to check**. **Restored** says **It was put back. Check that this was meant.** **Ignored** says **Bitdefender left it alone. Check this computer.** **Still there** says **Bitdefender did not remove it. Check this computer.** **Only reported** says **Bitdefender did not block it. Check this computer.** **Not known** says **Bitdefender did not say what it did. Check in GravityZone.**"
+          },
+          {
+            "type": "paragraph",
+            "text": "**What to do then.** Never open, run, or visit any listed file or web site; an attacker can control those names."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Look at the computer. Open its name under **Computer** and ask the person using it if needed (for example, to check a **Restored** file). If unmatched, check unlinked records and match questions on **Computers**, and check GravityZone.",
+              "Open GravityZone for the full file path or web address, to check what Bitdefender did, and to act there.",
+              "Check **Threats** for the same computer to see if this is part of a wider attack: search for the computer on **Threats**, or use the open threats link on its row under **Computers** if shown."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Finding one.** Filter by kind with **All**, **Malware**, **Phishing**, or **Ransomware** (each shows its count). Type in the search box and press **Search** to match client names, computer names, what was found, kind, **File or site**, or **Result**. Use **Clear the search** to reset, and **Previous** or **Next** for more pages. For one computer, use its detections link on **Computers** (shows **Only detections on** its name). Choose **Show all detections for this client** to see the whole client, including when that computer cannot be matched or the saved computer list is old."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Why some may be missing.** On **All clients**, **Detections are missing or incomplete for some clients.** lists each reason (one client shows its own notice). **Not read yet:** wait for the background check, or open that client and use **Check now**. **Read too long ago to show:** use **Check now** on that client; ask an administrator or 8 West IT if it stays stale. **Not connected to Bitdefender:** an administrator links it with **Open Client setup**. **No new detections, Bitdefender company not available:** earlier detections stay shown, but no new ones arrive; an administrator uses **Open Client setup** and checks GravityZone. **This check is older than usual.** or **The last try** failed means earlier answers stay shown while **Milepost keeps trying.** Wait a minute and press **Check now**; ask an administrator or 8 West IT if **Milepost couldn't refresh the detections.** appears or failures continue."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Sending and limit notices.** **Bitdefender isn't set up to send everything this page shows. Some detections may be missing. Ask 8 West IT to check it.** means ask 8 West IT. **Milepost can't tell whether Bitdefender is still sending detections. New ones may be missing here.** or **Milepost can't tell right now whether Bitdefender still sends detections for this client.** (or **for every client.**) means wait for the next check, and ask 8 West IT if it stays. Over 200 detections in 30 days shows only the newest 200 with **Look in GravityZone for older ones.** (search checks only those 200). The page also says **Nothing from before a client was connected is here.** and since when Bitdefender has been set up to send them. An empty list with a notice above it does not prove that Bitdefender found nothing."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What the Detections tab can't do.** Detections never make alerts in Milepost and do not appear on **Needs attention**. This tab only shows detections, and nothing can be changed there. **Detections are kept for 30 days.** Milepost shows at most 200 per client, and never shows full file paths or full web addresses. Open GravityZone to see full paths or addresses, or to act. Ask an administrator for **Client setup**, and ask 8 West IT to turn on **Detections** or if detections stay unavailable."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "Two new search words, body unchanged and checked against the Milepost code at 04dbac86: list, filters, notices, 30 days, 200 rows. Tried in Milepost's help search."
+      }
+    },
+    {
       "id": "mp-bitdefender-exclude-alert",
       "app": "milepost",
       "audience": [
@@ -2579,6 +2715,329 @@
       "approval": {
         "approved_by": "opus-5.6",
         "verdict": "New title only, body unchanged. Every step, label, role and warning was checked against the Milepost code at 6e8a6754. Tried in Milepost's help search with a technician's and an admin's questions."
+      }
+    },
+    {
+      "id": "mp-bitdefender-modules",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Switch a Bitdefender protection module on or off",
+      "summary": "Turn supported Bitdefender protection modules on or off on a Windows workstation, check what changes, and handle unconfirmed or duplicate records.",
+      "keywords": [
+        "modules",
+        "firewall",
+        "content control",
+        "device control",
+        "EDR",
+        "anti-exploit",
+        "threat control",
+        "network attack defense",
+        "GravityZone",
+        "server",
+        "30 days",
+        "duplicate record"
+      ],
+      "ui_labels": [
+        "Run",
+        "Bitdefender on this computer",
+        "Open Bitdefender on this computer",
+        "Modules",
+        "Module",
+        "State",
+        "Change",
+        "On",
+        "Off",
+        "Not known",
+        "Waiting for the change above.",
+        "Changed too, although nobody asked for it:",
+        "Antiphishing",
+        "Traffic scan",
+        "User control",
+        "Power user",
+        "Encryption",
+        "Update management",
+        "Integrity monitoring",
+        "Container protection",
+        "Try again",
+        "Advanced threat control",
+        "Anti-exploit protection",
+        "Network attack defense",
+        "Firewall",
+        "Content control",
+        "Device control",
+        "EDR sensor",
+        "Antimalware"
+      ],
+      "related": [
+        "mp-bitdefender-protection",
+        "mp-computer-page",
+        "mp-bitdefender-install",
+        "mp-bitdefender-logs",
+        "mp-bitdefender-uninstall"
+      ],
+      "anchor": "bitdefender-modules",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 237,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-24",
+        "commit": "2580ef937f207ed79e64454a54a02d9a44141547"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Who can do this, and where to find it.** Only administrators see the **Bitdefender on this computer** card and page. Use **Modules** on a Windows workstation to switch a supported Bitdefender protection module on or off without opening GravityZone. This feature can be switched off. If you don't see **Bitdefender on this computer** on a Windows computer's page, or don't see **Modules** after opening it and no message says why, ask 8 West IT to turn it on."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Switch a module on or off.**"
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Sign in as an administrator and open the Windows workstation's page. On the **Run** tab, find **Bitdefender on this computer** and choose **Open Bitdefender on this computer**.",
+              "Wait while Milepost asks Bitdefender live about this computer. Under **Modules**, check the computer name and time in UTC above the table, then read each row's **Module** and **State** (**On**, **Off**, or **Not known**).",
+              "Under **Change**, open the switch link for the module you want to change (shown as **Switch on…** or **Switch off…**).",
+              "Read the review carefully. It shows the state change (for example, **On** to **Off**). It says Milepost asks Bitdefender to change only this module and shows what Bitdefender reports afterwards. It also lists what the computer gains or loses, warns that Bitdefender updates its agent on this computer to the newest version, and warns that the computer may ask for a restart.",
+              "Choose the confirm button to switch that module on or off. Milepost reads Bitdefender live again before sending. If the module states, computer name, linked record, or client changed since you opened the page, nothing is sent and Milepost asks you to look again. Sending the same form twice never sends the request twice."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**What is lost while a module is off.** Seven modules can be switched here, and each stays off until someone switches it on again. Without **Advanced threat control**, Bitdefender no longer watches how running programs behave, so new malware is easier to miss. Without **Anti-exploit protection**, it no longer stops attacks that use weak spots in programs. Without **Network attack defense**, it no longer checks network traffic for attacks such as password guessing. Without **Firewall**, it no longer controls the computer's connections, so check that Windows Firewall is on. Without **Content control**, it no longer blocks the websites and programs its policy blocks. Without **Device control**, it no longer blocks the USB drives and other devices its policy blocks. Without **EDR sensor**, it no longer records what happens on the computer, so an attack is harder to notice and trace, and Milepost gets no more threats from it."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Which modules can't be changed here.** Milepost lists every module Bitdefender reports, but it never changes **Antimalware** because without it the computer would have no protection. Milepost also does not change **Power user** (which lets the person at the computer change protection settings), web protection parts (**Antiphishing**, **Traffic scan**, and **User control**), or paid extras and modules not meant for this kind of computer (**Encryption**, **Update management**, **Integrity monitoring**, and **Container protection**). Change those in GravityZone. Milepost also refuses a module whose **State** is **Not known**, any module the Security Gateway does not allow changing, or any change when Bitdefender does not report all module states clearly. Switching EDR on is only offered when Milepost knows the client's plan and it is Secure Plus, Secure Extra, or Secure Unified."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Servers.** Milepost does not change modules on a server, because Bitdefender may ask for a restart. It also refuses a change on Mac or Linux computers, or if Bitdefender does not name the computer's system. Use GravityZone for servers."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What you should see.** While Bitdefender works on the change, the module list is hidden and the page updates by itself; you can leave and come back. When the change finishes, the page shows who asked, when, and what Bitdefender reported before and after. If another module changed too, a notice starts with **Changed too, although nobody asked for it:** and lists each change; if you did not want it, switch it back here or in GravityZone. Milepost emails your team's alert email list when a change finishes, fails, or is still not done after 15 minutes, and records the request and result in the Audit trail."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When the result is not known.** While Milepost is still checking with Bitdefender, other module changes show **Waiting for the change above.** and Milepost never sends the change again. If Milepost stops checking and still could not find out whether the change was done, look at the module list. If the list does not show your change, ask for the same change again (the same module, on or off). Until Bitdefender shows it, for up to 30 days, asking to change another module can be refused here because the earlier change may still be carried out. If asking for the same change again is also refused, it is still waiting for the computer; try again later, or stop it in GravityZone."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If Bitdefender has more than one record, or it didn't work.** If the page says Bitdefender has more than one record of this computer and Milepost cannot tell which one is current, nothing is sent; use GravityZone. Do the same if Milepost has no current list of the client's computers or does not know which record is this computer (link the computer on its page first if you can). If Milepost could not reach Bitdefender, choose **Try again**. If the client is not connected, connect it in Client setup under Protection. If Bitdefender or the Security Gateway refuses the change, read the reason on the page, check GravityZone, or ask 8 West IT."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "Every step, label, role, refusal and time checked against the Milepost code at 2580ef93: the seven modules, servers, EDR plans, 30 days. Tried in Milepost's help search."
+      }
+    },
+    {
+      "id": "mp-bitdefender-logs",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Collect Bitdefender's logs from a computer",
+      "summary": "Collect Bitdefender diagnostic logs from a Windows computer for Bitdefender support, download them within 24 hours, and handle offline or large files.",
+      "keywords": [
+        "diagnostic logs",
+        "support logs",
+        "Bitdefender support",
+        "download",
+        "24 hours",
+        "100 MB",
+        "too big",
+        "offline",
+        "file transfer"
+      ],
+      "ui_labels": [
+        "Run",
+        "Bitdefender on this computer",
+        "Open Bitdefender on this computer",
+        "Bitdefender's logs",
+        "Collect the logs",
+        "Milepost has the logs.",
+        "Download",
+        "The file with the logs is too big for Milepost to copy. The limit is 100 MB.",
+        "The logs you collected before are still here too:",
+        "Try again"
+      ],
+      "related": [
+        "mp-bitdefender-protection",
+        "mp-computer-page",
+        "mp-bitdefender-modules",
+        "mp-bitdefender-uninstall"
+      ],
+      "anchor": "bitdefender-logs",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 238,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-24",
+        "commit": "2580ef937f207ed79e64454a54a02d9a44141547"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**When to do this, and what you need first.** Collect Bitdefender's logs when Bitdefender's support asks for them. Bitdefender collects the logs on the computer, and Milepost brings you the file. The person at the computer can keep working. Only administrators see the **Bitdefender on this computer** card and page. This feature can be switched off; if you don't see **Bitdefender on this computer** on a Windows computer's page, or don't see **Bitdefender's logs** after opening it and no message says why, ask 8 West IT to turn it on. The computer must be a Windows computer whose Milepost Agent supports sending files and has at least 1 GB of free disk space, and file transfer must be switched on in Milepost."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Collect and download the logs.**"
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Sign in as an administrator and open the Windows computer's page. On the **Run** tab, find **Bitdefender on this computer** and choose **Open Bitdefender on this computer**.",
+              "Wait while Milepost reads the computer live from Bitdefender, then find **Bitdefender's logs**.",
+              "Choose **Collect the logs** (or **Collect the logs again** if logs were collected before). If an earlier failed or oversized log file is still on the computer, copy it off the computer first, because a new collection empties the log folder and deletes it.",
+              "Wait while Milepost runs each step: Milepost's Agent makes an empty folder on the computer, Milepost asks Bitdefender to collect its logs (which can take several minutes), and then Milepost's Agent finds the file, copies it to Milepost, and deletes the copy on the computer.",
+              "When the page says **Milepost has the logs.**, press the **Download** button (which shows the file name and size) to save the file to your computer."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**You can leave the page.** Milepost goes on by itself in the background, and the page shows where it stands when you return. Until it ends, the **Bitdefender on this computer** card shows that too. Milepost emails your team's alert email list when Bitdefender's part finishes, fails, or is still not done after 15 minutes. That email does not mean the file is ready, and no email comes when Milepost has the file or could not get it, so open the page again to check. Milepost records the request in the Audit trail."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Who can download the file, and for how long.** Only the administrator who asked for the logs can download the file. Milepost keeps it for 24 hours and shows the exact cutoff time below the **Download** button; after 24 hours, Milepost deletes it and you must collect the logs again if you still need them. Another administrator who opens the page sees who asked and when it expires; they can ask that person for the file or collect the logs again themselves. If you start a new collection while an earlier file you collected is still within its 24 hours, that earlier file also stays available under **The logs you collected before are still here too:**. If file transfer is switched off after the file arrives, nobody can download it until file transfer is on again. If Milepost got the file but could not delete the copy on the computer, the page shows the file's path so you can delete it there or clear it with a new collection."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If the computer is off.** You can still choose **Collect the logs**. Milepost waits and goes on by itself when the computer is back. If the collection is not done after 7 days, it ends as failed. It can also end sooner: once Bitdefender has taken the request, Milepost follows it for about a day. If Bitdefender has not said by then whether it collected the logs, the collection ends. Collect the logs again when the computer is on."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If the file is too big.** If the page says **The file with the logs is too big for Milepost to copy. The limit is 100 MB.**, Milepost leaves the file on the computer and shows its full folder path and size. Copy the file yourself in a remote session. Copy it first before choosing **Collect the logs again**, because starting another collection deletes that file from the computer."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If it didn't work, and who to ask.** If the computer has less than 1 GB of free space, free up space and try again. If Milepost warns that the log folder leads to another place or other people can use it, check that folder on the computer first. If Milepost's Agent is too old to send files, update it. If it has not said yet that it can send files, keep the computer online and look again later. If another command or file transfer is busy, Milepost retries on its own for a while; if it still fails, try again later. If Bitdefender could not be read, choose **Try again**. If the page says the computer is not linked to a Bitdefender record, link it on its page first. If the client is not connected, connect it in Client setup under Protection. If Bitdefender has more than one record of the computer, use GravityZone. Ask 8 West IT if file transfer or collecting logs is switched off, or if collections keep failing."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "Every step, label, role, limit and time checked against the Milepost code at 2580ef93: 1 GB free, 100 MB, 24 hours, 7 days, emails. Tried in Milepost's help search."
+      }
+    },
+    {
+      "id": "mp-bitdefender-uninstall",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Uninstall Bitdefender",
+      "summary": "Uninstall Bitdefender from a Windows workstation, check paid orders and included protection first, confirm removal with Milepost's Agent, and follow next steps.",
+      "keywords": [
+        "remove Bitdefender",
+        "uninstall",
+        "included protection",
+        "paid order",
+        "Secure Plus",
+        "replacement",
+        "Record replacement",
+        "Removed",
+        "Removal not confirmed",
+        "old record",
+        "GravityZone"
+      ],
+      "ui_labels": [
+        "Run",
+        "Bitdefender on this computer",
+        "Open Bitdefender on this computer",
+        "Uninstall Bitdefender",
+        "Type the computer's name to confirm:",
+        "Being uninstalled",
+        "Removed",
+        "Was removed",
+        "Removal not confirmed yet",
+        "Removal not confirmed",
+        "At Bitdefender:",
+        "On the computer:",
+        "Computers of this client",
+        "Record replacement",
+        "Install replacement",
+        "Finish replacement",
+        "Try again"
+      ],
+      "related": [
+        "mp-bitdefender-protection",
+        "mp-bitdefender-replacement",
+        "mp-bitdefender-install",
+        "mp-computer-page",
+        "mp-bitdefender-modules",
+        "mp-bitdefender-logs"
+      ],
+      "anchor": "bitdefender-uninstall",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 239,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-24",
+        "commit": "2580ef937f207ed79e64454a54a02d9a44141547"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Who can do this, and what happens afterwards.** Only administrators see the **Bitdefender on this computer** card and page. **Uninstall Bitdefender** works on a Windows workstation only: not on a server (ask 8 West IT if it has to be removed there), a Mac, or a Linux computer, and not while a Bitdefender installation is still running. This feature can be switched off. If you don't see the card on a Windows computer's **Run** tab, or don't see **Uninstall Bitdefender** on the page and no message says why, ask 8 West IT. Afterwards, Bitdefender no longer protects the computer, and nothing takes its place by itself. The client's bill in Coastmark does not change, because it counts computers in Milepost, not Bitdefender. You can't take an uninstall back here. You can only install Bitdefender again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Paid orders and included protection come first.** Milepost refuses if the computer has a paid Secure Plus order, even under an earlier enrollment of the same computer. The client may keep paying after an uninstall, and Milepost can't end the order, so ask 8 West IT first. A computer with the client's included protection can't get it back after an uninstall; it can only move to another computer. Milepost also refuses while that protection is not confirmed yet (open the page again in an hour), while it is unclear whether the computer has it (wait 15 minutes if someone just asked for it), and while this computer is the new one of a pending replacement (finish it, or wait 15 minutes if its installation has not started). If it still refuses, ask 8 West IT. If moving included protection after a Milepost uninstall is switched off, the page tells you to remove Bitdefender on the computer itself."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Record the replacement first when moving included protection.** If this computer has the client's included protection and moving it after a Milepost uninstall is switched on, Milepost asks you to record which computer takes its place before you can uninstall. Open the installation page of the new computer (you can use **Computers of this client** to find it), press **Record replacement** (see Replace a computer that has included Bitdefender protection), and then reopen **Bitdefender on this computer** on the old computer. If the recorded replacement already got Bitdefender, another installation of it, or a paid order in the meantime, record a different computer first."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Watch for the warning about a computer that may be the same one.** If staff earlier marked another computer's Bitdefender record as an old record of this computer, and that other computer has a paid Secure Plus order or has (or may have) the client's included protection, the page shows a warning instead of blocking you. Milepost cannot tell if both entries are the same physical computer or two computers that shared a name. If both are the same computer, do not uninstall Bitdefender here; ask 8 West IT first."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Uninstall Bitdefender.**"
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Sign in as an administrator and open the Windows workstation's page. On the **Run** tab, find **Bitdefender on this computer** and choose **Open Bitdefender on this computer**.",
+              "Wait for Bitdefender's live answer, find **Uninstall Bitdefender**, and read every warning and next step on the page.",
+              "At **Type the computer's name to confirm:**, type the exact computer name shown beside the label.",
+              "Choose **Uninstall Bitdefender**. Milepost checks Bitdefender, the computer's client, record, name, paid orders, and included protection again before sending. If anything changed or the name does not match, nothing is sent. Sending the same form twice never sends the request twice."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**How to tell that it is gone.** The page shows a status and two lines: **At Bitdefender:** and **On the computer:**. Milepost's own Agent checks the computer, and its answer decides. Bitdefender may never confirm the uninstall, or may go on listing the computer for a while. The Agent starts within a few minutes and keeps checking for up to 7 days, waiting while the computer is off. You can leave the page. Until then you see **Being uninstalled** or **Removal not confirmed yet**. When the Agent no longer finds Bitdefender, you see **Removed** with the time it looked. **Was removed** means it was gone then, but Bitdefender has seen a computer with this name since, or Milepost has no current list from Bitdefender to check that. If only Bitdefender confirms it, treat the computer as unprotected. Milepost emails your team's alert email list when Bitdefender's part finishes, fails, or is still not done after 15 minutes, and records the request in the Audit trail."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If it failed, or could not be confirmed.** If Bitdefender says the uninstall failed, the page gives the reason and you can ask again there. **Removal not confirmed** means Milepost has stopped looking, usually after 7 days. It never sends that uninstall again. Look on the computer itself and in GravityZone, and remove Bitdefender there if needed."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What comes next.** With a recorded replacement, wait for **Removed** (or see on the computer that it is gone). Then whoever recorded the replacement opens the new computer's installation page and presses **Install replacement**. If the 15 minutes ran out or the installation failed, a technician or administrator records it there again first. While Bitdefender still lists the old computer, it can be refused; try again later. Once the new computer shows Protected, press **Finish replacement**. Only then does the included protection move. Without included protection, use the link on this page to install Bitdefender again if the computer needs it. If the page says Bitdefender has seen a computer with this name since, and Bitdefender was installed again, link that record on the computer's page. If Bitdefender can't be read, choose **Try again**. If Milepost does not know the Windows version yet, keep the computer online until it shows, then open the page again. If Bitdefender has more than one record of the computer, use GravityZone."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "Every step, label, refusal and state checked against the Milepost code at 2580ef93: paid orders, included protection, what our Agent looks at. Tried in Milepost's help search."
       }
     },
     {
