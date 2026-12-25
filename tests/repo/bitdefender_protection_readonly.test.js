@@ -54,7 +54,7 @@ test('saved status is only for showing: installation, claim, link and recovery c
   const files = ['lib', 'public', 'cron'].flatMap(folder => fs.readdirSync(path.join(PORTAL, folder), { recursive: true })
     .map(file => `${folder}/${String(file).replace(/\\/g, '/')}`)).filter(file => file.endsWith('.php') && saved.test(code(read(file))));
   // The two about changes only find a computer's record and the connected clients in it. The page reads again live, and the Gateway checks both.
-  assert.deepEqual(files.sort(), ['cron/bitdefender_status_refresh.php', 'lib/bitdefender_exclusions.php', 'lib/bitdefender_isolation.php', 'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_refresh.php',
+  assert.deepEqual(files.sort(), ['cron/bitdefender_events.php', 'cron/bitdefender_status_refresh.php', 'lib/bitdefender_detections.php', 'lib/bitdefender_events.php', 'lib/bitdefender_exclusions.php', 'lib/bitdefender_isolation.php', 'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_refresh.php',
     'lib/bitdefender_saved_software.php', 'lib/bitdefender_saved_status.php', 'lib/bitdefender_saved_view.php', 'lib/bitdefender_setup_actions.php',
     'lib/bitdefender_threat_alerts.php', 'lib/bitdefender_threats.php', 'lib/bitdefender_workspace_view.php', 'lib/tenancy.php', 'lib/westy_threat.php', 'public/bitdefender.php', 'public/bitdefender_provision.php',
     'public/bitdefender_refresh.php', 'public/bitdefender_threat.php', 'public/westy_threat.php']);
@@ -87,7 +87,7 @@ test('checking status and drawing it changes nothing at Bitdefender and starts n
   // The background check does one thing more, which has a test of its own below.
   for (const file of ['public/bitdefender_refresh.php', 'lib/bitdefender_saved_refresh.php',
     'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_status.php', 'lib/bitdefender_saved_software.php', 'lib/bitdefender_workspace_view.php',
-    'lib/bitdefender_threats.php', 'lib/bitdefender_incidents.php']) {
+    'lib/bitdefender_threats.php', 'lib/bitdefender_incidents.php', 'lib/bitdefender_events.php', 'lib/bitdefender_detections.php', 'cron/bitdefender_events.php']) {
     const source = code(read(file));
     assert.equal(way(source, changes), '', file);
     assert.doesNotMatch(source, /\bjobs\b|\bmp_job_\w+\s*\(|\b(?:audit|mp_audit_write)\s*\(/, file);

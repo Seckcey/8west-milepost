@@ -88,6 +88,18 @@ try {
     await t.isOld();
   }
 
+  // Detections come from the Security Gateway, so that tab says nothing about Bitdefender.
+  const detections = { html: '<div class="bd-workspace">' + computers.page.replace('data-bd-tab="computers"', 'data-bd-tab="detections"') + '</div>', tab: 'detections' };
+  for (const [answer, said] of [[503, "Milepost couldn't refresh the detections. The results below are from the last check."],
+    ['failed', "Milepost couldn't refresh the detections. See the note below."], ['saved', 'Results updated.']]) {
+    t = await open(['recent', 'held ' + answer], detections);
+    await t.settle();
+    await t.now.click();
+    await t.page.getByText('Checking for newer detections…', { exact: true }).waitFor();
+    t.release();
+    await t.page.getByText(said, { exact: true }).waitFor();
+  }
+
   // Pressed while the page still asks by itself: it says so at once, and asks for the person right after that.
   t = await open(['held', 'recent']);
   await t.now.click();

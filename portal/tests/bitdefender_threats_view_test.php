@@ -38,13 +38,14 @@ $list = ['rows' => [$row(bd_test_incident(123, ['score' => 88, 'action' => 'part
     'counts' => ['open' => 3, 'all' => 9], 'matches' => 3, 'page' => 1, 'pages' => 1, 'answered' => 1, 'total' => 1, 'covered' => 1, 'oldest' => $now - 360, 'newest' => $now - 360, 'expired' => null,
     'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'refused' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'more' => false, 'agent' => null, 'placed' => true, 'since' => null, 'matched_at' => null, 'refused_at' => null];
 $names = [21 => 'Dune & Co', 22 => 'Harbor <b>', 23 => 'Alder', 24 => 'Bay', 25 => 'Cove', 26 => 'Dock', 27 => 'Echo'];
-$draw = static function (array $change = [], array $view = [], int $client = 21) use ($list, $names, $now): string {
+$draw = static function (array $change = [], array $view = [], int $client = 21, bool $detections = false) use ($list, $names, $now): string {
     ob_start();
-    mp_bd_threats_render_results($change + $list, $view + ['state' => '', 'q' => '', 'page' => 1], $client, $names, $now);
+    mp_bd_threats_render_results($change + $list, $view + ['state' => '', 'q' => '', 'page' => 1], $client, $names, $now, $detections);
     return (string)ob_get_clean();
 };
 $html = $draw();
 tv_check(substr_count($html, 'data-bd-threat-row') === 3 && str_contains($html, 'Checked 6 minutes ago ('), 'every threat with the age of the answer');
+tv_check(str_contains($draw(detections: true), 'Single files and web pages are under <a href="bitdefender.php?tab=detections&amp;client_id=21#bd-saved-title">Detections</a>.') && !str_contains($html, 'tab=detections'), 'where the detections are, only when there is such a tab');
 tv_check(str_contains($html, '<span class="tag tag-sev-critical">High</span><small>Score 88 of 100</small>') && str_contains($html, '<span class="tag tag-sev-warning">Medium</span>') && str_contains($html, '<span class="tag">Not rated</span>'), 'how bad in words and as a number');
 tv_check(str_contains($html, 'href="bitdefender_threat.php?client_id=21&amp;incident=' . bd_test_incident_ref(123) . '">Sample.<wbr>Detection.<wbr>123</a>') && str_contains($html, 'Incident 123'), 'what it was, with a link to it: a long name breaks after a dot');
 tv_check(str_contains($html, 'href="agent.php?id=5">Front &lt;desk&gt;</a>') && substr_count($html, '<small>No matching computer known in Milepost</small>') === 1, 'a computer Milepost knows is a link, of another one it says that it knows no match');

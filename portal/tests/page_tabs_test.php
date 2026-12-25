@@ -101,15 +101,15 @@ t('B10: Reports: client reports for everyone; compliance packs for administrator
     && $hrefs(mp_tab_family('reports', $admin, [], ['compliance' => 1])) === ['reports.php']
     && $hrefs(mp_tab_family('reports', $admin, [], ['compliance' => true])) === ['reports.php', 'reports.php?view=compliance']
     && mp_tabs('Reports', mp_tab_family('reports', $tech), 'reports.php') === '');
-$parts = array_slice(mp_tab_family('protection', $tech, [], ['client' => 21, 'threats' => true]), 0, 6);
+$parts = array_slice(mp_tab_family('protection', $tech, [], ['client' => 21, 'threats' => true, 'detections' => true]), 0, 7);
 t('B11: Protection: its parts are MP_BD_WORKSPACE_TABS, by key, at the addresses bitdefender.php gives them, for one client or all',
     array_map(static fn(array $t): string => (string)$t[3], $parts) === array_keys(MP_BD_WORKSPACE_TABS)
     && array_map(static fn(array $t): string => $t[0], $parts) === array_values(MP_BD_WORKSPACE_TABS)
     && $hrefs($parts) === array_map(static fn(string $k): string => mp_bd_workspace_url($k, 21), array_keys(MP_BD_WORKSPACE_TABS))
-    && $hrefs(array_slice(mp_tab_family('protection', $admin, [], ['threats' => true]), 0, 6)) === array_map(static fn(string $k): string => mp_bd_workspace_url($k), array_keys(MP_BD_WORKSPACE_TABS))
-    && $hrefs(array_slice(mp_tab_family('protection', $admin, [], ['client' => -3, 'threats' => true]), 0, 6)) === array_map(static fn(string $k): string => mp_bd_workspace_url($k), array_keys(MP_BD_WORKSPACE_TABS)));
-t('B11: Threats is a part only while they are read from Bitdefender',
-    array_column(mp_tab_family('protection', $tech, [], ['threats' => 1]), 3) === array_values(array_diff(array_keys(MP_BD_WORKSPACE_TABS), ['threats'])));
+    && $hrefs(array_slice(mp_tab_family('protection', $admin, [], ['threats' => true, 'detections' => true]), 0, 7)) === array_map(static fn(string $k): string => mp_bd_workspace_url($k), array_keys(MP_BD_WORKSPACE_TABS))
+    && $hrefs(array_slice(mp_tab_family('protection', $admin, [], ['client' => -3, 'threats' => true, 'detections' => true]), 0, 7)) === array_map(static fn(string $k): string => mp_bd_workspace_url($k), array_keys(MP_BD_WORKSPACE_TABS)));
+t('B11: Threats and Detections are parts only while they are read from Bitdefender',
+    array_column(mp_tab_family('protection', $tech, [], ['threats' => 1, 'detections' => 1]), 3) === array_values(array_diff(array_keys(MP_BD_WORKSPACE_TABS), ['threats', 'detections'])));
 t('B12: Protection ends with its detailed reports, and only administrators and technicians are offered it',
     array_slice(mp_tab_family('protection', $tech), 5) === [['Detailed reports', 'security.php']] && mp_tab_family('protection', $viewer) === []);
 t('B12: with a name on record they are named for whose Bitdefender account they cover',
@@ -203,8 +203,8 @@ $draws = [
     'westy_diag.php' => "mp_tabs('Westy', mp_tab_family('westy', \$user, [], ['queue' => \$queueOpen]), 'westy_diag.php')",
     'westy_queue.php' => "mp_tabs('Westy', mp_tab_family('westy', \$user, [], ['queue' => (string)\$queue['id']]), 'westy_queue.php?id=' . rawurlencode((string)\$queue['id']))",
     'reports.php' => "mp_tabs('Reports', mp_tab_family('reports', \$user, [], ['compliance' => \$compliance]), \$view === 'compliance' ? 'reports.php?view=compliance' : 'reports.php')",
-    'bitdefender.php' => "mp_tabs('Protection sections', mp_tab_family('protection', (array)(\$m['user'] ?? []), [], ['client' => (int)\$clientId, 'provider' => \$m['provider'] ?? '', 'threats' => \$m['threats'] ?? false]), \$tab)",
-    'security.php' => "mp_tabs('Protection sections', mp_tab_family('protection', \$user, [], ['provider' => \$providerName, 'threats' => mp_bd_incidents_config(\$tenantSlug, \$rawConfig) !== null]), 'security.php')",
+    'bitdefender.php' => "mp_tabs('Protection sections', mp_tab_family('protection', (array)(\$m['user'] ?? []), [], ['client' => (int)\$clientId, 'provider' => \$m['provider'] ?? '', 'threats' => \$m['threats'] ?? false, 'detections' => \$m['detections'] ?? false]), \$tab)",
+    'security.php' => "mp_tabs('Protection sections', mp_tab_family('protection', \$user, [], ['provider' => \$providerName, 'threats' => mp_bd_incidents_config(\$tenantSlug, \$rawConfig) !== null, 'detections' => mp_bd_events_config(\$tenantSlug, \$rawConfig) !== null]), 'security.php')",
     'patches.php' => "mp_tabs('Updates', mp_tab_family('updates', \$user), \$tab)",
     // the Fix library's own pages, under Scripts and fixes' Fix library
     'script_catalog.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'library')",

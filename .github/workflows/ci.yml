@@ -157,12 +157,14 @@ jobs:
           php portal/tests/bitdefender_saved_view_test.php
           php portal/tests/bitdefender_customers_test.php
           php portal/tests/bitdefender_incidents_test.php
+          php portal/tests/bitdefender_events_test.php
           php portal/tests/bitdefender_modules_test.php
           php portal/tests/bitdefender_threats_view_test.php
           php portal/tests/westy_threat_checks_test.php
           php portal/tests/westy_threat_facts_test.php
           php portal/tests/westy_threat_report_test.php
           php portal/tests/westy_threat_view_test.php
+          php portal/tests/bitdefender_detections_view_test.php
           php portal/tests/bitdefender_agent_scripts_test.php
           php portal/tests/alert_ignore_test.php
           php portal/tests/work_queue_page_test.php
@@ -528,6 +530,8 @@ jobs:
           php portal/tests/bitdefender_isolation_mysql_test.php
           php portal/tests/bitdefender_exclusions_mysql_test.php
           php portal/tests/bitdefender_threats_mysql_test.php
+          php portal/tests/bitdefender_events_mysql_test.php
+          php portal/tests/bitdefender_detections_mysql_test.php
           php portal/tests/bitdefender_threat_alerts_mysql_test.php
           php portal/tests/bitdefender_threat_automation_mysql_test.php
           php portal/tests/bitdefender_fast_pages_mysql_test.php

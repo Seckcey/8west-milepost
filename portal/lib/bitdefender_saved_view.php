@@ -60,14 +60,14 @@ function mp_bd_saved_missing(?array $answer): ?string
     };
 }
 
-/** $what names the part of a page that was asked for, like "the plan". Empty when there is nothing to tell apart. */
-function mp_bd_saved_failure(int $at, string $code, bool $shown, int $now, string $what = ''): string
+/** $what names the part of a page that was asked for, like "the plan". Empty when there is nothing to tell apart. $who was asked. */
+function mp_bd_saved_failure(int $at, string $code, bool $shown, int $now, string $what = '', string $who = 'Bitdefender'): string
 {
     return 'The last try' . ($what === '' ? '' : ' to read ' . $what) . ', ' . mp_bd_saved_when($at, $now) . ', failed: ' . match ($code) {
-        'busy' => 'Bitdefender was busy',
-        'slow' => 'Bitdefender took too long to answer',
+        'busy' => $who . ' was busy',
+        'slow' => $who . ' took too long to answer',
         'changed' => 'the connection changed during the check',
-        default => 'Bitdefender gave no usable answer',
+        default => $who . ' gave no usable answer',
     } . '.' . ($shown ? ' The earlier answer is shown.' : '') . ' Milepost keeps trying.';
 }
 
@@ -89,7 +89,7 @@ function mp_bd_saved_answer_words(array $answers, int $now): array
 }
 
 /** @return array{checked:string,late:string,failed:string} the time of the answers, and apart from it what went wrong since */
-function mp_bd_saved_words(array $list, int $clientId, array $clientNames, int $now): array
+function mp_bd_saved_words(array $list, int $clientId, array $clientNames, int $now, string $who = 'Bitdefender'): array
 {
     $out = ['checked' => '', 'late' => '', 'failed' => ''];
     if ($list['oldest'] !== null) {
@@ -107,7 +107,7 @@ function mp_bd_saved_words(array $list, int $clientId, array $clientNames, int $
     if ($list['failed'] !== []) {
         if ($clientId > 0) {
             $failure = reset($list['failed']);
-            $out['failed'] = mp_bd_saved_failure($failure['at'], $failure['code'], $failure['shown'], $now);
+            $out['failed'] = mp_bd_saved_failure($failure['at'], $failure['code'], $failure['shown'], $now, who: $who);
         } else {
             $names = array_map(static fn(int $id): string => (string)($clientNames[$id] ?? 'Unassigned'), array_keys($list['failed']));
             sort($names, SORT_NATURAL | SORT_FLAG_CASE);
@@ -154,16 +154,16 @@ function mp_bd_saved_render_test_notice(?array $answer): void
  *
  * @param callable $results prints one element with data-bd-saved-results
  */
-function mp_bd_saved_section(string $tab, int $clientId, string $heading, string $src, string $csrf, callable $results): void
+function mp_bd_saved_section(string $tab, int $clientId, string $heading, string $src, string $csrf, callable $results, bool $clients = true): void
 {
     $id = $tab === 'computers' ? 'client-computers' : 'bd-saved-title';
     ?>
 <section class="bd-saved" aria-labelledby="<?= $id ?>" data-bd-saved data-bd-tab="<?= e($tab) ?>" data-bd-client="<?= $clientId ?>" data-bd-csrf="<?= e($csrf) ?>"
     data-bd-src="<?= e($src) ?>">
     <div class="bd-section-head"><h2 id="<?= $id ?>"><?= e($heading) ?></h2>
-      <?php /* Only one client's computers or threats can be checked at once. Every other tab asks one or two questions. */ ?>
-      <?php if (!in_array($tab, ['computers', 'threats'], true) || $clientId > 0): ?><button type="button" class="btn-ghost btn-sm" data-bd-check-now hidden>Check now</button>
-      <?php else: ?><span>Milepost checks every client in the background. Open a client to check it now.</span><?php endif; ?></div>
+      <?php /* Only one client's computers, threats or detections can be checked at once. Every other tab asks one or two questions. */ ?>
+      <?php if (!in_array($tab, ['computers', 'threats', 'detections'], true) || $clientId > 0): ?><button type="button" class="btn-ghost btn-sm" data-bd-check-now hidden>Check now</button>
+      <?php elseif ($clients): ?><span>Milepost checks every client in the background. Open a client to check it now.</span><?php endif; ?></div>
     <p class="bd-help" role="status" data-bd-saved-note></p>
     <button type="button" class="btn-ghost btn-sm" data-bd-show-new hidden>Show new results</button>
 <?php $results(); ?>
@@ -271,6 +271,7 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
           <td data-bd-verdict><span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$status['key']])) ?>"><?= e($status['label']) ?></span><small><?= e($status['sentence']) ?></small>
             <?php if ($row['no_av']): ?><strong class="tag tag-st-open"><?= e(MP_BD_NO_AV) ?></strong><?php endif; ?>
             <?php if (($row['threats'] ?? 0) > 0): ?><a class="bd-row-threats" href="<?= e(mp_bd_workspace_url('threats', (int)$agent['client_id']) . '&agent_id=' . (int)$agent['id']) ?>"><?= $row['threats_more'] ? 'at least ' : '' ?><?= (int)$row['threats'] ?> open <?= $row['threats'] === 1 ? 'threat' : 'threats' ?></a><?php if ($row['threats_at'] !== null): ?><small>as of <?= e(mp_bd_saved_when($row['threats_at'], $now)) ?></small><?php endif; ?><?php endif; ?>
+            <?php if (($row['detections'] ?? 0) > 0): ?><div><a class="bd-row-threats" href="<?= e(mp_bd_workspace_url('detections', (int)$agent['client_id']) . '&agent_id=' . (int)$agent['id']) ?>"><?= $row['detections_more'] ? 'at least ' : '' ?><?= (int)$row['detections'] ?> <?= $row['detections'] === 1 ? 'detection' : 'detections' ?> in the last 30 days</a><?php if ($row['detections_at'] !== null): ?><small>as of <?= e(mp_bd_saved_when($row['detections_at'], $now)) ?></small><?php endif; ?></div><?php endif; ?>
             <?php foreach ($status['notes'] as $note): ?><small><?= e($note) ?></small><?php endforeach; ?>
             <?php if ($status['button'] === 'install' && mp_os_name_is_server((string)$agent['os_name'])): ?><small>Windows server. Installing on a server from Milepost has not been tested yet.</small><?php endif; ?></td>
           <td data-label="Last seen"><?= e(mp_bd_workspace_time($agent['last_seen_at'] ?? null)) ?></td>

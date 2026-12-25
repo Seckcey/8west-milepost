@@ -5,7 +5,7 @@ require_once __DIR__ . '/security_gateway.php';
 
 // The list of computers is the landing view. The keys are the URLs other pages link to: they do not change.
 const MP_BD_WORKSPACE_TABS = [
-    'computers' => 'Computers', 'threats' => 'Threats', 'products' => 'Packages',
+    'computers' => 'Computers', 'threats' => 'Threats', 'detections' => 'Detections', 'products' => 'Packages',
     'deployments' => 'Install history', 'billing' => 'Licenses', 'setup' => 'Client setup',
 ];
 
@@ -17,18 +17,18 @@ const MP_BD_COMPUTER_STATES = [
     'unprotected' => 'No 8 West Bitdefender', 'look' => 'Needs attention', 'protected' => 'Protected', 'unknown' => "Can't tell",
 ];
 
-/** state, q and page belong to the list of computers; mp_bd_saved_list_query() reads them. fragment asks for a tab's results alone. */
+/** state, q and page belong to the list of computers; mp_bd_saved_list_query() reads them, and Detections has kind for state. fragment asks for a tab's results alone. */
 function mp_bd_workspace_query(array $query): ?array
 {
     $tab = $query['tab'] ?? 'computers';
     if (!is_string($tab) || !isset(MP_BD_WORKSPACE_TABS[$tab])) return null;
-    $list = $tab === 'threats' || ($tab === 'computers' && !isset($query['agent_id'])) ? ['state', 'q', 'page'] : [];
+    $list = $tab === 'threats' || ($tab === 'computers' && !isset($query['agent_id'])) ? ['state', 'q', 'page'] : ($tab === 'detections' ? ['kind', 'q', 'page'] : []);
     if (array_diff(array_keys($query), ['client_id', 'tab', 'agent_id', 'fragment', ...$list]) !== []) return null;
     $value = $query['client_id'] ?? '0';
     if (!is_string($value) || preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', $value) !== 1) return null;
     $out = ['tab' => $tab, 'client_id' => (int)$value];
     if (isset($query['agent_id'])) {
-        if (!in_array($tab, ['computers', 'threats'], true) || (int)$value <= 0 || !is_string($query['agent_id'])
+        if (!in_array($tab, ['computers', 'threats', 'detections'], true) || (int)$value <= 0 || !is_string($query['agent_id'])
             || preg_match('/^[1-9][0-9]{0,9}$/D', $query['agent_id']) !== 1) return null;
         $out['agent_id'] = (int)$query['agent_id'];
     }

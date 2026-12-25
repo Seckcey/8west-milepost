@@ -8,6 +8,7 @@ ai_supervisor|900|*/15 * * * *|portal/cron/ai_supervisor.php; release installs /
 alerts_dispatch|60|* * * * *|portal/cron/alerts_dispatch.php; verified live 2026-11-17
 automation_run|60|* * * * *|portal/cron/automation_run.php; verified live 2026-11-17
 automation_verify|60|* * * * *|portal/cron/automation_verify.php; verified live 2026-11-17
+bitdefender_events|60|* * * * *|portal/cron/bitdefender_events.php; release installs the one-minute entry
 bitdefender_reconcile|300|*/5 * * * *|portal/cron/bitdefender_reconcile.php; verified live 2026-11-17
 bitdefender_status_refresh|300|*/5 * * * *|portal/cron/bitdefender_status_refresh.php; release installs the five-minute entry
 customer_device_operations|60|* * * * *|docs/CUSTOMER_DEVICE_DIAGNOSTICS.md; verified live 2026-11-17

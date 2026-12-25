@@ -799,6 +799,11 @@ return [
         // Westy's diagnosis on the page of a threat: a person asks, and Westy looks at that computer with read-only checks
         // and emails the alert address. It never changes anything. Exactly true switches it on. Needs customer_incidents_enabled.
         'threat_diagnosis_enabled' => false,
+        // Protection > Detections, and threats that usually show up within a minute: what Bitdefender sends to the Security Gateway by
+        // itself. It only reads, and the Gateway answers from its own records. Exactly true switches it on, with
+        // customer_companies_enabled and customer_tenant_slugs. Threats are read again by it only with customer_incidents_enabled.
+        // The Gateway needs its own switch, GATEWAY_EVENT_PUSH_ENABLED. Off: no tab, and the Gateway is not asked.
+        'customer_events_enabled' => false,
         // Changes an administrator asks Bitdefender for, each with its own switch and by themselves off. They need the
         // Gateway's switches of the same purpose, migration 2026-12-24_bitdefender_actions.sql, and a key of their own that
         // no other channel uses. customer_isolation_enabled: cut a computer off the network and reconnect it.
