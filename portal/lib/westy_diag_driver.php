@@ -21,8 +21,7 @@ function diag_threat_turn(mixed $data,array $files):array
 {
     $script=null;
     if(is_array($data)&&($data['done']??null)===false&&is_string($asked=$data['probe_script']??null)){
-        // Only Milepost writes the script of a check. Copied word for word it could still hold a path of the model's own.
-        try{$script=westy_threat_check_compile($asked,$files);if($script===null&&westy_threat_check_identity($asked)!==null)throw new InvalidArgumentException('A check is asked for by its name.');}
+        try{$script=westy_threat_check_compile($asked,$files);}
         catch(InvalidArgumentException){return ['ok'=>false,'error'=>'invalid threat check','turn'=>null];}
         // Its length is Milepost's own business, not one of the model.
         if($script!==null)$data['probe_script']='threat check';

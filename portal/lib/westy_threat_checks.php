@@ -92,6 +92,8 @@ function westy_threat_check_identity(string $script): ?string
  */
 function westy_threat_check_compile(mixed $probeScript, array $files): ?string
 {
+    // Every script of a check has this line. The AI never gets one, and a copy could hold a path of its own.
+    if (is_string($probeScript) && str_contains($probeScript, "[ordered]@{check='")) throw new InvalidArgumentException('A check is asked for by its name.');
     $asked = is_string($probeScript) ? json_decode(trim($probeScript), true, 8) : $probeScript;
     if (!is_array($asked)) return null;
     $list = array_is_list($asked) ? $asked : [$asked];
@@ -246,7 +248,7 @@ function westy_threat_forms(): array
             'commands' => [['last' => 'time', 'times' => 'number', 'characters' => 'number', 'runs' => $described]], 'started_the_way_milepost_does' => [['last' => 'time', 'times' => 'number', 'characters' => 'number']]],
         'sign_ins' => ['remote_desktop' => [['user' => 'text 60', 'from' => 'text 60'] + $times], 'signed_in' => [['user' => 'text 80', 'how' => 'at the screen(?:, offline)?|Remote Desktop', 'from' => 'text 60'] + $times],
             'failed_events_read' => 'number', 'failed' => [['user' => 'text 80', 'from' => 'text 60', 'logon_type' => '\d{0,3}'] + $times]],
-        'accounts' => ['domain_controller' => 'yes/no', 'local_accounts' => [['name' => 'text 60', 'on' => 'yes/no', 'last_sign_in' => 'time', 'pw_set' => 'time']], 'administrators' => [['name' => 'text 80', 'kind' => '[\p{L} ]{1,20}, (?:Local|ActiveDirectory|AzureAD|MicrosoftAccount|Unknown)|member']],
+        'accounts' => ['domain_controller' => 'yes/no', 'local_accounts' => [['name' => 'text 60', 'on' => 'yes/no', 'last_sign_in' => 'time', 'pw_set' => 'time']], 'administrators' => [['name' => 'text 80', 'kind' => '(?:User|Group|Computer|Another kind), (?:Local|ActiveDirectory|AzureAD|MicrosoftAccount|Unknown)|member']],
             'changes_last_30_days' => [['at' => 'time', 'what' => 'account (?:made|switched on|removed)|pw reset|added to a (?:domain|local|universal) group', 'account' => 'text 90', 'group' => 'text 60', 'by' => 'text 60']]],
         'protection' => ['services' => [['name' => 'EP(?:Security|Protected|Integration|Update)Service|EPRedline|WinDefend|WdNisSvc|Sense|mpssvc|wscsvc|EventLog|another service of Bitdefender', 'state' => $running]],
             'antivirus' => [['name' => '(?i:bitdefender|defender|norton|mcafee|sophos|eset|avast|avg|kaspersky|trend micro|webroot|malwarebytes|crowdstrike|sentinel)|another product', 'on' => 'yes/no', 'up_to_date' => 'yes/no']],
@@ -510,7 +512,7 @@ Part 'The role of this computer' {$dc=(Get-CimInstance Win32_ComputerSystem -Ope
 if($r.domain_controller){[void]$notes.Add('Local accounts: a domain controller has none')}else{
 Part 'Local accounts' {Put 'local_accounts' (Get-LocalUser|Sort-Object Enabled,PasswordLastSet -Descending|ForEach-Object{[pscustomobject]@{name=(Cut $_.Name 60);on=$_.Enabled;last_sign_in=(Utc $_.LastLogon);pw_set=(Utc $_.PasswordLastSet)}}) 25}
 Part 'Administrators' {
-$who=try{Get-LocalGroupMember -SID 'S-1-5-32-544'|ForEach-Object{[pscustomobject]@{name=(Cut $_.Name 80);kind="$($_.ObjectClass), $($_.PrincipalSource)"}}}catch{
+$who=try{Get-LocalGroupMember -SID 'S-1-5-32-544'|ForEach-Object{[pscustomobject]@{name=(Cut $_.Name 80);kind="$(if($_.ObjectClass -match '^(User|Group|Computer)$'){$matches[1]}else{'Another kind'}), $($_.PrincipalSource)"}}}catch{
 $group=(Get-LocalGroup -SID 'S-1-5-32-544').Name
 ([ADSI]"WinNT://$env:COMPUTERNAME/$group,group").psbase.Invoke('Members')|ForEach-Object{[pscustomobject]@{name=(Cut ($_.GetType().InvokeMember('ADsPath','GetProperty',$null,$_,$null) -replace '^WinNT://') 80);kind='member'}}}
 Put 'administrators' $who 25}}

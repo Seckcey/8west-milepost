@@ -186,4 +186,14 @@ $entries = westy_threat_entries($many);
 foreach ($entries as $entry) wtf_check(str_contains($entry, 'path (can be checked): ') === isset($copy['files'][strstr($entry, ' ', true)]), "the AI is told which: $entry");
 foreach ($copy['files'] as $id => $file) wtf_check(westy_threat_check_compile('[{"check":"file","entry":"' . $id . '"}]', $copy['files']) === westy_threat_check_script('file', ['entry' => $id] + $file), "and may ask for $id");
 
+// A big threat: what did not fit into the text, or not whole, can't be asked for either.
+$long = static fn(int $n): string => "C:\\Temp\\$n-" . str_repeat('b', 180) . '.exe';
+$big = $details(['nodes' => array_map(static fn(int $n): array => bd_test_incident_node($n, ['path' => $long($n), 'trigger' => $n === 200]), range(1, 200))]);
+$copy = westy_threat_copy($big);
+$text = "\n{$copy['threat_steps']}\n{$copy['threat_steps_more']}\n";
+wtf_check(count(westy_threat_files($big)) === 200 && count($copy['files']) > 5 && count($copy['files']) < 60 && isset($copy['files']['n200']) && !isset($copy['files']['n199']), 'only a part of them: ' . count($copy['files']));
+foreach (range(1, 200) as $n) wtf_check(isset($copy['files']["n$n"]) === str_contains($text, "\n  path (can be checked): {$long($n)}\n"), "n$n can be asked for exactly when its path was sent");
+try { westy_threat_check_compile('[{"check":"file","entry":"n199"}]', $copy['files']); $refused = false; } catch (InvalidArgumentException) { $refused = true; }
+wtf_check($refused, 'an entry that was left out is refused');
+
 echo "PASS: Westy threat facts ($checks checks)\n";

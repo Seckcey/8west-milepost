@@ -274,7 +274,7 @@ $files = westy_threat_files($details);
 $turn = static fn(string $script): array => diag_threat_turn(['hypothesis' => 'x', 'probe_script' => $script, 'explanation' => 'x', 'done' => false, 'report' => null], $files);
 $own = westy_threat_check_script('file', ['entry' => 'n1'] + $files['n1']);
 check($turn('[{"check":"file","entry":"n1"}]')['turn']['probe_script'] === $own && !str_contains($own, 'sam') && westy_threat_check_identity($own) === 'threat:file', 'an entry of the threat becomes the check of its file, without the name of the person');
-foreach (['[{"check":"file","entry":"n2"}]', '[{"check":"file","entry":"n3"}]', '[{"check":"file","path":"C:\\\\Users\\\\Public\\\\a.exe"}]', $own, westy_threat_check_script('file', ['entry' => 'n1', 'path' => 'C:\\Windows\\a.exe', 'user' => '']), $checkBytes] as $no) {
+foreach (['[{"check":"file","entry":"n2"}]', '[{"check":"file","entry":"n3"}]', '[{"check":"file","path":"C:\\\\Users\\\\Public\\\\a.exe"}]', $own, westy_threat_check_script('file', ['entry' => 'n1', 'path' => 'C:\\Windows\\a.exe', 'user' => '']), $checkBytes, "$own\n", " $own"] as $no) {
     check($turn($no) === ['ok' => false, 'error' => 'invalid threat check', 'turn' => null], 'refused before anything is written: ' . substr($no, 0, 60));
 }
 

@@ -58,11 +58,14 @@ function westy_threat_copy(array $details, array $ours = []): array
     // Room for the last line, which says how much is missing.
     [$more, $left] = westy_threat_fit($left, WESTY_THREAT_FIELD - 100);
     if ($left !== []) $more = ltrim($more . "\n" . count($left) . ' more entries are not shown here.');
-    return ['threat' => $threat, 'threat_steps' => $first, 'threat_steps_more' => $more, 'files' => westy_threat_files($details)];
+    // Only what the AI was really shown, and whole, can be asked for.
+    $shown = [];
+    foreach ($entries as $entry) if (str_contains("\n$first\n$more\n", "\n$entry\n")) $shown[strstr($entry, ' ', true)] = true;
+    return ['threat' => $threat, 'threat_steps' => $first, 'threat_steps_more' => $more, 'files' => array_intersect_key(westy_threat_files($details), $shown)];
 }
 
 /**
- * The files of this threat that can be looked at on the computer, by the id of their entry: only where the AI was shown the whole path.
+ * The files of this threat that can be looked at on the computer, by the id of their entry: only where the whole path can be shown.
  * The name of a user's folder is replaced by its mark (westy_threat_user), so the check finds the folder of that person and no other.
  * @return array<string,array{path:string,user:string}>
  */
