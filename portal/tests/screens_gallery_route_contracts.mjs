@@ -135,6 +135,14 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
       assert.deepEqual(buttons, []);
     }
   }
+  if (screen === 'bitdefender_agent.php') {
+    assert.equal(status, 200);
+    const card = page.locator('#bd-agent');
+    const switches = await card.locator('button[id^="bd-switch-"]').count();
+    if (state === 'not-linked') assert.match(await card.innerText(), /Milepost does not know which record at Bitdefender is this computer\./);
+    assert.equal(switches > 0, state === 'ready', 'modules are changed on a computer that is no server');
+    assert.equal(await card.locator('#bd-do-uninstall').count(), state === 'ready' ? 1 : 0, 'and so is Bitdefender uninstalled');
+  }
   if (['bitdefender_isolate.php', 'bitdefender_exclude.php', 'bitdefender_exclusions.php'].includes(screen)) {
     const forms = await page.locator('main form[method="post"]').evaluateAll(all => all.map(form => form.querySelector('input[name="form"]')?.value ?? ''));
     assert.ok(forms.every(form => /^[a-f0-9]{32}$/.test(form)) && new Set(forms).size === forms.length, 'every form has its own mark, so that it asks once');

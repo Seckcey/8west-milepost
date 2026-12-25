@@ -423,6 +423,9 @@ const SCREEN_STATES = {
     { state: 'not-linked', query: 'id={agent.not_linked}', connected: true, roles: ['admin'] },
     { state: 'no-js', query: 'id={agent.online_windows}', connected: true, own: true, noJS: true, roles: ['admin'] },
     { state: 'no-js-state', query: 'id={agent.online_windows}&live=1', connected: true, own: true, noJS: true, roles: ['admin'] }],
+  'bitdefender_agent.php': [{ state: 'ready', query: 'id={agent.online_windows}', connected: true, waitFor: '#bd-modules', roles: ['admin'] },
+    { state: 'server', query: 'id={agent.fs}', connected: true, waitFor: '#bd-modules', roles: ['admin'] },
+    { state: 'not-linked', query: 'id={agent.not_linked}', connected: true, roles: ['admin'] }],
   'bitdefender_exclude.php': [{ state: 'several-clients', query: 'client_id=10&incident=inc_00000000000000000000000000000006', connected: true, roles: ['admin'] },
     { state: 'no-js', query: 'client_id=10&incident=inc_00000000000000000000000000000006', connected: true, own: true, noJS: true, roles: ['admin'] }],
   'bitdefender_exclusions.php': [{ state: 'ours-and-others', connected: true, waitFor: '#bd-exclusions article' },
@@ -698,7 +701,8 @@ function db(): PDO
       customer_mapping_enabled: true, customer_mapping_key_id: 'gallery-companies', customer_mapping_hmac_secret: randomKey(),
       customer_provisioning_enabled: true, customer_provisioning_key_id: 'gallery-creations', customer_provisioning_hmac_secret: randomKey(),
       customer_auto_provision_enabled: true, customer_incidents_enabled: true, customer_events_enabled: true,
-      customer_actions_key_id: 'gallery-changes', customer_actions_hmac_secret: randomKey(), customer_isolation_enabled: true, customer_exclusions_enabled: true },
+      customer_actions_key_id: 'gallery-changes', customer_actions_hmac_secret: randomKey(), customer_isolation_enabled: true, customer_exclusions_enabled: true,
+      customer_modules_enabled: true, customer_uninstall_enabled: true, customer_logs_enabled: true },
   };
   await writeFile(path.join(root, 'config', 'gallery-overrides.json'), JSON.stringify(overrides, null, 2));
   await writeFile(path.join(root, 'config', 'config.php'), `<?php

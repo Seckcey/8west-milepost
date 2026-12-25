@@ -26,6 +26,8 @@ const MP_BD_CHANGE_SECONDS = 90;
 const MP_BD_ACTION_SENDING_SECONDS = 120;
 
 /** Why nothing was done, for the person who asked. A reason that is not here gets a general sentence. */
+/** in_progress for a module: one that nobody knows the outcome of may still come, and another module would undo it. */
+const MP_BD_ACTION_MODULE_WAITS = 'Another change of this computer is still open at Bitdefender, or an earlier change of a module may still be carried out. If Milepost could not find out what came of that one, ask for the same change again. If that is not accepted either, it is still waiting for the computer: try again later, or stop it in GravityZone.';
 const MP_BD_ACTION_REASONS = [
     'disabled' => 'It is switched off at the Security Gateway for your company.',
     'computer_not_listed' => "Bitdefender doesn't list this computer for this client any more.",
@@ -36,11 +38,11 @@ const MP_BD_ACTION_REASONS = [
     'evidence_stale' => 'What the Security Gateway knows about this client is too old. Try again in a few minutes.',
     'computer_changed' => 'The computer has another name at Bitdefender by now. Open the page again and check that it is the right one.',
     'already_so' => 'Bitdefender says it is so already.',
-    'in_progress' => 'Bitdefender is still working on another change of this computer.',
+    'in_progress' => 'Another change of this computer is still open at Bitdefender, or may still be carried out. Try again later.',
     'state_unreadable' => "Bitdefender doesn't say whether this computer is cut off.",
     'modules_unreadable' => "Bitdefender doesn't say everything about this computer's modules, so a change could switch one off by mistake.",
     'module_not_changeable' => "This module can't be changed here.",
-    'server_not_allowed' => 'This is not possible on a server.',
+    'server_not_allowed' => "This is not possible on a server, or while Bitdefender doesn't name the computer's system.",
     'not_windows' => 'This is only possible on a Windows computer.',
     'computer_offline' => 'The computer is offline. Try again when it is on.',
     'exclusion_not_ours' => 'This exclusion was not made in the way Milepost makes them. Remove it in GravityZone.',

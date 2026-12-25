@@ -4,8 +4,13 @@
  * minutes it asks what is due, the longest overdue first and a few clients' incidents at a time, slowly enough
  * that people and installations keep most of the provider's request allowance. From what is saved then it opens
  * and closes the alerts for threats, when they are switched on. It also asks what came of the changes people asked for,
- * and tells the alert address. It only reads from Bitdefender: it starts, repeats and changes no installation. It also deletes
- * saved detections that are too old, also when everything else here is switched off.
+ * tells the alert address, and moves on what they began with Bitdefender's agent on a computer: the check after an
+ * uninstall, and a collection of logs.
+ *
+ * It starts, repeats and changes no installation. The one change it can ask Bitdefender for is to collect the logs of a
+ * collection an administrator began (bitdefender_agent_follow.php). Everything else at Bitdefender it only reads.
+ *
+ * Before all that it deletes saved detections that are too old, also when everything else here is switched off.
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -20,6 +25,7 @@ require_once __DIR__ . '/../lib/bitdefender_saved_refresh.php';
 require_once __DIR__ . '/../lib/bitdefender_saved_software.php';
 require_once __DIR__ . '/../lib/bitdefender_threat_alerts.php';
 require_once __DIR__ . '/../lib/bitdefender_actions.php';
+require_once __DIR__ . '/../lib/bitdefender_agent_follow.php';
 
 // A minute is left before the next run begins.
 $deadline = hrtime(true) + 240 * 1_000_000_000;
@@ -58,6 +64,12 @@ try {
         // First, and with a limit of its own: someone may be waiting to hear that a computer is cut off.
         foreach (mp_bd_actions_pass($pdo, (string)$slug(tenant_require()), $raw, min($deadline, hrtime(true) + 100 * 1_000_000_000)) as $key => $value) {
             if ($value > 0) $total["changes_$key"] = ($total["changes_$key"] ?? 0) + $value;
+        }
+        foreach (mp_bd_uninstall_follow($pdo, min($deadline, hrtime(true) + 30 * 1_000_000_000)) as $key => $value) if ($value > 0) $total["checks_$key"] = ($total["checks_$key"] ?? 0) + $value;
+        // A minute of its own as well. The last one it begins may still have to ask Bitdefender, and that has to end in time too.
+        foreach (mp_bd_agent_work_pass($pdo, mp_bd_agent_logs_collect($pdo, (string)$slug(tenant_require()), $raw),
+            min($deadline - MP_BD_AGENT_LOGS_SECONDS * 1_000_000_000, hrtime(true) + 60 * 1_000_000_000)) as $key => $value) {
+            if ($value > 0) $total["work_$key"] = ($total["work_$key"] ?? 0) + $value;
         }
         $total['software'] += mp_bd_software_refresh($pdo, 500);
         foreach (mp_bd_saved_pass($pdo, (string)$slug(tenant_require()), $raw, $deadline,

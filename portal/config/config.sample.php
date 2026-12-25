@@ -809,6 +809,15 @@ return [
         'customer_actions_hmac_secret' => '',   // protected config.php only; 32-256 bytes
         'customer_isolation_enabled' => false,
         'customer_exclusions_enabled' => false,
+        // Three more of the same kind, for Bitdefender's agent on one computer. customer_modules_enabled: switch one
+        // module on or off. customer_uninstall_enabled: uninstall it. customer_logs_enabled: collect its logs.
+        // customer_uninstall_moves_enabled: also uninstall it from a computer with an included place, once a replacement
+        // computer is recorded. Switch this on only after a supervised test showed that Bitdefender still answers for the
+        // removed computer's record.
+        'customer_modules_enabled' => false,
+        'customer_uninstall_enabled' => false,
+        'customer_uninstall_moves_enabled' => false,
+        'customer_logs_enabled' => false,
         // Separate admin-only company/package creation identity. Enable after gateway migration 007.
         'customer_provisioning_enabled' => false,
         'customer_provisioning_key_id' => '',

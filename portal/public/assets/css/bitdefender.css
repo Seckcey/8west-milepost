@@ -204,3 +204,6 @@
 #bd-threat .card>p:last-child{margin-bottom:0}
 #bd-exclusions .bd-package>.bd-facts:last-child{margin-bottom:0}
 #bd-exclusions details>form{margin-top:12px}
+#bd-agent .bd-package>p:first-child,#bd-modules p.bd-help{margin-top:0}
+#bd-modules p.bd-help{margin-bottom:0}
+@media(max-width:600px){#bd-modules tr{grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:4px 12px}#bd-modules td:last-child{grid-column:1/-1}#bd-modules td:is([data-label="Module"],[data-label="State"])::before{content:none}}

@@ -27,15 +27,17 @@ function bd_match_storage_missing(PDOException $e): bool
  * does not make it this computer. An archived computer's answers count for nobody. Before the table exists
  * nobody can have answered; any other failure is not "no answers".
  *
+ * $archived: also those of archived computers, for what a computer was before it enrolled again.
+ *
  * @return list<array{agent_id:int,company_ref:string,endpoint_ref:string,decision:string,decided_at:string}>
  * @throws BdMatchAnswersUnavailable
  */
-function bd_match_decision_rows(PDO $pdo): array
+function bd_match_decision_rows(PDO $pdo, bool $archived = false): array
 {
     try {
         $st = tenant_prepare($pdo, 'SELECT m.agent_id, m.company_ref, m.endpoint_ref, m.decision, m.decided_at FROM bitdefender_match_decisions m
             JOIN agents a ON a.id = m.agent_id AND a.tenant_id = :agent_tenant
-            WHERE m.tenant_id = :tenant AND a.is_archived = 0 AND (a.client_id = m.client_id OR m.decision = \'old_record\')
+            WHERE m.tenant_id = :tenant' . ($archived ? '' : ' AND a.is_archived = 0') . ' AND (a.client_id = m.client_id OR m.decision = \'old_record\')
             ORDER BY m.agent_id, m.company_ref, m.endpoint_ref');
         $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
         return array_map(static fn(array $row): array => ['agent_id' => (int)$row['agent_id']] + $row, $st->fetchAll(PDO::FETCH_ASSOC));
@@ -44,6 +46,16 @@ function bd_match_decision_rows(PDO $pdo): array
         if (bd_match_storage_missing($e)) return [];
         throw new BdMatchAnswersUnavailable('Match answers unavailable');
     }
+}
+
+/**
+ * Staff called this record an old one of this computer. A record can have an answer for each company it was in: "same computer" for the
+ * client it has now links it, also in bd_deploy_links_from(). $answers: bd_match_decision_rows()
+ */
+function bd_match_called_old(array $answers, int $agentId, string $ref): bool
+{
+    $mine = array_column(array_filter($answers, static fn(array $row): bool => $row['agent_id'] === $agentId && $row['endpoint_ref'] === $ref), 'decision');
+    return in_array('old_record', $mine, true) && !in_array('same_computer', $mine, true);
 }
 
 /** The answers for one computer, keyed by record. Without a company (the account's own list) every answer counts. */
