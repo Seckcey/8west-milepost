@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "customer",
-  "version": "0.5.9",
+  "version": "0.5.10",
   "articles": [
     {
       "id": "cm-invoices",
