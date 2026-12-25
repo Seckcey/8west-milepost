@@ -254,7 +254,7 @@ function westy_threat_own_work(PDO $pdo, int $agentId, array $details): array
         WHERE l.tenant_id=? AND l.action='agent_update' AND l.created_at BETWEEN ? AND ? AND $where ORDER BY l.created_at, l.id LIMIT 200");
     $st->execute([$tid, $from, $to, $agentId]);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) $updates[(int)$row['id']] ??= $row;   // the first of each computer
-    foreach (array_slice($updates, 0, 10, true) as $id => $row) {
+    foreach (array_slice($updates, 0, 5, true) as $id => $row) {
         $names["computer $id"] = $row['name'];
         $version = preg_match('/\bversion=(\d+(?:\.\d+){1,3})\b/', $row['detail'], $m) === 1 ? " to version $m[1]" : '';
         $lines[] = "Update: computer $id fetched an update of Milepost's Agent$version at {$row['created_at']}. It replaces the programs in the folder of the Agent and writes Westy's startup entry.";
@@ -384,27 +384,32 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
         // Bitdefender gives only the name of the program that started another.
         if (preg_match('~^(?:.*\\\\)?EightWestAgent\.exe$~i', $node['parent']) === 1) $agent["was started by a program with the name of Milepost's Agent. Its folder is not given and anyone can use that name, so this proves nothing."][] = $node['id'];
     }
-    $rows = $said = $ours = [];
+    $rows = $close = $said = $ours = [];   // close: the rows of a job that has to do with the threat
+    $list = static fn(array $ids): string => implode(', ', array_slice($ids, 0, 20)) . (count($ids) > 20 ? ' and ' . (count($ids) - 20) . ' more' : '');
     $whole = null;
     foreach ($jobs as $job) {
         $same = $start = $holds = [];
         if (is_string($job['payload'] ?? null) && $job['payload'] !== '') {
-            $script = rtrim(base64_encode(mb_convert_encoding($job['payload'], 'UTF-16LE', 'UTF-8')), '=');
+            $sent = base64_encode(mb_convert_encoding($job['payload'], 'UTF-16LE', 'UTF-8'));
+            $script = rtrim($sent, '=');
             foreach ($commands as $id => $command) {
                 $payload = rtrim($command['payload'], '=');
-                if (!$command['cut'] && $payload === $script) { if ($launched[$id]) $same[] = $id; else $holds[] = $id; }
+                if (!$command['cut'] && $payload === $script) { if ($launched[$id] && $command['payload'] === $sent) $same[] = $id; else $holds[] = $id; }
                 elseif ($command['cut'] && strlen($payload) >= 40 && str_starts_with($script, $payload)) $start[] = $id;
             }
         }
         $there = ($job['elsewhere'] ?? null) === null ? '' : " on computer {$job['agent_id']}";
         if ($there !== '') $names["computer {$job['agent_id']}"] = (string)$job['elsewhere'];
-        if ($same !== []) { if ($whole === null && westy_threat_explains($details, $same)) $whole = (int)$job['id']; $said[] = implode(', ', $same) . " ran exactly the script of Milepost's job {$job['id']}$there."; }
-        if ($start !== []) { $said[] = implode(', ', $start) . " begins like the script of Milepost's job {$job['id']}$there. The end of the command was cut, so it is likely but not certain that they are the same."; }
-        if ($holds !== []) $said[] = implode(', ', $holds) . " has the text of the script of Milepost's job {$job['id']}$there in its command, but the threat doesn't show that Windows PowerShell ran it the way Milepost's Agent does. That only fits and proves nothing.";
+        if ($same !== []) { if ($whole === null && westy_threat_explains($details, $same)) $whole = (int)$job['id']; $said[] = $list($same) . " ran exactly the script of Milepost's job {$job['id']}$there."; }
+        if ($start !== []) { $said[] = $list($start) . " begins like the script of Milepost's job {$job['id']}$there. The end of the command was cut, so it is likely but not certain that they are the same."; }
+        if ($holds !== []) $said[] = $list($holds) . " has the text of the script of Milepost's job {$job['id']}$there in its command, but the threat doesn't show that Windows PowerShell ran it the way Milepost's Agent does. That only fits and proves nothing.";
         foreach ($same as $id) $ours[$id] ??= "is the script of Milepost's job {$job['id']}$there";
         foreach ($start as $id) $ours[$id] ??= "begins like the script of Milepost's job {$job['id']}$there, which is likely but not certain to be the same";
         foreach ($holds as $id) $ours[$id] ??= "has the text of the script of Milepost's job {$job['id']}$there, which proves nothing alone";
-        $rows[] = westy_threat_job_line($job) . ($same === [] ? '' : ' SAME COMMAND AS ' . implode(', ', $same)) . ($start === [] ? '' : ' SAME BEGINNING AS ' . implode(', ', $start)) . ($holds === [] ? '' : ' SAME TEXT IN ' . implode(', ', $holds));
+        $row = westy_threat_job_line($job) . ($same === [] ? '' : ' SAME COMMAND AS ' . $list($same)) . ($start === [] ? '' : ' SAME BEGINNING AS ' . $list($start)) . ($holds === [] ? '' : ' SAME TEXT IN ' . $list($holds));
+        if ($same === [] && $start === [] && $holds === []) $rows[] = $row;
+        elseif ($whole === (int)$job['id']) array_unshift($close, $row);
+        else $close[] = $row;
     }
     [$from, $to] = westy_threat_window($details);
     $lines = ['Times are UTC. Milepost looked at what it ran on this computer from ' . gmdate('Y-m-d H:i', $from) . ' to ' . gmdate('Y-m-d H:i', $to) . '.'];
@@ -412,12 +417,16 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
     $here = array_filter($jobs, static fn(array $job): bool => ($job['elsewhere'] ?? null) === null);
     if ($here === []) $lines[] = 'Milepost ran nothing on it in that time.';
     elseif (count($here) >= WESTY_THREAT_JOBS) $lines[] = 'There may be more than these ' . WESTY_THREAT_JOBS . ' jobs. They are the ones nearest to the alarm.';
-    $lines = [...$lines, ...array_slice($said, 0, 5), ...$own];
+    // What decides comes first: the end of a long text is left out.
+    $decides = $whole === null ? [] : array_splice($close, 0, 1);
+    $lines = [...$lines, ...$decides, ...array_slice($said, 0, 5), ...array_slice($close, 0, 5), ...$own];
     if ($said === [] && $jobs !== []) $lines[] = 'No command in the threat was recognised as one of these jobs.';
-    if ($names !== []) $lines[] = 'Names that these computers and devices give themselves, never evidence: ' . implode(', ', array_map(static fn(string $of, string $name): string => "$of = \"" . westy_threat_own_name($name) . '"', array_keys(array_slice($names, 0, 12)), array_slice($names, 0, 12))) . '.';
+    $last = $names === [] ? [] : ['Names that these computers and devices give themselves, never evidence: ' . implode(', ', array_map(static fn(string $of, string $name): string => "$of = \"" . westy_threat_own_name($name) . '"', array_keys(array_slice($names, 0, 12)), array_slice($names, 0, 12))) . '.'];
     foreach ($agent as $how => $ids) $lines[] = implode(', ', array_slice($ids, 0, 20)) . " $how";
-    [$text, $left] = westy_threat_fit([...$lines, ...$rows], WESTY_THREAT_FIELD - 100);
-    if ($left !== []) $text .= "\n" . count($left) . ' more jobs are not shown here.';
+    [$text, $left] = westy_threat_fit([...$lines, ...$last, ...array_slice($close, 5), ...$rows], WESTY_THREAT_FIELD - 100);
+    $jobless = count(array_filter($left, static fn(string $line): bool => preg_match('/\AJob \d/', $line) === 1));
+    if ($jobless > 0) $text .= "\n$jobless more jobs are not shown here.";
+    if (count($left) > $jobless) $text .= "\n" . (count($left) - $jobless) . ' more lines about Milepost\'s own work are not shown here.';
     return ['text' => $text, 'matched_job_id' => $whole, 'ours' => $ours];
 }
 

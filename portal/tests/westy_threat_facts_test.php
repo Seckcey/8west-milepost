@@ -187,10 +187,23 @@ $args = substr($agent, strpos($agent, ' -NoProfile')) . $encode($script);
 foreach ([["\"$real\"$args", []], ["$real$args", ['path' => $real]], ["powershell.exe$args", ['path' => strtolower($real)]], ["\"powershell.exe\"$args ", ['path' => '\Device\HarddiskVolume3\Windows\System32\WindowsPowerShell\v1.0\powershell.exe']]] as [$command, $node]) wtf_check($launch($command, $node)['matched_job_id'] === 12, 'the way of the Agent: ' . substr($command, 0, 70));
 foreach (['no path of the program' => ["powershell.exe$args", []], 'another program' => ["C:\Users\Public\powershell.exe$args", []], 'another program behind the name' => ["powershell.exe$args", ['path' => 'C:\Users\Public\powershell.exe']], 'two programs' => ["C:\Users\Public\a.exe$args", ['path' => $real]],
     'an argument of something else' => ["C:\Windows\System32\sample.exe -note$args", ['path' => 'C:\Windows\System32\sample.exe']], 'more after it' => ["\"$real\"$args; other", []], 'more before it' => ["\"$real\" -File other.ps1$args", []], 'twice' => ["\"$real\"$args$args", []],
-    'other options' => ["\"$real\" -EncodedCommand " . $encode($script), []], 'a second line' => ["\"$real\"$args\nother", []], 'not a program' => ["\"$real\"$args", ['kind' => 'file']]] as $what => [$command, $node]) {
+    'an end too much' => ["\"$real\"" . $args . '=', []], 'other options' => ["\"$real\" -EncodedCommand " . $encode($script), []], 'a second line' => ["\"$real\"$args\nother", []], 'not a program' => ["\"$real\"$args", ['kind' => 'file']]] as $what => [$command, $node]) {
     $found = $launch($command, $node);
     wtf_check($found['matched_job_id'] === null && !str_contains($found['text'], 'SAME COMMAND AS') && !str_contains($found['text'], 'ran exactly') && str_contains($found['text'], ' SAME TEXT IN n3') && str_contains($found['ours']['n3'], 'proves nothing alone'), "only the same text: $what: " . $found['text']);
 }
+
+// The end of the encoded part is part of the command: without it, it is another one.
+foreach (["$script#", "$script##", "$script###"] as $body) {
+    $whole = $encode($body);
+    $bare = rtrim($whole, '=');
+    foreach (array_unique([$whole, $bare, "$bare=", "$bare=="]) as $sent) wtf_check(($ran($agent . $sent, [$job(12, ['payload' => $body])])['matched_job_id'] === 12) === ($sent === $whole), 'only the end that the Agent writes: ' . substr($sent, -4));
+}
+// Much of everything: the job that decides is still there, and what is missing is counted as what it is.
+$noise = array_map(static fn(int $n): string => "Update: computer $n " . str_repeat('x', 230), range(1, 20));
+$found = westy_threat_activity_text([...array_map(static fn(int $n): array => $job($n), range(100, 130)), $job(12, ['payload' => $script])],
+    $details(['nodes' => array_map(static fn(int $n): array => bd_test_incident_node($n, ['trigger' => true, 'command' => $agent . $encode($script)]), range(1, 200))]), $noise, array_combine(array_map(static fn(int $n): string => "computer $n", range(1, 12)), array_fill(0, 12, str_repeat('n', 60))));
+wtf_check($found['matched_job_id'] === 12 && preg_match('/^Job 12: .* SAME COMMAND AS n1, .* and 180 more$/m', $found['text']) === 1 && strlen($found['text']) <= WESTY_THREAT_FIELD
+    && str_contains($found['text'], "\n31 more jobs are not shown here.") && preg_match("/\n\d+ more lines about Milepost's own work are not shown here\.$/", $found['text']) === 1, 'what decides is never crowded out: ' . $found['text']);
 
 $parent = static fn(string $path): string => $ran('', [], ['parent' => $path])['text'];
 // Bitdefender names the parent only by its file, in small letters.

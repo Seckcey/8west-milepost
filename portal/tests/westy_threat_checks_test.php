@@ -134,10 +134,12 @@ foreach (['T1003 OS Credential Dumping', 'Credential Access', 'Access Token Mani
 $refusal = static fn(string $check, string $words): string => "\nAt line:1 char:1\r\n+ " . substr(strtok($scripts[$check], "\n"), 0, 69) . " ...\r\n+ " . str_repeat('~', 69) . "\r\n$words\r\n\n";
 $english = 'This script contains malicious content and has been blocked by your antivirus software.';
 foreach (['services', 'connections', 'file'] as $key) {
-    wtc_check(westy_threat_answer($refusal($key, $english), $key) === WESTY_THREAT_BLOCKED, "$key: blocked by the antivirus");
-    wtc_check(westy_threat_answer($refusal($key, 'Dieses Skript wurde gesperrt.'), $key) === WESTY_THREAT_MAYBE_BLOCKED, "$key: another language is a maybe");
+    wtc_check(westy_threat_answer($refusal($key, $english), $key, $scripts[$key]) === WESTY_THREAT_BLOCKED, "$key: blocked by the antivirus");
+    wtc_check(westy_threat_answer($refusal($key, 'Dieses Skript wurde gesperrt.'), $key, $scripts[$key]) === WESTY_THREAT_MAYBE_BLOCKED, "$key: another language is a maybe");
 }
-foreach ([$english, "x\n$english", "At line:1 char:1\n+ Get-Item x\n+ ~~~~~~~~~~~~\n$english", $refusal('services', $english) . 'more', 'before ' . $refusal('services', $english)] as $odd) wtc_check(westy_threat_answer($odd, 'services') === WESTY_THREAT_MAYBE_BLOCKED, "the words alone are no proof: $odd");
+foreach ([$english, "x\n$english", "At line:1 char:1\n+ Get-Item x\n+ ~~~~~~~~~~~~\n$english", $refusal('services', $english) . 'more', 'before ' . $refusal('services', $english), $refusal('file', $english), str_replace('FullLanguage', 'FullLanguagf', $refusal('services', $english)), str_replace('~ ', '~', str_replace(str_repeat('~', 69), str_repeat('~', 68), $refusal('services', $english))),
+    str_replace(' ...', '', $refusal('services', $english))] as $odd) wtc_check(westy_threat_answer($odd, 'services', $scripts['services']) === WESTY_THREAT_MAYBE_BLOCKED, "the words alone are no proof: $odd");
+wtc_check(westy_threat_answer($refusal('file', $english), 'file', westy_threat_check_script('file', $at('C:\\other.exe'))) === WESTY_THREAT_MAYBE_BLOCKED && westy_threat_answer($refusal('services', $english), 'services') === WESTY_THREAT_MAYBE_BLOCKED, 'the line of another file, or nothing to compare it with');
 foreach (['', 'Access is denied.', "At line:9 char:1\n+ Get-Item x\n+ ~~~~~~~~~~~\nIt failed.", '[timed out after 5 minutes]', '{"check":"services"'] as $other) wtc_check(westy_threat_answer($other, 'services') === 'The check gave no answer that Milepost can read.', "neither: $other");
 wtc_check(!str_contains(westy_threat_answer(json_encode(['check' => 'connections', 'open' => [], 'x' => $english]), 'connections'), 'antivirus'), 'an answer is an answer, whatever stands in it');
 $probe = static fn(string $script, ?string $result): array => ['script' => $script, 'result_excerpt' => $result];

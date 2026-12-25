@@ -169,11 +169,11 @@ const WESTY_THREAT_PS_SHORT = ['ForEach-Object' => '%', 'Where-Object' => '?', '
  * What a check answered, before it is stored and any AI reads it. Whoever controls the computer controls this text, so it is read by
  * the form of the check that was asked for. What has no place in that form is dropped and counted, never repeated.
  */
-function westy_threat_answer(string $output, string $check): string
+function westy_threat_answer(string $output, string $check, ?string $script = null): string
 {
     $form = westy_threat_forms()[$check] ?? null;
     $data = json_decode(trim($output), true, 16);
-    if ($form === null || !is_array($data) || ($data['check'] ?? null) !== $check) return westy_threat_no_answer($output);
+    if ($form === null || !is_array($data) || ($data['check'] ?? null) !== $check) return westy_threat_no_answer($output, $script);
     $lists = array_keys(array_filter($form, static fn(mixed $one): bool => is_array($one) && array_is_list($one)));
     $dropped = 0;
     $out = westy_threat_form($data, ['now_utc' => 'time', 'left_out' => array_fill_keys($lists, 'number')] + $form, $dropped, ['check', 'not_read']);
@@ -187,13 +187,16 @@ function westy_threat_answer(string $output, string $check): string
 /**
  * Why there is no answer. An antivirus stops a script before its first line: Windows then repeats that line and says so in the
  * language of the computer, without any code. Only the English words are known, so another language is a maybe, and so are these
- * words without the rest. The computer says all this itself: one that is taken over can say it too.
+ * words without the rest. The computer says all this itself: one that is taken over can say it too. $script: the check that was sent.
  */
-function westy_threat_no_answer(string $output): string
+function westy_threat_no_answer(string $output, ?string $script): string
 {
     $words = 'This script contains malicious content and has been blocked by your antivirus software\.';
-    $refused = '\A\s*At line:1 char:1\R\+ (?:if\(\$ExecutionContext\.SessionState|\$entry=)[^\r\n]*\R\+ +~{10,}\s*';
-    if (preg_match("/$refused$words\s*\z/", $output) === 1) return WESTY_THREAT_BLOCKED;
+    // Windows shows the beginning of the line, " ..." when that is not all of it, and a line under just what it shows.
+    if ($script !== null && preg_match("/\A\s*At line:1 char:1\R\+ ([^\r\n]{20,}?)( \.\.\.)?\R\+ (~+)\s*$words\s*\z/", $output, $m) === 1) {
+        $first = strtok($script, "\n");
+        if (strlen($m[3]) === strlen($m[1]) && ($m[2] === '' ? $m[1] === $first : str_starts_with($first, $m[1]))) return WESTY_THREAT_BLOCKED;
+    }
     if (preg_match("/$words/", $output) === 1 || preg_match('/^\+ (?:if\(\$ExecutionContext\.SessionState|\$entry=).*\R\+ +~{10,}/m', $output) === 1) return WESTY_THREAT_MAYBE_BLOCKED;
     return 'The check gave no answer that Milepost can read.';
 }
