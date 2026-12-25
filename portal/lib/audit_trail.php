@@ -487,6 +487,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'assistant_diag_start'  => 'Started a Westy diagnosis',
     'assistant_diag_abort'  => 'Stopped a Westy diagnosis',
     'assistant_diag'        => 'Recorded a problem in a Westy diagnosis',
+    'assistant_diag_note'   => 'Recorded a step of a Westy diagnosis',
     'assistant_diag_exec'   => 'Ran a Westy check on a computer',
     'assistant_diag_recall' => 'Looked up similar past Westy diagnoses',
     'assistant_diag_guides' => 'Included staff guides in a Westy diagnosis',

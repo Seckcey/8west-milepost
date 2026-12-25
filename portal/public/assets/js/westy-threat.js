@@ -14,7 +14,7 @@
     let failures = 0;
     let asking = false;
     let leaving = false;
-    let later = false;
+    let held = null;       // a newer card that waits until the hand is off the list
     let news = false;      // Bitdefender said something, and the card has not heard of it yet
     let again = false;
 
@@ -75,7 +75,7 @@
         // Someone is choosing a computer: the list must not close under their hand.
         const choosing = document.activeElement && document.activeElement.matches('#westy-threat select');
         const changed = lost || panel.dataset.westyMark !== card.dataset.westyMark;
-        later = changed && Boolean(choosing);
+        held = changed && choosing ? panel : null;
         if (!leaving && !choosing && changed) show(panel);
         // It stays until the hand is off the list, but a button that is gone in the new card does nothing any more.
         const start = card.querySelector('#westy-threat-start');
@@ -104,9 +104,16 @@
       leaving = true;
       clearTimeout(timer);
     });
-    // The list has let go, and there was news meanwhile.
+    // The list has let go: what came meanwhile is shown without asking again. A click on the button that took the focus comes first.
     document.addEventListener('focusout', event => {
-      if (later && event.target.matches('#westy-threat select')) setTimeout(ask);
+      if (!held || !event.target.matches('#westy-threat select')) return;
+      setTimeout(() => {
+        if (!held || leaving || document.activeElement?.matches('#westy-threat select')) return;
+        const panel = held;
+        held = null;
+        show(panel);
+        plan();
+      }, 300);
     });
     // Bitdefender has answered the page. What it said can change what Westy can do.
     document.addEventListener('bd-panel-shown', () => {

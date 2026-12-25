@@ -5,7 +5,8 @@ declare(strict_types=1);
  * computer around that time. $details is what mp_bd_incident_read() returned as data.
  *
  * Everything here is written by an attacker as far as we know. Each value stays on one line behind our own label, so no value
- * can look like another entry. The bodies of Milepost's own scripts are never copied: they may hold secrets.
+ * can look like another entry. A command, a script and what a registry value holds are never quoted, only described
+ * (westy_threat_describe.php): they may hold secrets. The person sees them on the page of the threat.
  */
 require_once __DIR__ . '/westy_threat_checks.php';
 
@@ -15,16 +16,8 @@ const WESTY_THREAT_JOBS = 40;
 /** The Agent starts a longer script from a file (JobRunner.cs: 24,000 base64 characters), so it is not in any command. */
 const WESTY_THREAT_SCRIPT_MAX = 9000;
 
-/** The Agent's way to start a script (JobRunner.cs). Anyone can copy it, so it hides the text and proves nothing. */
+/** The Agent's way to start a script (JobRunner.cs). Anyone can copy it, so it proves nothing. */
 const WESTY_THREAT_OWN_WAY = '/-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand\s/i';
-
-/** One line, without what may be a secret (westy_threat_hide), of at most $max characters. */
-function westy_threat_line(string $text, int $max): string
-{
-    $text = trim(preg_replace('/[\s\p{C}]+/u', ' ', mb_scrub($text, 'UTF-8')) ?? '');
-    $text = westy_threat_hide($text);
-    return mb_strlen($text) > $max ? mb_substr($text, 0, $max) . '...[cut]' : $text;
-}
 
 /** As many whole lines as fit, and how many did not. @return array{0:string,1:list<string>} the text and the lines left over */
 function westy_threat_fit(array $lines, int $max): array
@@ -37,7 +30,7 @@ function westy_threat_fit(array $lines, int $max): array
 
 /**
  * @param array<string,string> $ours the entries that run a script of Milepost, and which. Such a script can hold a customer's secrets, so
- *        its text is not repeated. The same goes for one that was started the way the Agent starts them, also when no job is known for it.
+ *        it is named and not even described.
  * @return array{threat:string,threat_steps:string,threat_steps_more:string}
  */
 function westy_threat_copy(array $details, array $ours = []): array
@@ -51,7 +44,7 @@ function westy_threat_copy(array $details, array $ours = []): array
         ($incident['computer_count'] ?? 1) > 1 ? "Computers in it: {$incident['computer_count']}. Only one of them can be checked here." : '',
     ];
     foreach (['summary' => 'What happened', 'cause' => 'Why Bitdefender thinks so'] as $key => $label) {
-        foreach (array_slice($details[$key], 0, 5) as $text) $lines[] = $line($label, $text, 350);
+        foreach (array_slice($details[$key], 0, 5) as $text) if (trim($text) !== '') $lines[] = "$label: " . westy_threat_story($text, 350);
     }
     foreach (array_slice($details['detections'], 0, 15) as $found) {
         $lines[] = $line('Detection', $found['name'] . ($found['by'] === '' ? '' : " (by {$found['by']})"), 160) . ($found['nodes'] === [] ? '' : ' on ' . implode(', ', array_slice($found['nodes'], 0, 6)));
@@ -90,23 +83,27 @@ function westy_threat_entries(array $details, array $ours = []): array
     $out = [];
     foreach (array_unique([...$walk($parents), ...$walk($children), ...array_keys($nodes)]) as $id) {
         $node = $nodes[$id];
-        $facts = ["$id {$node['kind']}" . ($node['trigger'] ? ' RAISED THE ALARM' : ''), 'name: ' . westy_threat_line($node['name'], 120)];
+        // Only what names a program, a file, a person or a computer is a name. The others can be any text.
+        $name = match ($node['kind']) {
+            'process', 'file' => westy_threat_path($node['name'], 120), 'user', 'group', 'computer' => westy_threat_line($node['name'], 120),
+            'address' => westy_threat_address($node['name']), default => '',
+        };
+        $facts = ["$id {$node['kind']}" . ($node['trigger'] ? ' RAISED THE ALARM' : '')];
         if (isset($parents[$id])) $facts[] = 'comes from: ' . implode(', ', array_slice(array_keys($parents[$id]), 0, 5));
         if ($node['at'] !== null) $facts[] = 'at: ' . gmdate('Y-m-d H:i:s', (int)strtotime($node['at']));
-        foreach (['path' => 260, 'parent' => 260, 'command' => 500, 'user' => 80, 'address' => 200, 'registry_path' => 260, 'registry_value' => 100, 'registry_data' => 200] as $key => $max) {
-            if ($node[$key] === '') continue;
-            $value = $key === 'registry_data' && westy_threat_secret_name($node['registry_value']) ? WESTY_THREAT_HIDDEN : $node[$key];
-            if ($key === 'command' && ($encoded = westy_threat_encoded($value)) !== null) {
-                // The model can't read base64, and it would fill the field.
-                $value = str_replace($encoded['payload'], '[' . strlen($encoded['payload']) . ' characters]', $value);
-                $facts[] = 'command: ' . westy_threat_line($value, $max);
-                $facts[] = match (true) {
-                    isset($ours[$id]) => "the encoded part {$ours[$id]}, so its text is not shown",
-                    preg_match(WESTY_THREAT_OWN_WAY, $node[$key]) === 1 => "the encoded part was started the way Milepost's Agent starts its scripts, but no job is known for it. Its text is not shown. Anyone can start a script this way, so this proves nothing",
-                    default => 'the encoded part says: ' . westy_threat_line($encoded['text'], $max),
-                };
-            } else {
-                $facts[] = str_replace('_', ' ', $key === 'parent' ? 'started by' : $key) . ': ' . westy_threat_line($value, $max);
+        foreach (['name' => $name, 'path' => westy_threat_path($node['path'], 260), 'started by' => westy_threat_path($node['parent'], 260), 'user' => westy_threat_line($node['user'], 80),
+            'address' => $node['address'] === '' ? '' : westy_threat_address($node['address']), 'registry key' => $node['registry_path'] === '' ? '' : westy_threat_key($node['registry_path']),
+            'registry value' => $node['registry_value'] === '' ? '' : westy_threat_value($node['registry_value']),
+            'registry data' => $node['registry_data'] === '' ? '' : westy_threat_describe($node['registry_data']) . '; ' . mb_strlen($node['registry_data']) . ' characters'] as $label => $value) {
+            if ($value !== '') $facts[] = "$label: $value";
+        }
+        if ($node['command'] !== '') {
+            $facts[] = 'command: ' . westy_threat_describe($node['command']) . '; ' . mb_strlen($node['command']) . ' characters';
+            $encoded = westy_threat_encoded($node['command']);
+            if (isset($ours[$id])) $facts[] = "the encoded part {$ours[$id]}";
+            elseif ($encoded !== null) {
+                $facts[] = 'the encoded part is a script: ' . westy_threat_describe($encoded['text'], true) . '; ' . mb_strlen($encoded['text']) . ' characters' . ($encoded['cut'] ? ', and its end is missing' : '');
+                if (preg_match(WESTY_THREAT_OWN_WAY, $node['command']) === 1) $facts[] = "it was started the way Milepost's Agent starts its scripts, but no job is known for it. Anyone can start a script this way, so this proves nothing";
             }
         }
         foreach (['pid', 'port', 'size'] as $key) if ($node[$key] !== null) $facts[] = "$key: {$node[$key]}";

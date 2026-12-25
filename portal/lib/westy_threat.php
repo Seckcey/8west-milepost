@@ -131,23 +131,32 @@ function westy_threat_may_ask(PDO $pdo, int $sid, int $uid): bool
 }
 
 /**
- * Keeps where a turn was when its minute was over: attempt, corrected, note and the planner's usable answer or null. It may
- * hold what an attacker wrote, so it goes away with the copy of the threat.
+ * The one place that books a call of the planner: it counts for the budget, and its answer is kept with it, both or none. $turn:
+ * attempt, corrected, note and the usable answer or null. A pass that ends early loses nothing, and the next one goes on from here.
+ * What is kept may hold what an attacker wrote, so it goes away with the copy of the threat.
  */
-function westy_threat_keep(PDO $pdo, int $sid, array $late): void
+function westy_threat_book(PDO $pdo, int $sid, int $uid, int $agentId, string $what, ?array $turn): void
 {
-    tenant_query($pdo, "UPDATE westy_threat_diagnoses SET late=? WHERE tenant_id=? AND session_id=? AND state='working'",
-        [json_encode(['probes' => westy_diag_probe_count($pdo, $sid)] + $late, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), tenant_require(), $sid]);
+    $tid = tenant_require();
+    $probes = westy_diag_probe_count($pdo, $sid);
+    $pdo->beginTransaction();
+    try {
+        mp_audit_write($pdo, $tid, $uid, $agentId, 'assistant_diag', "session=$sid planner: $what", '', true);
+        tenant_query($pdo, "UPDATE westy_threat_diagnoses SET late=? WHERE tenant_id=? AND session_id=? AND state='working'",
+            [$turn === null ? null : json_encode(['probes' => $probes] + $turn, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), $tid, $sid]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
 }
 
-/** Takes it out, so it can never be used twice. Null when there is none, or when the investigation has gone on since. */
-function westy_threat_take(PDO $pdo, int $sid): ?array
+/** What is booked and not used yet. Every use of an answer ends the case or adds a check, so with another number of checks it is over. */
+function westy_threat_booked(PDO $pdo, int $sid): ?array
 {
     $text = tenant_query($pdo, "SELECT late FROM westy_threat_diagnoses WHERE tenant_id=? AND session_id=? AND state='working'", [tenant_require(), $sid])->fetchColumn();
-    if (!is_string($text) || tenant_query($pdo, "UPDATE westy_threat_diagnoses SET late=NULL WHERE tenant_id=? AND session_id=? AND state='working' AND late=?",
-        [tenant_require(), $sid, $text])->rowCount() !== 1) return null;
-    $late = json_decode($text, true, 16, JSON_THROW_ON_ERROR);
-    return $late['probes'] === westy_diag_probe_count($pdo, $sid) ? $late : null;
+    $booked = is_string($text) ? json_decode($text, true, 16, JSON_THROW_ON_ERROR) : null;
+    return $booked !== null && $booked['probes'] === westy_diag_probe_count($pdo, $sid) ? $booked : null;
 }
 
 /** Why it can't go on at this moment: offline, busy, westy_off or rate. '' when it can. $live: who is online, when that was asked already. */
@@ -294,8 +303,11 @@ function westy_threat_has_work(PDO $pdo): bool
     }
 }
 
-/** Ends an investigation whose time, session, person, computer or switch is gone. True when it ended. */
-function westy_threat_settle(PDO $pdo, array $row, bool $enabled, int $now, ?array $live = null): bool
+/**
+ * Ends an investigation whose time, session, person, computer or switch is gone. True when it ended. Without $ask it only looks
+ * into the database, and the reason can be a plain "timeout".
+ */
+function westy_threat_settle(PDO $pdo, array $row, bool $enabled, int $now, ?array $live = null, bool $ask = true): bool
 {
     $at = gmdate('Y-m-d H:i:s', $now);
     $id = (int)$row['id'];
@@ -306,11 +318,12 @@ function westy_threat_settle(PDO $pdo, array $row, bool $enabled, int $now, ?arr
         if ($session['status'] === 'done') return $end('done', '');
         if ($session['status'] === 'aborted') return $end('stopped', 'stopped');
         if ($session['status'] === 'error') {
-            return $end('failed', westy_threat_allowed($pdo, (int)$row['client_id'], (int)$row['user_id']) ? 'westy_failed' : 'westy_off');
+            return $end('failed', !$ask || westy_threat_allowed($pdo, (int)$row['client_id'], (int)$row['user_id']) ? 'westy_failed' : 'westy_off');
         }
     }
     if ($now - (int)strtotime($row['created_at'] . ' UTC') >= WESTY_THREAT_LIMIT_S) {
-        $waits = ($session['status'] ?? '') === 'awaiting_approval' ? 'approval' : westy_threat_waits($pdo, $row, $live);
+        $waits = ($session['status'] ?? '') === 'awaiting_approval' ? 'approval'
+            : ($ask ? westy_threat_waits($pdo, $row, $live) : (empty($live[(int)$row['agent_id']]['online']) ? 'offline' : ''));
         return $end('failed', ['approval' => 'approval_timeout', 'offline' => 'offline_timeout', 'busy' => 'busy_timeout', 'westy_off' => 'westy_off'][$waits] ?? 'timeout');
     }
     if (!$enabled) return $end('stopped', 'switched_off');
@@ -341,9 +354,10 @@ function westy_threat_next(PDO $pdo, array $rows, bool $enabled, callable $clock
     $live = rt_presence(array_map('intval', array_column($rows, 'agent_id')), tenant_require());
     $waiting = [];
     foreach ($rows as $n => $row) {
-        if ($n > 0 && $over()) { $again = true; return null; }
-        if (!westy_threat_settle($pdo, $row, $enabled, $clock(), $live) && $row['state'] === 'waiting') $waiting[] = $row;
+        // However slow the others were: what is over ends in this pass, so its copy of the threat goes and its email leaves.
+        if (!westy_threat_settle($pdo, $row, $enabled, $clock(), $live, $n === 0 || !$over()) && $row['state'] === 'waiting') $waiting[] = $row;
     }
+    if ($waiting !== [] && count($rows) > 1 && $over()) { $again = true; return null; }
     foreach ($waiting as $n => $row) {
         if ($n > 0 && $over()) { $again = true; return null; }
         if ($row['next_at'] !== null && strtotime($row['next_at'] . ' UTC') > $clock()) { $again = true; continue; }

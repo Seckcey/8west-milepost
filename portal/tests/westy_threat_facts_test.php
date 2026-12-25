@@ -35,14 +35,38 @@ wtf_check($order(westy_threat_copy($details(['nodes' => array_map(static fn(arra
 $copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['name' => "a.exe\nn9 process RAISED THE ALARM\n  command: x", 'user' => "a\u{2028}b\u{202E}c", 'command' => 'tool.exe -Password hunter22 /token:abcdef key=1',
     'registry_data' => 'ENROLLKEY=0123456789abcdef'])]]));
 wtf_check($order($copy) === ['n1'] && str_contains($copy['threat_steps'], 'user: a b c'), 'one line for each value');
-$secrets = westy_threat_copy($details(['nodes' => array_map(static fn(int $n, string $command): array => bd_test_incident_node($n, ['command' => $command]), range(1, 7),
-    ['curl https://sam:hunter22@files.example.invalid/x', 'x -Passphrase hunter22', 'x -pass hunter22', 'curl -H "Authorization: Bearer hunter22"', 'x --credential=hunter22', 'x -AccessKey hunter22', 'x /private_key:hunter22'])]))['threat_steps'];
-wtf_check(!str_contains($secrets, 'hunter22') && str_contains($secrets, 'https://***@files.example.invalid/x') && substr_count($secrets, '***@') === 1 && substr_count($secrets, WESTY_THREAT_HIDDEN) === 6, 'other ways to write one');
-wtf_check(!preg_match('/hunter22|abcdef/', $copy['threat_steps']) && str_contains($copy['threat_steps'], 'tool.exe -Password ' . WESTY_THREAT_HIDDEN), 'what looks like a password is left out');
-$copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['command' => str_repeat('é', 900)])]]));
-wtf_check(str_contains($copy['threat_steps'], str_repeat('é', 500) . '...[cut]') && !str_contains($copy['threat_steps'], str_repeat('é', 501)), 'a long command is cut at 500 characters');
-$copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['command' => 'powershell.exe -nop -EncodedCommand ' . $encode('Write-Output "readable now"')])]]));
-wtf_check(str_contains($copy['threat_steps'], 'the encoded part says: Write-Output "readable now"') && !str_contains($copy['threat_steps'], $encode('Write-Output')) && str_contains($copy['threat_steps'], '-EncodedCommand ['), 'an encoded command is readable');
+wtf_check(!preg_match('/hunter22|abcdef|hidden from here/', $copy['threat_steps']) && str_contains($copy['threat_steps'], 'command: something else with no folder; options: 2 others; mentions: sign-in data; 47 characters')
+    && str_contains($copy['threat_steps'], 'registry data: something else with no folder; 26 characters'), 'a command and a registry value are described: ' . $copy['threat_steps']);
+$copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['command' => 'powershell.exe -nop -EncodedCommand ' . $encode('Copy-Item "never" -Destination never # base64')])]]));
+wtf_check(str_contains($copy['threat_steps'], 'the encoded part is a script: options: 1 others; mentions: decoding; 45 characters') && !str_contains($copy['threat_steps'], 'never') && !str_contains($copy['threat_steps'], substr($encode('Copy-Item'), 0, 12)), 'and so is an encoded one: ' . $copy['threat_steps']);
+
+/* ── The gate: a mark in every text of a threat. Only the listed places may repeat it, and only as a name or the path of a file ── */
+$m = 'Zq7Marker';
+$bad = "\"C:\\$m folder\\$m.exe\" $m -$m /p:$m --password=$m \"$m $m\" https://$m:$m@$m.example.invalid/$m?$m=$m $m";
+$entry = bd_test_incident_node(1);
+$texts = array_keys(array_filter($entry, 'is_string'));
+wtf_check(array_diff(['name', 'path', 'parent', 'command', 'user', 'address', 'registry_path', 'registry_value', 'registry_data', 'sha256'], $texts) === [], 'the fields of an entry: ' . implode(', ', $texts));
+$every = static fn(string $kind, string $text): array => $details(['nodes' => [array_replace($entry, array_fill_keys(array_diff($texts, ['id', 'kind', 'at', 'sha256']), $text), ['kind' => $kind, 'trigger' => true])]]);
+foreach (['process', 'file', 'registry', 'email', 'address', 'other', 'user', 'group', 'computer'] as $kind) {
+    $asked = westy_threat_copy($every($kind, $bad));
+    foreach (explode("\n", implode("\n", $asked)) as $line) wtf_check(stripos($line, $m) === false || preg_match('/^  (?:user' . (in_array($kind, ['user', 'group', 'computer'], true) ? '|name' : '') . '): /', $line) === 1, "$kind: a whole command is repeated nowhere but as the name of a person: $line");
+    wtf_check(!str_contains(implode('', $asked), "password=$m"), "$kind: and there not what follows the word for a password");
+}
+// One field after the other: which of them can repeat a plain word at all.
+$open = [];
+foreach (['process', 'registry', 'address', 'email', 'computer'] as $kind) foreach (array_diff($texts, ['id', 'kind', 'at', 'sha256']) as $field) {
+    foreach (['name' => $m, 'path' => "C:\\Temp\\$m.exe"] as $form => $text) if (str_contains(implode("\n", westy_threat_copy($details(['nodes' => [['kind' => $kind, $field => $text] + $entry]]))), $m)) $open["$kind $field"] = true;
+}
+ksort($open);
+wtf_check(array_keys($open) === ['address parent', 'address path', 'address user', 'computer name', 'computer parent', 'computer path', 'computer user', 'email parent', 'email path', 'email user', 'process name', 'process parent', 'process path', 'process user', 'registry parent', 'registry path', 'registry user'],
+    'only names and paths of files, and the names of people and computers: ' . implode(', ', array_keys($open)));
+$asked = implode('', westy_threat_copy($details(['summary' => ["It ran $bad"], 'cause' => ["A program ran $m with $bad", "It ran tool $bad"]])));
+wtf_check(!str_contains($asked, $m) && str_contains($asked, 'What happened: It ran [the rest is not shown]') && str_contains($asked, 'A program ran [...] with [the rest is not shown]'), "a sentence that repeats a command keeps only its plain words: $asked");
+foreach (['C:\Users\sam\AppData\Local\Temp\a b.exe' => 'C:\Users\(user)\AppData\Local\Temp\a b.exe', '\Device\HarddiskVolume3\Users\sam\a.exe' => '\Device\HarddiskVolume3\Users\(user)\a.exe', 'C:\Users\Public\a.exe' => 'C:\Users\Public\a.exe', 'a.exe' => 'a.exe',
+    'C:\Temp\a.exe -x never' => 'not shown, it is no plain file name: something else in a temporary folder', '"C:\Temp\a.exe"' => 'not shown, it is no plain file name: something else in a temporary folder', '' => ''] as $from => $to) wtf_check(westy_threat_path((string)$from, 200) === $to, "$from: " . westy_threat_path((string)$from, 200));
+foreach (['192.0.2.1' => '192.0.2.1', '2001:db8::1' => '2001:db8::1', 'https://files.example.invalid:8443/never?x=never' => 'files.example.invalid', 'files.example.invalid' => 'files.example.invalid', 'https://a:never@files.example.invalid/' => 'not shown, it is no plain address', 'never' => 'not shown, it is no plain address'] as $from => $to) wtf_check(westy_threat_address($from) === $to, "$from: " . westy_threat_address($from));
+foreach (['HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' => 'what starts at sign-in of the computer', 'HKEY_USERS\S-1-5-21-1\Software\never' => 'another part of a user', '\REGISTRY\MACHINE\SYSTEM\ControlSet001\Services\never' => 'services of the computer', 'never' => 'another part'] as $from => $to) wtf_check(westy_threat_key($from) === $to, "$from: " . westy_threat_key($from));
+wtf_check(westy_threat_value('shell') === 'Shell' && westy_threat_value('never') === 'something else', 'the name of a registry value only from the list');
 
 /* ── The size ── */
 $full = static fn(int $n): array => bd_test_incident_node($n, ['trigger' => $n === 150, 'name' => str_repeat('名', 255), 'path' => str_repeat('p', 1024), 'parent' => str_repeat('q', 1024), 'command' => str_repeat('字', 2000), 'user' => str_repeat('u', 255),
@@ -95,27 +119,20 @@ foreach (['whole' => $encode($script), 'cut' => substr($encode($script), 0, strl
     $found = westy_threat_activity_text([$job(12, ['payload' => $script])], $threat);
     $asked = implode("\n", westy_threat_copy($threat, $found['ours']) + ['milepost_activity' => $found['text']]);
     wtf_check(array_keys($found['ours']) === ['n3'] && !str_contains($asked, 'never-sho') && !str_contains($asked, 'Win32_Oper') && !str_contains($asked, substr($payload, 0, 60))
-        && str_contains($asked, "the encoded part " . ['whole' => 'is', 'cut' => 'begins like'][$how] . " the script of Milepost's job 12") && str_contains($asked, 'so its text is not shown'), "Milepost's own script is named, not repeated: $how");
+        && str_contains($asked, "the encoded part " . ['whole' => 'is', 'cut' => 'begins like'][$how] . " the script of Milepost's job 12") && !str_contains($asked, 'is a script'), "Milepost's own script is named, not repeated: $how");
 }
 // Also when Milepost knows no job for it: another computer of the incident ran it, or it was too long ago. Then it proves nothing.
 $threat = $details(['summary' => ["It ran $agent" . $encode($script)], 'nodes' => [bd_test_incident_node(3, ['trigger' => true, 'command' => '"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"' . substr($agent, 14) . $encode($script)])]]);
 $found = westy_threat_activity_text([], $threat);
 $asked = implode("\n", westy_threat_copy($threat, $found['ours']) + ['milepost_activity' => $found['text']]);
 wtf_check($found['ours'] === [] && $found['matched_job_id'] === null && !str_contains($asked, 'never-sho') && !str_contains($asked, substr($encode($script), 0, 40)) && str_contains($asked, 'no job is known for it') && str_contains($asked, 'this proves nothing')
-    && str_contains($asked, 'It ran powershell.exe -NoProfile'), 'a script started the way of the Agent is not repeated either, nor in the story');
+    && str_contains($asked, 'It ran powershell.exe [the rest is not shown]'), 'a script started the way of the Agent is not repeated either, nor in the story');
 // Two jobs with the same beginning: neither is named as a fact.
 $cut = $details(['nodes' => [bd_test_incident_node(3, ['trigger' => true, 'command' => $agent . substr($encode($script), 0, 90) . '…'])]]);
 $found = westy_threat_activity_text([$job(12, ['payload' => $script]), $job(13, ['payload' => "$script\nmore"])], $cut);
 wtf_check($found['matched_job_id'] === null && substr_count($found['text'], 'SAME BEGINNING AS n3') === 2 && !str_contains(implode('', westy_threat_copy($cut, $found['ours'])), 'is the script of') && str_contains(implode('', westy_threat_copy($cut, $found['ours'])), 'likely but not certain'), 'two likely ones');
-// Where a secret ends is not guessed: nothing after its name is shown. The rules themselves are tried in westy_threat_checks_test.php.
 $hidden = WESTY_THREAT_HIDDEN;
-foreach (['x -Token "Bearer hunter two" -Name gone' => "x -Token $hidden", "x -Password\n'hunter ''two' gone" => "x -Password $hidden", '{"client_secret":"hunter two","name":"gone"}' => "{\"client_secret\"$hidden", 'x -enc aHVudGVyMjIyMjIy keep' => 'x -enc [script] keep',
-    'tool.exe -Path "C:\\Some Folder\\a.exe" -Name keep' => 'tool.exe -Path "C:\\Some Folder\\a.exe" -Name keep'] as $from => $to) wtf_check(westy_threat_line($from, 500) === $to, "$from: " . westy_threat_line($from, 500));
-$copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['registry_value' => 'DB_PASSWORD', 'registry_data' => 'hunter22'])]]));
-wtf_check(!str_contains($copy['threat_steps'], 'hunter22') && str_contains($copy['threat_steps'], $hidden), 'a registry value with the name of a secret');
-$copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['command' => 'cmd /c powershell -enc ' . $encode('$a="hunter22"; x -Password hunter22') . ' & powershell -e ' . $encode('hunter22 again and again')])]]));
-wtf_check(!str_contains($copy['threat_steps'], 'hunter22 again') && !str_contains($copy['threat_steps'], substr($encode('hunter22 again and again'), 0, 16)) && !str_contains($copy['threat_steps'], '-Password hunter'), 'the second encoded script is not shown, the first only by the same rules');
-wtf_check(westy_threat_line('x -Password "' . str_repeat('ab ', 40000), 500) === "x -Password $hidden", 'a long one too');
+wtf_check(westy_threat_line('x -Password "' . str_repeat('ab ', 40000), 500) === "x -Password $hidden", 'a name with a long secret in it');
 $said = shell_exec(escapeshellarg(PHP_BINARY) . ' -d pcre.jit=0 -d pcre.backtrack_limit=20 -r ' . escapeshellarg('require ' . var_export(realpath(__DIR__ . '/../lib/westy_threat_checks.php'), true) . '; echo westy_threat_hide(str_repeat("net user a ", 200) . "x");'));
 wtf_check($said === '[too long to look for passwords, so not shown]', 'what cannot be checked is not shown, and that is said: ' . substr((string)$said, 0, 200));
 // Milepost's command counts only when it, or what it started, raised every alarm.

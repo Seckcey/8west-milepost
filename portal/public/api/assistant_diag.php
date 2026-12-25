@@ -416,7 +416,7 @@ case 'followup':
     $agent = diag_load_agent($pdo, $tid, $agentId) ?: ['id' => $agentId];
     $turn  = westy_diag_followup_turn(
         $session, westy_diag_probes_for($pdo, $sid), $prior,
-        westy_diag_device_context($agent, diag_agent_alerts($pdo, $agentId)), $question);
+        westy_diag_device_context($agent, $threatSession ? null : diag_agent_alerts($pdo, $agentId)), $question);
     $r = ai_provider_complete(westy_diag_followup_system_prompt(), $turn, westy_diag_followup_schema(), ai_resolve_selection([]));
     if (empty($r['ok'])) {
         $why = mp_westy_failure_scrub_detail(trim((string)($r['error'] ?? '')) !== '' ? (string)$r['error'] : 'Provider call failed.');

@@ -114,7 +114,8 @@ try {
   await t.close();
 
   // A list that is open keeps the news back until it lets go, also when nothing else would ask again.
-  t = await open('choose', ['check2']);
+  // What came meanwhile is kept, so it is shown even when the server says nothing more.
+  t = await open('choose', ['check2', 500]);
   await t.page.locator('#westy-threat-computer').focus();
   await t.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   for (let i = 0; i < 100 && !t.asked.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
@@ -122,9 +123,12 @@ try {
   assert.equal(await t.page.locator('#westy-threat-computer').count(), 1, 'the list stays while it has the focus');
   assert.equal(await t.page.locator('#westy-threat-start').isDisabled(), true, 'but its button does nothing any more');
   await t.page.locator('#westy-threat-computer').blur();
-  await t.page.clock.runFor(10);
+  await t.page.clock.runFor(300);
   await t.card.getByText('check 2 of at most 8').waitFor();
-  assert.equal(t.asked.length, 2, 'and then it asks again');
+  assert.equal(t.asked.length, 1, 'and then it shows what it has, without asking');
+  await t.turn();
+  await t.card.getByText('check 2 of at most 8').waitFor();
+  assert.equal(t.asked.length, 2, 'and goes on as always, also after a failure');
   await t.close();
 
   // Bitdefender answered the page, and its answer closes the way.

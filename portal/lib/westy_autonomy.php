@@ -85,7 +85,7 @@ function westy_autonomy_tenant_limits(PDO $pdo,string $class):array
  * gives Off even then. A client with no row keeps the built-in defaults, which are what ran
  * before this table existed.
  */
-function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $recipe=null):array
+function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $recipe=null,?string $script=null):array
 {
     $result=['level'=>'propose','limits'=>[],'client_id'=>null,'client_revision'=>null];
     try{
@@ -117,13 +117,13 @@ function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $
         if(westy_stop_retryable_database_error($e))throw $e;
         $result['limits']['unavailable']='propose';
     }
-    // A Bitdefender threat may have been written by an attacker, so its investigation may only look, with checks
-    // Milepost wrote itself, and only while it is open and on the computer it was started for. Off, not Ask first: a
+    // A Bitdefender threat may have been written by an attacker, so its investigation may only look, with the checks
+    // Milepost wrote for it (no other diagnostic: its answer could quote a command, and so a password), and only while it is open and on the computer it was started for. Off, not Ask first: a
     // person can't approve anything else either. Read apart from the limits above, so no failure there hides it, and
     // when it can't be told whether this is such a session, it is Off.
     if((int)($session['id']??0)>0){
         require_once __DIR__.'/westy_threat.php';
-        try{$threat=westy_threat_for_session($pdo,(int)$session['id']);$off=$threat!==null&&($class!=='C0'||!westy_threat_running($pdo,$threat));}
+        try{$threat=westy_threat_for_session($pdo,(int)$session['id']);$off=$threat!==null&&($class!=='C0'||($script!==null&&westy_threat_check_identity($script)===null)||!westy_threat_running($pdo,$threat));}
         catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$off=true;}
         if($off)$result['limits']['threat']='off';
     }
@@ -360,7 +360,7 @@ function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $save
     try{
         $effectiveLevel=null;$cardReason=null;
         $refusal=null;$class=westy_autonomy_class($script,$saved['stage']??null);
-        $effective=westy_autonomy_effective($pdo,$session,$class);
+        $effective=westy_autonomy_effective($pdo,$session,$class,null,$script);
         $effectiveLevel=$effective['level'];
         if($effective['level']==='off'){
             $stopped=($effective['limits']['stop']??null)==='off' || ($effective['limits']['update_stop']??null)==='off';
@@ -391,6 +391,6 @@ function westy_autonomy_probe_enabled(PDO $pdo,array $session,array $probe):bool
         $class=westy_autonomy_class((string)$probe['script'],$saved['stage']??null);
         if (($saved['stage']['name']??null)==='install_updates'
             && ($class!=='C2-updates' || !westy_adaptive_install_allowed($pdo,$session,(int)$probe['id'],$saved['stage']))) return false;
-        return westy_autonomy_effective($pdo,$session,$class)['level']!=='off';
+        return westy_autonomy_effective($pdo,$session,$class,null,(string)$probe['script'])['level']!=='off';
     }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
 }

@@ -66,10 +66,10 @@ $propose=static function(string $script,string $decision='ordinary',?callable $d
         };
     };
 };
-$finish=static function(int $agent,array $claim,int $exit=0,?callable $clock=null)use($system):void{
+$finish=static function(int $agent,array $claim,int $exit=0,?callable $clock=null,string $stdout='actual synthetic endpoint result')use($system):void{
     $identity=['action_id'=>json_decode($claim['payload_json'],true)['action_id'],'fingerprint'=>$claim['fingerprint']];
     $system($agent,'terminal_start',$identity+['approved'=>false],$clock);
-    $system($agent,'terminal_progress',$identity+['progress'=>$identity+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>$exit,'stdout'=>'actual synthetic endpoint result','stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
+    $system($agent,'terminal_progress',$identity+['progress'=>$identity+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>$exit,'stdout'=>$stdout,'stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
 };
 if(defined('WESTY_S0_TEST_BOOTSTRAP'))return;
 $resetV2();$powerQueue=queue_start_one();$propose('Restart-Computer');westy_queue_tick($p);

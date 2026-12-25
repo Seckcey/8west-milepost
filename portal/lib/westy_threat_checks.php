@@ -9,8 +9,12 @@ declare(strict_types=1);
  * Every script reads and changes nothing, runs in Windows PowerShell 5.1 as SYSTEM, ends by itself, and answers with one
  * line of JSON: what could not be read is in not_read, and how many rows were dropped is in left_out. A script never opens
  * a path it read on the computer: a path to another computer would send the computer's own sign-in there.
+ *
+ * No script answers with the text of a command, a task, a startup entry, a service, a registry value or a script, nor with the name
+ * someone gave one of them. It says what kind of thing it is with the words of westy_threat_describe.php. Free text is only the names
+ * and paths of files and programs, names of accounts and computers, network addresses and what Defender calls something it found.
  */
-require_once __DIR__ . '/endpoint_shell_policy.php';
+require_once __DIR__ . '/westy_threat_describe.php';
 
 /** Westy is shown 4,000 bytes of a result (WESTY_UNTRUSTED_FIELD_BYTES). A longer answer would lose its end. */
 const WESTY_THREAT_CHECK_ANSWER = 3800;
@@ -19,14 +23,14 @@ const WESTY_THREAT_CHECK_ANSWER = 3800;
 function westy_threat_checks(): array
 {
     return [
-        'file' => 'One file or folder on a local drive, by its full path: size, times, SHA-256, signature, where it was downloaded from.',
-        'startup' => 'What starts by itself: Run keys, Startup folders, sign-in settings, debuggers and WMI events.',
-        'tasks' => 'Scheduled tasks, those that run something unusual first, and tasks added in the last 30 days.',
-        'services' => 'Services that run from outside the Windows folder, and services and drivers installed in the last 30 days.',
-        'programs' => 'Programs that run now, with their command and what started them, unusual places first.',
+        'file' => 'One file or folder on a local drive, by its full path: size, times, SHA-256, signature, where it was downloaded from. Where a path you were shown says (user), write (user) too, and Milepost finds the folder.',
+        'startup' => 'What starts by itself: Run keys, Startup folders, sign-in settings, debuggers and WMI events, each described.',
+        'tasks' => 'Scheduled tasks, those that run something unusual first, each described, and tasks added in the last 30 days.',
+        'services' => 'Services that run from outside the Windows folder, and services and drivers installed in the last 30 days, each described.',
+        'programs' => 'Programs that run now, with their path, a description of their command and what started them, unusual places first.',
         'connections' => 'Open network connections and listening ports, with the program that has them.',
         'new_files' => 'Programs and scripts that were made or changed in the last 7 days in places where a user or malware can write.',
-        'powershell_log' => 'PowerShell of the last 7 days: which commands and web addresses are in the scripts that Windows itself found suspicious (checks of Milepost can be among them), and how PowerShell was started. The text of a script is never shown.',
+        'powershell_log' => 'PowerShell of the last 7 days: a description of the scripts that Windows itself found suspicious (checks of Milepost can be among them), and of how PowerShell was started.',
         'sign_ins' => 'Sign-ins of the last 7 days at the screen and by Remote Desktop, and failed sign-ins by account and address.',
         'accounts' => 'Local accounts, members of Administrators, and accounts that were made, removed or changed in the last 30 days.',
         'protection' => 'Whether Bitdefender, Microsoft Defender, the firewall and the logs are on, what Defender found, and whether a log was cleared.',
@@ -94,88 +98,39 @@ function westy_threat_check_build(string $check): string
     if (isset($built[$check])) return $built[$check];
     $body = westy_threat_check_bodies()[$check];
     $script = WESTY_THREAT_PS_START;
-    foreach (['Plain ' => WESTY_THREAT_PS_PLAIN, 'Rank ' => WESTY_THREAT_PS_RANK, 'Log ' => WESTY_THREAT_PS_LOG] as $call => $function) {
-        if (str_contains($body, $call)) $script .= "\n" . $function;
+    foreach (['Plain' => WESTY_THREAT_PS_PLAIN, 'Say' => westy_threat_describe_ps(in_array($check, ['startup', 'tasks', 'services'], true) ? 10 : 99), 'Rank' => WESTY_THREAT_PS_RANK, 'Own' => WESTY_THREAT_PS_OWN, 'Who' => WESTY_THREAT_PS_WHO, 'Log' => WESTY_THREAT_PS_LOG] as $calls => $function) {
+        if (preg_match("/\\b$calls /", $body) === 1) $script .= "\n" . $function;
+        elseif ($calls === 'Say' && preg_match('/\b(?:Place|Known|Kind) /', $body) === 1) $script .= "\n" . westy_threat_describe_ps(null);
     }
     // A Windows checkout gives this file other line ends. The bytes are compared, so they must be the same everywhere.
-    $hide = '';
-    foreach (WESTY_THREAT_HIDE as [$what, $instead]) $hide .= " -creplace '$what','$instead'";
-    return $built[$check] = str_replace(["\r", '@CHECK@', '@MAX@', '@HIDE@'], ['', $check, (string)WESTY_THREAT_CHECK_ANSWER, $hide], "$script\n$body\nEmit");
+    $script = str_replace(["\r", '@CHECK@', '@MAX@'], ['', $check, (string)WESTY_THREAT_CHECK_ANSWER], "$script\n$body\nEmit");
+    return $built[$check] = strtr($script, WESTY_THREAT_PS_SHORT);
 }
 
-/** Words that announce a secret. */
-const WESTY_THREAT_SECRET_WORD = '(?:passw(?:or)?ds?|(?<![a-z])pass(?!thru|ive|port)(?:phrases?|codes?|keys?)?|pwd|secrets?|tokens?|authorization|bearer|(?<![a-z])creds?|credentials?|securestring|cookies?|enrollkey|(?:api|access|account|shared|private|encryption|signing|client).?keys?)';
+/** The Agent starts a script of up to 9,000 characters in its command, and a longer one from a file on the computer. So the names are short. */
+const WESTY_THREAT_CHECK_BYTES = 9000;
+const WESTY_THREAT_PS_SHORT = ['ForEach-Object' => '%', 'Where-Object' => '?', 'Select-Object' => 'select', 'Sort-Object' => 'sort', 'Group-Object' => 'group', 'Get-CimInstance' => 'gcim', 'Get-ChildItem' => 'gci', '-ErrorAction SilentlyContinue' => '-ea 0', '-OperationTimeoutSec' => '-ot', '-LiteralPath' => '-lit', '[void]$notes.Add(' => 'Note(',
+    '$mentions' => '$ml', '$options' => '$ol', '$places' => '$pl', '$known' => '$kl', '$files' => '$fl', '$clock' => '$cl', '$hosts' => '$hl'];
 
-const WESTY_THREAT_HIDDEN = '[hidden from here on: it may be a password]';
-
-/**
- * What must never reach an AI, and what stands there instead. For PHP and for Windows PowerShell, so no quotation mark of
- * either stands in it by itself. $1 is what stays.
- *
- * After a word that announces a secret nothing is shown any more, up to the end of that text. Where a secret ends is not
- * guessed: every rule about quotation marks was wrong for one more way to write them.
- */
-const WESTY_THREAT_HIDE = [
-    // user:password@ in an address.
-    ['(://)(?:[^\s/@:]*:(?!\d{1,5}(?:[/?#]|$))\S*|[^\s/]*)@', '$1***@'],
-    // An encoded script. What it says is only shown after the same rules ran on the readable text.
-    ['(?i)((?:[-/]|[^\x00-\x7f\w])e(?:c|n[codeman]*)?[\s:"\x27\x60\\\\]+)[a-z0-9+/]{8,}={0,2}', '$1[script]'],
-    // Any other long text in base64, but no checksum. And a signed token.
-    ['(?<![A-Za-z0-9+/=])(?![0-9a-fA-F]+(?![A-Za-z0-9+/=]))(?=[A-Z0-9+/]*[a-z])(?=[a-z0-9+/]*[A-Z])(?=[A-Za-z+/]*[0-9])[A-Za-z0-9+/]{40,}={0,2}|\beyJ[\w-]{8,}\.[\w-]+(?:\.[\w-]*)?', '[encoded text]'],
-    ['(?is)(' . WESTY_THREAT_SECRET_WORD . '(?:[\w-]*(?:\s*(?!\[hidden )[^\w\s.\\\\/)\]-]|\\\\+["\x27])|(?:[_-][\w-]*)?\s+(?=\S)(?!(?:access|dump(?:ing|ed|er)?|manipulation|theft|steal(?:ing|ers?)|harvest(?:ing|er)|guard|stores|spraying|guessing|cracking|polic(?:y|ies)|filters?|providers?|managers?|impersonation|the (?:hash|ticket|key))\b|(?<=credentials )(?:from|in|and|or|were|stored)\b))'
-        // The same word as an option: then everything after it is its value.
-        . '|(?<!\w)[-/]{1,2}[\w-]{0,40}?' . WESTY_THREAT_SECRET_WORD . '[\w-]*\s'
-        // Options and commands that take one without such a word.
-        . '|(?<!\w)[-/]{1,2}(?:pw?|rp|ntlm|rc4|aes\d*|hash(?:es)?)(?:\s*[:=]|\s(?!-s\s))|[?&](?:sig|key|code|auth|pw)=|(?<!\w)(?:-u|--(?:proxy-)?user)[\s=]*["\x27]?[^\s:"\x27]+:(?!//|\\\\)'
-        . '|\bnet1?(?:\.exe)?["\x27]?\s+(?:use\s|user\s+(?:/\S+\s+)*[^\s/]\S*\s+(?:/\S+\s+)*(?=[^\s/]))'
-        . '|\b(?:7z\w*|(?:un|win)?rar|mysql\w*|mariadb\w*|sqlcmd|osql|bcp|psexec\w*|plink|pscp|sshpass)(?:\.exe)?\b.*?\s[-/](?:hp|pw?))(?=.).*', '$1' . WESTY_THREAT_HIDDEN],
-];
-
-/** The one place where a text that may hold a secret is made fit for an AI. */
-function westy_threat_hide(string $text): string
-{
-    $text = mb_scrub($text, 'UTF-8');
-    foreach (WESTY_THREAT_HIDE as [$what, $instead]) {
-        $text = preg_replace('~' . $what . '~u', $instead, $text);
-        if ($text === null) return '[too long to look for passwords, so not shown]';
-    }
-    return $text;
-}
-
-function westy_threat_secret_name(string $name): bool
-{
-    return preg_match('~' . WESTY_THREAT_SECRET_WORD . '~iu', mb_scrub($name, 'UTF-8')) !== 0;
-}
-
-/**
- * What a check or a built-in command answered, before it is stored and any AI reads it. In JSON every text is looked at by
- * itself, together with its name. Anything else is one text.
- */
+/** What a check answered, before it is stored and any AI reads it. Anything but the answer of a check is an error text, which can quote a command. */
 function westy_threat_answer(string $output): string
 {
     $data = json_decode(trim($output), false, 32);
-    if (!is_array($data) && !is_object($data)) return westy_threat_hide($output);
-    return json_encode(westy_threat_answer_part($data, false), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+    if (!is_object($data) || !isset(westy_threat_checks()[is_string($data->check ?? null) ? $data->check : ''])) return 'The check gave no answer that Milepost can read.';
+    return json_encode(westy_threat_answer_part($data), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
 }
 
-function westy_threat_answer_part(mixed $value, bool $secret): mixed
+function westy_threat_answer_part(mixed $value): mixed
 {
-    if (is_string($value)) return $secret && $value !== '' ? WESTY_THREAT_HIDDEN : westy_threat_hide($value);
-    if (is_int($value) || is_float($value)) return $secret ? WESTY_THREAT_HIDDEN : $value;
-    if (is_array($value)) return array_map(static fn(mixed $one): mixed => westy_threat_answer_part($one, $secret), $value);
-    if (!is_object($value)) return $value;
-    // {"name":"DB_PASSWORD","value":"..."}
-    $named = false;
-    foreach (get_object_vars($value) as $key => $one) if (is_string($one) && in_array(strtolower((string)$key), ['name', 'key', 'property'], true) && westy_threat_secret_name($one)) $named = true;
-    $out = new stdClass();
-    foreach (get_object_vars($value) as $key => $one) {
-        $out->{$key} = westy_threat_answer_part($one, $secret || westy_threat_secret_name((string)$key) || ($named && in_array(strtolower((string)$key), ['value', 'data'], true)));
-    }
-    return $out;
+    if (is_string($value)) return westy_threat_hide($value);
+    if (is_array($value)) return array_map(westy_threat_answer_part(...), $value);
+    if (is_object($value)) foreach (get_object_vars($value) as $key => $one) $value->{$key} = westy_threat_answer_part($one);
+    return $value;
 }
 
 /**
- * Cut: one short line without what may be a secret. Put: a list and how many rows were dropped. Part: one part may fail.
+ * Cut: one short line. Put: a list and how many rows were dropped. Part: one part may fail. What Windows says about it can quote a path
+ * or a command, so only the kind of the error is told, or our own words after "!".
  * Emit: ASCII only, because the Agent reads the answer in the code page of the computer, and shorter until it fits.
  */
 const WESTY_THREAT_PS_START = <<<'PS'
@@ -183,11 +138,13 @@ if($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){'{"check":"@C
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$WarningPreference='SilentlyContinue'
 $clock=[Diagnostics.Stopwatch]::StartNew();$notes=New-Object Collections.ArrayList
 $r=[ordered]@{check='@CHECK@';now_utc=[DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss');not_read=@();left_out=[ordered]@{}}
+function Note($x){$null=$notes.Add($x)}
 function Left($s){$clock.Elapsed.TotalSeconds -lt $s}
-function Cut($v,$n=150){$t="$v" -replace '[\x00-\x1f\x7f]+',' '@HIDE@;if($t.Length -gt $n){$t.Substring(0,$n)+'...'}else{$t}}
+function Cut($v,$n=150){$t="$v" -replace '[\x00-\x1f\x7f]+',' ';if($t.Length -gt $n){$t.Substring(0,$n)+'...'}else{$t}}
 function Utc($d){if($d -is [DateTime] -and $d.Year -gt 1601){$d.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')}}
 function Put($name,$list,$n){$list=@($list|Where-Object{$null -ne $_});$r[$name]=@($list|Select-Object -First $n);if($list.Count -gt $n){$r.left_out[$name]=$list.Count-$n}}
-function Part($name,$do){try{$null=&$do}catch{[void]$notes.Add("${name}: "+(Cut $_.Exception.Message 90))}}
+function Why($e){if("$e" -cmatch '^!([a-z ,0-9]+)$'){$matches[1]}else{$e.Exception.GetBaseException().GetType().Name}}
+function Part($name,$do){try{$null=&$do}catch{[void]$notes.Add("${name}: "+(Why $_))}}
 function Emit{
 $r.not_read=@($notes|Select-Object -First 8)
 for(){
@@ -211,11 +168,20 @@ PS;
 
 /** What is worth a look first: 0 where users can write, 1 script hosts and odd places, 2 Program Files, 3 Windows itself, 4 nothing. */
 const WESTY_THREAT_PS_RANK = <<<'PS'
-$hosts='(?i)\b(powershell|pwsh|cmd|[wc]script|mshta|rundll32|regsvr32|msbuild|installutil)(\.exe)?\b'
-function Rank($s){
-if("$s" -match '^\s*$'){4}elseif($s -match '\\Users\\|\\ProgramData\\|\\Temp\\|Recycle|\\PerfLogs\\|%(temp|tmp|appdata|localappdata|programdata|public)%'){0}
-elseif($s -match $hosts){1}elseif($s -match '^\W*([A-Z]:\\Windows|SystemRoot%?|windir%?|System32)\\((System32|SysWOW64|WinSxS|SystemApps|Microsoft\.NET|servicing)\\|drivers\\|\w+\.exe\W*$)|^[\w.]+$'){3}
-elseif($s -match '^\W*([A-Z]:\\Program Files|%ProgramFiles)'){2}else{1}}
+$hosts='\b(powershell|pwsh|cmd|[wc]script|mshta|rundll32|regsvr32|msbuild|installutil)(\.exe)?\b'
+function Rank($v){
+$t=Low $v;if(!$t){return 4}
+for($i=1;$i -lt 14;$i+=2){if($t -cmatch $places[$i]){return 0}}
+if($t -cmatch $hosts){1}elseif($t -cmatch '^\W*([a-z]:\\windows|systemroot%?|windir%?|system32)\\((system32|syswow64|winsxs|systemapps|microsoft\.net|servicing)\\|drivers\\|\w+\.exe\W*$)|^[\w.]+$'){3}
+elseif($t -cmatch '^\W*([a-z]:\\program files|%programfiles)'){2}else{1}}
+PS;
+
+/** The path of a file without the name of the user's folder. */
+const WESTY_THREAT_PS_OWN = "function Own(\$p){\"\$p\" -replace '" . WESTY_THREAT_USER_FOLDER . "','\$1(user)'}";
+
+/** Whose account runs something. */
+const WESTY_THREAT_PS_WHO = <<<'PS'
+function Who($v){if(!"$v"){''}elseif("$v" -match '^((nt[ -][^\\]+|\.)\\)?(local ?system|system|local ?service|network ?service)$|^s-1-5-(18|19|20)$'){'Windows'}else{'another account'}}
 PS;
 
 /** The newest events first, until a number of seconds after the start of the script. Windows may search a big log for minutes. */
@@ -230,7 +196,7 @@ $ms=$until*1000-$clock.ElapsedMilliseconds
 if($ms -lt 1){throw 'time'}
 $e=$reader.ReadEvent([TimeSpan]::FromMilliseconds($ms));if(!$e){break}
 [void]$out.Add($e)}
-}catch{[void]$notes.Add("Log ${log}: "+$(if(Left $until){Cut $_.Exception.Message 90}else{'only partly read, it took too long'}))}
+}catch{[void]$notes.Add("Log ${log}: "+$(if(Left $until){Why $_}else{'only partly read, it took too long'}))}
 $out}
 PS;
 
@@ -244,6 +210,12 @@ function westy_threat_check_bodies(): array
 Part 'The file' {
 $r.path=$path;$r.result='read'
 if((New-Object IO.DriveInfo $path.Substring(0,1)).DriveType -ne 'Fixed'){$r.result='not on a fixed local drive, not opened';return}
+if($path -match '^([A-Z]:\\Users\\)\(user\)(\\.+)$'){
+$in=$matches[1];$end=$matches[2]
+$all=@(foreach($d in [IO.Directory]::GetDirectories($in)){try{if(Plain "$d$end"){"$d$end"}}catch{}})
+$r.in_the_folders_of_users=$all.Count
+if(!$all){$r.result='not there now in the folder of any user, or behind a link';return}
+$path=$all[0]}
 try{$ok=Plain $path}catch{
 $x=$_.Exception;if($x.InnerException){$x=$x.InnerException}
 $r.result=if($x -is [IO.FileNotFoundException] -or $x -is [IO.DirectoryNotFoundException]){'not there now: moved, removed or in quarantine'}else{'could not be reached'};return}
@@ -257,9 +229,11 @@ Put 'newest' ($all|Sort-Object CreationTimeUtc -Descending|ForEach-Object{[pscus
 return}
 $f=New-Object IO.FileInfo $path;$r.bytes=$f.Length;$r.made=Utc $f.CreationTime;$r.changed=Utc $f.LastWriteTime;$r.hidden=[bool]($a -band 6)
 Part 'Its description' {
-foreach($d in $f.Directory.EnumerateDirectories()){if([int]$d.Attributes -band 0x400){throw 'not read, there is a link beside the file'}}
+foreach($d in $f.Directory.EnumerateDirectories()){if([int]$d.Attributes -band 0x400){throw '!not read, there is a link beside the file'}}
 $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($path);$r.says_it_is=[ordered]@{company=(Cut $v.CompanyName 80);product=(Cut $v.ProductName 80);original_name=(Cut $v.OriginalFilename 80);version=(Cut $v.FileVersion 40)}}
-Part 'Where it came from' {if(Get-Item -LiteralPath $path -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue){$r.downloaded=Cut ([Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $path -Stream 'Zone.Identifier' -Encoding Byte -TotalCount 1000)) -replace '[?#]\S*','?***') 400}}
+Part 'Where it came from' {if(Get-Item -LiteralPath $path -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue){
+$z=[Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $path -Stream 'Zone.Identifier' -Encoding Byte -TotalCount 1000))
+$r.downloaded=if($z -match 'HostUrl=[a-z]+://([a-z0-9.-]{1,100})(:\d+)?([/\r\n]|$)'){"from $($matches[1])"}else{'yes, from an address that is not shown'}}}
 if($f.Length -gt 200MB){$r.sha256='not made: over 200 MB';return}
 $program=$false;$safe=$false
 $s=[IO.File]::Open($path,'Open','Read','ReadWrite,Delete')
@@ -281,32 +255,33 @@ $g=Get-AuthenticodeSignature -LiteralPath $path
 [ordered]@{status="$($g.Status)";signer=(Cut $g.SignerCertificate.Subject 160);part_of_windows=[bool]$g.IsOSBinary}}
 }
 PS,
-        // The registry of a user who is not signed in is not loaded, and loading it would change something.
+        // The registry of a user who is not signed in is not loaded, and loading it would change something. 1: %names% stay as they are.
         'startup' => <<<'PS'
-$list=New-Object Collections.ArrayList;$users=@{}
-function Row($where,$name,$value){[void]$list.Add([pscustomobject]@{where=$where;name=(Cut $name 60);runs=(Cut $value);rank=(Rank $value)})}
-Part 'Users' {foreach($k in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'){$users[$k.PSChildName]=[string]$k.GetValue('ProfileImagePath')}}
-$roots=[ordered]@{'HKEY_LOCAL_MACHINE\SOFTWARE'='all users';'HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node'='all users, 32-bit'}
+$list=New-Object Collections.ArrayList;$users=@{};$nt='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+function Row($where,$value,$says=(Say $value)){[void]$list.Add([pscustomobject]@{where=$where;runs=$says;rank=(Rank $value)})}
+Part 'Users' {foreach($k in Get-ChildItem "$nt\ProfileList"){$users[$k.PSChildName]=[string]$k.GetValue('ProfileImagePath')}}
+$roots=[ordered]@{'HKLM:\SOFTWARE'='all users';'HKLM:\SOFTWARE\WOW6432Node'='all users'}
 $away=0
-foreach($s in $users.Keys){if(Test-Path -LiteralPath "Registry::HKEY_USERS\$s" -ErrorAction SilentlyContinue){$roots["HKEY_USERS\$s\SOFTWARE"]=($users[$s] -split '\\')[-1]}else{$away++}}
-$r.users_not_signed_in_and_not_read=$away
+foreach($s in $users.Keys){$h="Registry::HKEY_USERS\$s";if(Test-Path -LiteralPath $h -ErrorAction SilentlyContinue){$roots["$h\SOFTWARE"]='one user'}else{$away++}}
+$r.users_not_signed_in=$away
 Part 'Run keys' {foreach($h in @($roots.Keys)){foreach($k in 'Run','RunOnce','Policies\Explorer\Run'){
-$key=Get-Item -LiteralPath "Registry::$h\Microsoft\Windows\CurrentVersion\$k" -ErrorAction SilentlyContinue
-if($key){foreach($n in $key.GetValueNames()){Row "$k, $($roots[$h])" $n $key.GetValue($n,$null,'DoNotExpandEnvironmentNames')}}}}}
+$key=Get-Item -LiteralPath "$h\Microsoft\Windows\CurrentVersion\$k" -ErrorAction SilentlyContinue
+if($key){foreach($n in $key.GetValueNames()){Row "$k, $($roots[$h])" $key.GetValue($n,$null,1)}}}}}
 Part 'Startup folders' {
-$dirs=@($users.Values|Where-Object{$_ -match '^[A-Za-z]:\\Users\\'}|ForEach-Object{"$_\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"})+"$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp"
+$in='Microsoft\Windows\Start Menu\Programs\Startup'
+$dirs=@($users.Values|Where-Object{$_ -match '^[A-Z]:\\Users\\'}|ForEach-Object{"$_\AppData\Roaming\$in"})+"$env:ProgramData\$in"
 foreach($d in $dirs){
 try{$ok=Plain $d}catch{continue}
-if(!$ok){[void]$notes.Add('Startup folder behind a link: '+(Cut $d 80));continue}
-foreach($f in (New-Object IO.DirectoryInfo $d).GetFiles()){if($f.Name -ne 'desktop.ini'){Row "Startup folder, changed $(Utc $f.LastWriteTime)" $f.Name $f.FullName}}}}
+if(!$ok){[void]$notes.Add('A Startup folder is behind a link');continue}
+foreach($f in (New-Object IO.DirectoryInfo $d).GetFiles()){if($f.Name -ne 'desktop.ini'){Row "Startup folder, changed $(Utc $f.LastWriteTime)" $f.FullName (Kind $f.Name)}}}}
 Part 'Sign-in settings' {
-$key=Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
-foreach($n in 'Shell','Userinit'){$v=[string]$key.GetValue($n);if($v -and $v -notmatch '^(explorer\.exe|[A-Z]:\\Windows\\system32\\userinit\.exe,?)$'){Row 'Sign-in setting, not the usual value' $n $v}}
-$v=[string](Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows').GetValue('AppInit_DLLs');if($v){Row 'Loaded into every program' 'AppInit_DLLs' $v}}
-Part 'Debuggers' {foreach($k in Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options' -ErrorAction SilentlyContinue -ErrorVariable no){$v=$k.GetValue('Debugger');if($v){Row 'Runs instead of this program' $k.PSChildName $v}}
-if($no){throw "$($no.Count) keys could not be opened"}}
-Part 'WMI events' {foreach($c in Get-CimInstance -Namespace root/subscription -ClassName __EventConsumer -OperationTimeoutSec 10){Row 'WMI event' $c.Name "$($c.ExecutablePath) $($c.CommandLineTemplate)$($c.ScriptText)"}}
-Put 'starts_by_itself' ($list|Sort-Object rank,where|Select-Object where,name,runs) 40
+$key=Get-Item "$nt\Winlogon"
+foreach($n in 'Shell','Userinit'){$v=[string]$key.GetValue($n);if($v -and $v -notmatch '^(explorer\.exe|[A-Z]:\\Windows\\system32\\userinit\.exe,?)$'){Row "Sign-in setting $n, changed" $v}}
+$v=[string](Get-Item "$nt\Windows").GetValue('AppInit_DLLs');if($v){Row 'Loaded into every program' $v}}
+Part 'Debuggers' {foreach($k in Get-ChildItem "$nt\Image File Execution Options" -ErrorAction SilentlyContinue -ev no){$v=$k.GetValue('Debugger');if($v){Row "Runs instead of $(Known $k.PSChildName)" $v}}
+if($no){throw "!$($no.Count) keys could not be opened"}}
+Part 'WMI events' {foreach($c in Get-CimInstance __EventConsumer -Namespace root/subscription -OperationTimeoutSec 10){Row 'WMI event' "$($c.ExecutablePath) $($c.CommandLineTemplate)$($c.ScriptText)"}}
+Put 'starts_by_itself' ($list|Group-Object where,runs,rank|ForEach-Object{$_.Group[0]|Add-Member times $_.Count -PassThru}|Sort-Object rank,where|Select-Object where,runs,times) 40
 PS,
         'tasks' => <<<'PS'
 Part 'Tasks' {
@@ -320,17 +295,18 @@ if($own -and $a -match '^COM handler \S+$'){$plain++;$one=4}elseif($one -eq 3 -a
 if($one -lt $rank){$rank=$one}}
 if($plain -and $plain -eq $do.Count){$com++;continue}
 if($plain -and $rank -gt 2){$rank=2}
-[pscustomobject]@{name=(Cut "$($t.TaskPath)$($t.TaskName)" 110);runs=(Cut ($do -join ' | '));as=(Cut "$($t.Principal.UserId)$($t.Principal.GroupId)" 50);state="$($t.State)";made=(Cut $t.Date 19);rank=$rank;own=$own}}
-Put 'unusual_first' ($rows|Where-Object{$_.rank -lt 3}|Sort-Object rank,own,@{Expression='made';Descending=$true}|Select-Object name,runs,as,state,made) 25
+[pscustomobject]@{do=$do;as="$(if($t.Principal.GroupId){'a group'}else{Who $t.Principal.UserId})";state="$($t.State)";made="$(if("$($t.Date)" -match '^\d{4}-\d\d-\d\dT\d\d:\d\d'){$matches[0]})";rank=$rank;own=$own}}
+Put 'unusual_first' ($rows|Where-Object{$_.rank -lt 3}|Sort-Object rank,own,@{Expression='made';Descending=$true}|Select-Object -First 60|ForEach-Object{
+[pscustomobject]@{runs=(($_.do|Select-Object -First 3|ForEach-Object{if($_ -match '^COM handler \S+$'){'a COM handler'}else{Say $_}}) -join ' | ');as=$_.as;state=$_.state;made=$_.made;in_the_microsoft_folder=$_.own}}) 25
 $r.run_only_windows_programs=@($rows|Where-Object{$_.rank -ge 3}).Count;$r.com_handlers_in_the_microsoft_folder_not_listed=$com}
-Part 'Added tasks' {Put 'added_last_30_days' (Log 'Microsoft-Windows-TaskScheduler/Operational' 'EventID=106' 30 100 40|ForEach-Object{[pscustomobject]@{at=(Utc $_.TimeCreated);name=(Cut $_.Properties[0].Value 110);by=(Cut $_.Properties[1].Value 50)}}) 10}
+Part 'Added tasks' {Put 'added_last_30_days' (Log 'Microsoft-Windows-TaskScheduler/Operational' 'EventID=106' 30 100 40|ForEach-Object{[pscustomobject]@{at=(Utc $_.TimeCreated);in_the_microsoft_folder="$($_.Properties[0].Value)" -like '\Microsoft\*';by=(Who $_.Properties[1].Value)}}) 10}
 PS,
         'services' => <<<'PS'
 Part 'Services' {
-$all=@(Get-CimInstance Win32_Service -OperationTimeoutSec 20|ForEach-Object{[pscustomobject]@{name=(Cut $_.Name 60);shown_as=(Cut $_.DisplayName 60);runs=(Cut $_.PathName);as=(Cut $_.StartName 40);state="$($_.State), $($_.StartMode)";rank=(Rank $_.PathName)}})
+$all=@(Get-CimInstance Win32_Service -OperationTimeoutSec 20|ForEach-Object{[pscustomobject]@{path=$_.PathName;as=(Who $_.StartName);state="$($_.State), $($_.StartMode)";rank=(Rank $_.PathName)}})
 $r.services=$all.Count;$r.in_the_windows_folder=@($all|Where-Object{$_.rank -ge 3}).Count
-Put 'other_services' ($all|Where-Object{$_.rank -lt 3}|Sort-Object rank,name|Select-Object name,shown_as,runs,as,state) 25}
-Part 'Installed services' {Put 'installed_last_30_days' (Log 'System' 'EventID=7045' 30 100 40|ForEach-Object{[pscustomobject]@{at=(Utc $_.TimeCreated);name=(Cut $_.Properties[0].Value 60);runs=(Cut $_.Properties[1].Value);kind=(Cut $_.Properties[2].Value 30);as=(Cut $_.Properties[4].Value 40)}}) 12}
+Put 'other_services' ($all|Where-Object{$_.rank -lt 3}|ForEach-Object{$_|Add-Member runs (Say $_.path) -PassThru}|Group-Object rank,runs,as,state|ForEach-Object{$_.Group[0]|Add-Member times $_.Count -PassThru}|Sort-Object rank,runs|Select-Object runs,as,state,times) 25}
+Part 'Installed services' {Put 'installed_last_30_days' (Log 'System' 'EventID=7045' 30 100 40|ForEach-Object{[pscustomobject]@{at=(Utc $_.TimeCreated);runs=(Say $_.Properties[1].Value);kind=$(if("$($_.Properties[2].Value)" -match 'driver|treiber'){'driver'}else{'service'});as=(Who $_.Properties[4].Value)}}) 12}
 PS,
         // One row for each program, but one for each command when the program only runs what it is told to.
         'programs' => <<<'PS'
@@ -339,15 +315,15 @@ $all=@(Get-CimInstance Win32_Process -OperationTimeoutSec 25);$names=@{};foreach
 $r.running=$all.Count
 $rows=$all|Sort-Object CreationDate -Descending|ForEach-Object{
 $what=if("$($_.ExecutablePath) $($_.Name)" -match $hosts){"$($_.ExecutablePath) $($_.CommandLine)"}else{"$($_.ExecutablePath)"}
-[pscustomobject]@{id=$_.ProcessId;name=(Cut $_.Name 60);runs=(Cut $(if($_.CommandLine){$_.CommandLine}else{$_.ExecutablePath}) 200);started_by="$(Cut $names[[int]$_.ParentProcessId] 60) ($($_.ParentProcessId))";at=(Utc $_.CreationDate);same=1;rank=(Rank $what);what=$what}}
+[pscustomobject]@{id=$_.ProcessId;name=(Cut $_.Name 60);path=(Cut (Own $_.ExecutablePath) 160);command=$_.CommandLine;characters="$($_.CommandLine)".Length;started_by="$(Cut $names[[int]$_.ParentProcessId] 60) ($($_.ParentProcessId))";at=(Utc $_.CreationDate);same=1;rank=(Rank $what);what=$what}}
 $r.windows_own=@($rows|Where-Object{$_.rank -ge 3}).Count
-Put 'programs' ($rows|Where-Object{$_.rank -lt 3}|Group-Object what|ForEach-Object{$_.Group[0].same=$_.Count;$_.Group[0]}|Sort-Object rank,@{Expression='at';Descending=$true}|Select-Object id,name,runs,started_by,at,same) 30}
+Put 'programs' ($rows|Where-Object{$_.rank -lt 3}|Group-Object what|ForEach-Object{$_.Group[0].same=$_.Count;$_.Group[0]}|Sort-Object rank,@{Expression='at';Descending=$true}|Select-Object id,name,path,@{n='runs';e={Say $_.command}},characters,started_by,at,same -First 60) 30}
 PS,
         'connections' => <<<'PS'
 Part 'Connections' {
 $names=@{};foreach($p in Get-Process){$names[[int]$p.Id]=$p.ProcessName}
 $all=@(Get-NetTCPConnection -ErrorAction SilentlyContinue|Where-Object{"$($_.State)" -match '^(Established|Listen|SynSent)$'}|ForEach-Object{[pscustomobject]@{program=(Cut "$($names[[int]$_.OwningProcess]) ($($_.OwningProcess))" 60);state="$($_.State)";local=[int]$_.LocalPort;on="$($_.LocalAddress)";address="$($_.RemoteAddress)";port=[int]$_.RemotePort}})
-if(!$all){throw 'Windows gave no list'}
+if(!$all){throw '!no list from Windows'}
 $near='^(127\.|::1$|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|fe80:|f[cd])'
 $open=@($all|Where-Object{$_.state -ne 'Listen' -and $_.address -notmatch '^(127\.|::1$)'}|Group-Object program,address,port|ForEach-Object{$g=$_.Group[0];[pscustomobject]@{program=$g.program;address=$g.address;port=$g.port;state=$g.state;outside=($g.address -notmatch $near);count=$_.Count}})
 Put 'open' ($open|Sort-Object @{Expression='outside';Descending=$true},program) 40
@@ -374,38 +350,20 @@ $r.finished=$todo.Count -eq 0;$r.folders_read=$folders;$r.folders_not_opened=$cl
 $per=@{}
 Put 'newest_at_most_3_per_folder' ($found|Sort-Object {if($_.CreationTimeUtc -gt $_.LastWriteTimeUtc){$_.CreationTimeUtc}else{$_.LastWriteTimeUtc}} -Descending|ForEach-Object{
 $d=$_.DirectoryName;$per[$d]=1+$per[$d]
-if($per[$d] -le 3){[pscustomobject]@{path=(Cut $_.FullName 190);made=(Utc $_.CreationTime);changed=(Utc $_.LastWriteTime);bytes=$_.Length}}}) 30}
+if($per[$d] -le 3){[pscustomobject]@{path=(Cut (Own $_.FullName) 190);made=(Utc $_.CreationTime);changed=(Utc $_.LastWriteTime);bytes=$_.Length}}}) 30}
 PS,
         // Windows gives a script block the level "warning" when it finds it suspicious itself, also while the log is not switched on.
-        // Any script can hold a secret, whoever wrote it. So this names what a script uses, and never repeats its text. With broken
-        // quotation marks a text can look like a command, so only what is shaped like a name counts.
-        // Each name stands alone: some have the name of a secret, and what follows one of those is hidden.
+        // Any script can hold a secret, whoever wrote it, so it is only described.
         'powershell_log' => <<<'PS'
-function Uses($t){$bad=$null;@([Management.Automation.PSParser]::Tokenize(("$t" -replace '\\+"','"'),[ref]$bad)|ForEach-Object{$n=$_.Content;switch("$($_.Type)"){'Command'{if($n -match '^[a-z]{2,20}-[a-z]{2,40}$' -or (Test-Path -LiteralPath "Alias:$n")){$n}elseif($n -match '([\w.-]{1,60}\.(exe|com|dll|msi|bat|cmd|ps1|vbs|js))$'){$matches[1]}}
-'Member'{if($n -match '^[a-z]\w{1,60}$'){$n}}
-'Type'{if($n -match '^\[?[a-z][\w.]{1,80}(\[\])?\]?$'){$n}}}}|Select-Object -Unique|Select-Object -First 25|ForEach-Object{Cut $_ 60})}
-function Hosts($t){@([regex]::Matches("$t",'(?i)https?://(?:[^/\s\x27"@]*@)?([\w.-]+)')|ForEach-Object{$_.Groups[1].Value}|Select-Object -Unique|Select-Object -First 6|ForEach-Object{Cut $_ 80})}
-function Started($c){
-$o=[pscustomobject]@{program='';options='';runs='nothing named';uses=@();web=@()}
-$all=[regex]::Match($c,'(?i)^\s*(?:"([^"]*)"|((?:[a-z]:|\\\\)(?:(?! -)[^"])*?\.exe)(?=\s|$)|(\S+))\s*(.*)$')
-$o.program=Cut ($all.Groups[1].Value+$all.Groups[2].Value+$all.Groups[3].Value) 110;$rest=$all.Groups[4].Value
-if($o.program -notmatch '(?i)(^|\\)(powershell(_ise)?|pwsh)(\.exe)?$'){if($rest){$o.runs='options that are not shown'};return $o}
-$known=[regex]::Match($rest,'(?i)^(?:[-/](?:nop[a-z]*|noni[a-z]*|nol[a-z]*|noe[a-z]*|sta|mta|(?:ex[a-z]*|ep|w|wi[a-z]*|v[a-z]*|inp[a-z]*|if|o|ou[a-z]*|of|ps[a-z]*|config[a-z]*)\s+[\w."-]+)(?:\s+|$))+')
-$o.options=Cut $known.Value.Trim() 160;$rest=$rest.Substring($known.Length)
-if(!$rest){return $o}
-if($rest -match '(?i)^[-/]f[a-z]*\s+(?:"([^"]*)"|(\S+))'){$o.runs='the file '+(Cut "$($matches[1])$($matches[2])" 150);return $o}
-if($rest -match '(?i)^[-/](?:e|ec|en[a-z]*)\s'){$o.runs='an encoded script';return $o}
-$text=$rest -replace '(?i)^[-/]c[a-z]*\s+';if($text -match '^"(.*)"\s*$'){$text=$matches[1]}
-$o.runs='a script in the command itself';$o.uses=@(Uses $text);$o.web=@(Hosts $text);$o}
-Part 'Suspicious text' {Put 'windows_found_suspicious' (Log 'Microsoft-Windows-PowerShell/Operational' 'EventID=4104 and Level=3' 7 150 15|Where-Object{$_.Properties[0].Value -eq 1}|ForEach-Object{$t="$($_.Properties[2].Value)"
-[pscustomobject]@{at=(Utc $_.TimeCreated);process=$_.ProcessId;file=(Cut $_.Properties[4].Value 110);length=$t.Length;uses=@(Uses $t);web_addresses=@(Hosts $t)}}) 12}
+Part 'Suspicious text' {Put 'windows_found_suspicious' (Log 'Microsoft-Windows-PowerShell/Operational' 'EventID=4104 and Level=3' 7 150 15|Where-Object{$_.Properties[0].Value -eq 1}|Select-Object -First 30|ForEach-Object{$t="$($_.Properties[2].Value)";$f="$($_.Properties[4].Value)"
+[pscustomobject]@{at=(Utc $_.TimeCreated);process=$_.ProcessId;file=$(if($f){"$(Kind $f) $(Place $f)"}else{'no file'});characters=$t.Length;script=(Say $t 1)}}) 12}
 Part 'Commands' {
 $mine='^\S*powershell\.exe"? -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '
 $rows=@(Log 'Windows PowerShell' 'EventID=400' 7 1200 32|ForEach-Object{if("$($_.Properties[2].Value)" -match 'HostApplication=([^\r\n]*)'){[pscustomobject]@{at=$_.TimeCreated;command=$matches[1]}}})
 $r.times_started=$rows.Count
-$sums=@($rows|Group-Object command|ForEach-Object{[pscustomobject]@{last=(Utc $_.Group[0].at);times=$_.Count;length=$_.Name.Length;like_milepost=($_.Name -match $mine);command=$_.Name}})
-Put 'commands' ($sums|Where-Object{!$_.like_milepost}|Select-Object -First 16|ForEach-Object{$c=Started $_.command;[pscustomobject]@{last=$_.last;times=$_.times;length=$_.length;program=$c.program;options=$c.options;runs=$c.runs;uses=$c.uses;web_addresses=$c.web}}) 15
-Put 'started_the_way_milepost_does' ($sums|Where-Object{$_.like_milepost}|Select-Object last,times,length) 8}
+$sums=@($rows|Group-Object command|ForEach-Object{[pscustomobject]@{last=(Utc $_.Group[0].at);times=$_.Count;characters=$_.Name.Length;like_milepost=($_.Name -match $mine);command=$_.Name}})
+Put 'commands' ($sums|Where-Object{!$_.like_milepost}|Select-Object last,times,characters,@{n='runs';e={Say $_.command}} -First 40) 15
+Put 'started_the_way_milepost_does' ($sums|Where-Object{$_.like_milepost}|Select-Object last,times,characters) 8}
 PS,
         'sign_ins' => <<<'PS'
 Part 'Remote Desktop' {Put 'remote_desktop' (Log 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational' 'EventID=21 or EventID=25' 7 300 8|ForEach-Object{[pscustomobject]@{at=(Utc $_.TimeCreated);user=(Cut $_.Properties[0].Value 60);from=(Cut $_.Properties[2].Value 60)}}|Where-Object{$_.from -ne 'LOCAL'}|Group-Object user,from|ForEach-Object{[pscustomobject]@{user=$_.Group[0].user;from=$_.Group[0].from;times=$_.Count;first=$_.Group[-1].at;last=$_.Group[0].at}}) 15}
@@ -434,16 +392,16 @@ $p=$_.Properties;$in=$_.Id -in 4728,4732,4756
 [pscustomobject]@{at=(Utc $_.TimeCreated);what=$words[[int]$_.Id];account=(Cut $(if($in){"$($p[0].Value) $($p[1].Value)"}else{$p[0].Value}) 90);group=$(if($in){Cut $p[2].Value 60});by=(Cut $p[$(if($in){6}else{4})].Value 60)}}) 20}
 PS,
         'protection' => <<<'PS'
-Part 'Services' {Put 'services' (Get-CimInstance Win32_Service -OperationTimeoutSec 15|Where-Object{$_.Name -match '^(EP(Security|Protected|Integration|Update)Service|EPRedline|WinDefend|WdNisSvc|Sense|mpssvc|wscsvc|EventLog)$' -or $_.DisplayName -like 'Bitdefender*'}|ForEach-Object{[pscustomobject]@{name=(Cut $_.Name 50);shown_as=(Cut $_.DisplayName 70);state="$($_.State), $($_.StartMode)"}}) 20}
-Part 'Antivirus known to Windows (not on servers)' {Put 'antivirus' (Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -OperationTimeoutSec 8|ForEach-Object{[pscustomobject]@{name=(Cut $_.displayName 80);on=([int]$_.productState -band 0xF000) -eq 0x1000;up_to_date=([int]$_.productState -band 0xF0) -eq 0}}) 6}
+Part 'Services' {Put 'services' (Get-CimInstance Win32_Service -OperationTimeoutSec 15|ForEach-Object{$n=if($_.Name -match '^(EP(Security|Protected|Integration|Update)Service|EPRedline|WinDefend|WdNisSvc|Sense|mpssvc|wscsvc|EventLog)$'){$matches[1]}elseif($_.DisplayName -like 'Bitdefender*'){'another service of Bitdefender'};if($n){[pscustomobject]@{name=$n;state="$($_.State), $($_.StartMode)"}}}) 20}
+Part 'Antivirus known to Windows (not on servers)' {Put 'antivirus' (Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -OperationTimeoutSec 8|ForEach-Object{[pscustomobject]@{name=$(if($_.displayName -match 'bitdefender|defender|norton|mcafee|sophos|eset|avast|avg|kaspersky|trend micro|webroot|malwarebytes|crowdstrike|sentinel'){$matches[0]}else{'another product'});on=([int]$_.productState -band 0xF000) -eq 0x1000;up_to_date=([int]$_.productState -band 0xF0) -eq 0}}) 6}
 Part 'Firewall' {Put 'firewall' (Get-NetFirewallProfile -PolicyStore ActiveStore|ForEach-Object{[pscustomobject]@{network="$($_.Name)";on="$($_.Enabled)"}}) 3}
 Part 'Microsoft Defender' {
 $m=Get-MpComputerStatus;$r.defender=[ordered]@{mode="$($m.AMRunningMode)";real_time=$m.RealTimeProtectionEnabled;tamper_protection=$m.IsTamperProtected;signatures=(Utc $m.AntivirusSignatureLastUpdated)}
-$p=Get-MpPreference;Put 'defender_does_not_scan' (@($p.ExclusionPath)+@($p.ExclusionProcess)+@($p.ExclusionExtension)|Where-Object{$_}|ForEach-Object{Cut $_ 120}) 15}
+$p=Get-MpPreference;Put 'defender_does_not_scan' (@($p.ExclusionPath|Where-Object{$_}|ForEach-Object{"$(Kind $_) or a folder $(Place $_)"})+@($p.ExclusionProcess|Where-Object{$_}|ForEach-Object{"the program $(Known $_) $(Place $_)"})+@($p.ExclusionExtension|Where-Object{$_}|ForEach-Object{"every file like this: $(Kind ('x.'+"$_".Trim('.')))"})|Group-Object|ForEach-Object{[pscustomobject]@{what=$_.Name;times=$_.Count}}) 15}
 Part 'Defender log' {
 $words=@{1116='found';1117='acted on';5001='real-time protection switched off';5010='scanning switched off';5012='scanning switched off'}
-Put 'defender_last_30_days' (Log 'Microsoft-Windows-Windows Defender/Operational' 'EventID=1116 or EventID=1117 or EventID=5001 or EventID=5010 or EventID=5012' 30 100 32|ForEach-Object{$found=$_.Id -lt 5000;[pscustomobject]@{at=(Utc $_.TimeCreated);what=$words[[int]$_.Id];name=$(if($found){Cut $_.Properties[7].Value 90});where=$(if($found){Cut $_.Properties[21].Value 160})}}) 12}
-Part 'Cleared logs' {Put 'logs_cleared_last_30_days' (@(Log 'Security' 'EventID=1102' 30 10 36)+@(Log 'System' 'EventID=104' 30 10 40)|ForEach-Object{[pscustomobject]@{at=(Utc $_.TimeCreated);log=$(if($_.Id -eq 1102){'Security'}else{Cut $_.Properties[2].Value 80})}}) 10}
+Put 'defender_last_30_days' (Log 'Microsoft-Windows-Windows Defender/Operational' 'EventID=1116 or EventID=1117 or EventID=5001 or EventID=5010 or EventID=5012' 30 100 32|ForEach-Object{$found=$_.Id -lt 5000;[pscustomobject]@{at=(Utc $_.TimeCreated);what=$words[[int]$_.Id];name=$(if($found){Cut $_.Properties[7].Value 90});where=$(if($found -and "$($_.Properties[21].Value)" -match '^(file|containerfile|process|cmdline|amsi|regkey|runkey|service|taskscheduler|webfile|behavior):_?([^;]*)'){"$($matches[1]) $(Place $matches[2])"})}}) 12}
+Part 'Cleared logs' {Put 'logs_cleared_last_30_days' (@(Log 'Security' 'EventID=1102' 30 10 36)+@(Log 'System' 'EventID=104' 30 10 40)|ForEach-Object{[pscustomobject]@{at=(Utc $_.TimeCreated);log=$(if($_.Id -eq 1102){'Security'}elseif("$($_.Properties[2].Value)" -match '^(System|Application|Windows PowerShell|Microsoft-Windows-PowerShell/Operational)$'){$matches[1]}else{'another log'})}}) 10}
 PS,
     ];
 }

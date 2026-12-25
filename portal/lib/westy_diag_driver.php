@@ -16,6 +16,22 @@ require_once __DIR__ . '/westy_untrusted.php';
 require_once __DIR__ . '/westy_diag_lock.php';
 require_once __DIR__ . '/westy_threat.php';
 
+/** The answer of the planner in a threat investigation. The model names a check, and Milepost writes the script. */
+function diag_threat_turn(mixed $data):array
+{
+    $script=null;
+    if(is_array($data)&&($data['done']??null)===false&&is_string($asked=$data['probe_script']??null)){
+        // A booked answer comes back with the script already in it.
+        try{$script=westy_threat_check_compile($asked)??(westy_threat_check_identity($asked)===null?null:$asked);}
+        catch(InvalidArgumentException){return ['ok'=>false,'error'=>'invalid threat check','turn'=>null];}
+        // Its length is Milepost's own business, not one of the model.
+        if($script!==null)$data['probe_script']='threat check';
+    }
+    $norm=westy_diag_turn_normalize($data);
+    if($script!==null&&$norm['ok'])$norm['turn']['probe_script']=$script;
+    return $norm;
+}
+
 /** The proposal of a threat investigation that Milepost doesn't allow. It is kept as a denied check, which uses up one of
  * the eight, and the case goes on. Nobody is asked: there is nothing a person could approve.
  */
@@ -29,8 +45,8 @@ function diag_threat_refuse(PDO $pdo,array $session,int $uid,array $turn,string 
         if(!westy_diag_probe_decide($pdo,(int)$p['id'],$sid,'denied',$p['script_sha256']))throw new RuntimeException('Refused check could not be saved');
         westy_diag_probe_store_result($pdo,(int)$p['id'],$by==='review'
             ?'Refused by the independent review. It never ran. Ask for another check from the list, or finish.'
-            :'Refused by Milepost. It never ran. This investigation can only use the checks from the list and read-only pipelines.');
-        mp_audit_write($pdo,$tid,$uid,(int)$session['agent_id'],'assistant_diag','session='.$sid.' probe='.$p['id'].' refused by='.$by.' class='.$class.' sha256='.substr($p['script_sha256'],0,12),'',true);
+            :'Refused by Milepost. It never ran. This investigation can only use the checks from the list.');
+        mp_audit_write($pdo,$tid,$uid,(int)$session['agent_id'],'assistant_diag_note','session='.$sid.' probe='.$p['id'].' refused by='.$by.' class='.$class.' sha256='.substr($p['script_sha256'],0,12),'',true);
     });
 }
 
@@ -423,9 +439,10 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         if(mp_cleanup_stopped($pdo,$agentId))$instructions[]='The owner stopped disk cleanup, deletion, component-store and cache reclaim on this computer. Do not propose or run those actions. Other authorized diagnostics and repairs remain available. This instruction survives a new ticket.';
     }
 
-    if ($threat!==null||$terminal||$workflow||westy_policy_read($pdo)!==null) {
+    // An investigation of a threat has its own checks and no others (westy_autonomy_effective).
+    if ($threat===null&&($terminal||$workflow||westy_policy_read($pdo)!==null)) {
         $instructions[]='Reviewed diagnostic scripts (use exact bytes for automatic checks): '.json_encode(westy_workflow_checks(),JSON_UNESCAPED_SLASHES);
-        $instructions[]='You may put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (literal string array; switches use []). One source followed by up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates it. Values must be plain printable ASCII. '.($threat!==null?'':'For a name with other characters, send an ordinary script instead; a technician approves it. ').'Catalog: '.json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
+        $instructions[]='You may put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (literal string array; switches use []). One source followed by up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates it. Values must be plain printable ASCII. For a name with other characters, send an ordinary script instead; a technician approves it. Catalog: '.json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
     }
     // Server-written planner guidance is an instruction; the device facts beside it stay data.
     foreach($adaptive['instructions']??[] as $line)$instructions[]=$line;
@@ -437,9 +454,13 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         foreach(westy_threat_instructions() as $line)$instructions[]=$line;
     }
     $aiSelection = ai_resolve_selection([]);
-    // An answer that came after the minute was kept for this one (westy_threat_keep).
-    $asked=false;$late=$threat!==null&&$retry===null&&$note===null?false:null;
-    for ($attempt = 0; $attempt < 2; $attempt++) {
+    // In a threat investigation every planner call is booked together with its answer (westy_threat_book), and a pass goes on
+    // from what is booked. So an answer that was paid for is used, and counted once, whatever ended the pass before.
+    $asked=false;$booked=$threat===null||$retry!==null||$note!==null?null:westy_threat_booked($pdo,$sid);
+    if($booked!==null)[$corrected,$note]=[$booked['corrected'],$booked['note']];
+    // Only calls of an AI are counted for the budget. In a threat investigation the steps between them have their own name.
+    $step=$threat===null?'assistant_diag':'assistant_diag_note';
+    for ($attempt = $booked['attempt'] ?? 0; $attempt < 2; $attempt++) {
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
             return 'This diagnostic session stopped or changed. No new command was sent.';
         }
@@ -449,26 +470,23 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
         }
         // Between two turns someone can stop Westy or his time can run out. Then the threat goes to no provider.
-        if ($threat!==null && $asked && microtime(true)>=($session['ai_until']??INF)) {
-            westy_threat_keep($pdo,$sid,['attempt'=>$attempt,'corrected'=>$corrected,'note'=>$note,'turn'=>null]);
-            return 'The next turn waits for the next minute. Nothing was sent.';
-        }
+        if ($threat!==null && $asked && microtime(true)>=($session['ai_until']??INF)) return 'The next turn waits for the next minute. Nothing was sent.';
         if ($threat!==null && !westy_threat_may_ask($pdo,$sid,$uid)) return 'Westy may not work on this threat at the moment. Nothing was sent.';
-        if ($late===false && ($late=westy_threat_take($pdo,$sid))!==null) [$attempt,$corrected,$note]=[$late['attempt'],$late['corrected'],$late['note']];
 
         if($attempt===0&&isset($adaptive['turn'])){
             $r=['ok'=>true,'data'=>$adaptive['turn']];
-        }elseif(isset($late['turn'])){
-            $r=['ok'=>true,'data'=>$late['turn']];
-            $late=null;
+        }elseif(isset($booked['turn'])){
+            $r=['ok'=>true,'data'=>$booked['turn']];
+            $booked=null;
         }else{
             $cases = [];
-            $recall = static function (int $bytes) use ($pdo,$session,&$cases): string {
+            // Older cases and alerts can quote what a command or a service is called, so a threat goes without them.
+            $recall = $threat!==null ? '' : static function (int $bytes) use ($pdo,$session,&$cases): string {
                 $result = westy_case_recall($pdo, $session, $bytes);
                 $cases = $result['cases'];
                 return $result['context'];
             };
-            $device = westy_diag_device_context($agentRow, $attempt === 0 ? diag_agent_alerts($pdo,$agentId) : []);
+            $device = westy_diag_device_context($agentRow, $threat!==null ? null : ($attempt === 0 ? diag_agent_alerts($pdo,$agentId) : []));
             require_once __DIR__.'/westy_alert_guides.php';
             $guide = westy_alert_guides_for_session($pdo,$session);
             $guideBlock = $guides = '';
@@ -488,6 +506,17 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 .' guides='.implode(',',westy_alert_guide_ids($guideBlock)).' catalog='.help_catalog_index('staff')['version']);
             $r = ai_staff_complete($pdo,'planner',$prompt,$turn,westy_diag_schema(),$aiSelection);
             $asked=true;
+            if($threat!==null&&!isset($r['ai_staff_refusal'])){
+                $norm=empty($r['ok'])?null:diag_threat_turn($r['data']??null);
+                $again=$norm!==null&&!$norm['ok']&&!$corrected;
+                if($again){
+                    $corrected=true;
+                    $note=trim(($note??'')."\nYour last answer was not usable, so nothing ran. Ask for exactly one check in the given form, with only the allowed keys and a full local path for \"file\", or finish with done=true and the report.");
+                }
+                westy_threat_book($pdo,$sid,$uid,$agentId,$norm===null?'no answer':($norm['ok']?'answer':'unusable answer'),
+                    $again||$norm===null||$norm['ok']?['attempt'=>$attempt,'corrected'=>$corrected,'note'=>$note,'turn'=>$norm['turn']??null]:null);
+                if($again){$attempt--;continue;}
+            }
         }
         if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The queue stopped or changed while Westy was responding. No command was sent.';
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
@@ -506,29 +535,14 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             // A provider can repeat what it was sent, and an attacker may have written the threat.
             $why = $threat !== null ? 'Provider call failed.' : mp_westy_failure_scrub_detail(trim((string)($r['error'] ?? '')) !== '' ? (string)$r['error'] : 'Provider call failed.');
             $wait=westy_diag_provider_failure($pdo,$session,$uid,$canRetryProvider,'provider');
-            audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: ' . mb_substr($why, 0, 300));
+            audit($uid, $agentId, $step, 'session=' . $sid . ' error: ' . mb_substr($why, 0, 300));
             if($wait!==null)return $wait;
             return 'Westy is unavailable right now — the session was closed. Start a new one in a minute.';
         }
-        $invalid = false;
-        if ($threat !== null && is_array($r['data'] ?? null) && ($r['data']['done'] ?? null) === false) {
-            // The model names a check, and Milepost writes the script.
-            try { $r['data']['probe_script'] = westy_threat_check_compile($r['data']['probe_script'] ?? null) ?? ($r['data']['probe_script'] ?? null); }
-            catch (InvalidArgumentException) { $invalid = true; }
-        }
-        $norm = westy_diag_turn_normalize($r['data'] ?? null);
-        if ($invalid) $norm = ['ok' => false, 'error' => 'invalid threat check', 'turn' => null];
-        if (empty($norm['ok']) && $threat !== null && $retry === null && !$corrected) {
-            $corrected = true;
-            // It cost an AI call, so it counts for the budget like every other one.
-            audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: malformed turn (corrected once)');
-            $note = trim(($note ?? '') . "\nYour last answer was not usable, so nothing ran. Ask for exactly one check in the given form, with only the allowed keys and a full local path for \"file\", or finish with done=true and the report.");
-            $attempt--;
-            continue;
-        }
+        $norm = $threat !== null ? diag_threat_turn($r['data'] ?? null) : westy_diag_turn_normalize($r['data'] ?? null);
         if (empty($norm['ok'])) {
             $wait=westy_diag_provider_failure($pdo,$session,$uid,$canRetryProvider,'malformed');
-            audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: malformed turn (' . mb_substr((string)$norm['error'], 0, 200) . ')');
+            audit($uid, $agentId, $step, 'session=' . $sid . ' error: malformed turn (' . mb_substr((string)$norm['error'], 0, 200) . ')');
             if($wait!==null)return $wait;
             return 'Westy returned something unusable — the session was closed rather than guess. Start a new one.';
         }
@@ -546,7 +560,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 mp_hw_session_conclusion($pdo,$session);
             }
             westy_diag_session_close($pdo, $tid, $sid, 'done', (string)$t['report']);
-            audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' done probes=' . westy_diag_probe_count($pdo, $sid)
+            audit($uid, $agentId, $step, 'session=' . $sid . ' done probes=' . westy_diag_probe_count($pdo, $sid)
                 . ' report_len=' . mb_strlen((string)$t['report']));
             return null;
         }
@@ -561,7 +575,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             if ($attempt === 1) {
                 // The forced final turn ALSO proposed a probe — the loop is over, honestly.
                 westy_diag_session_close($pdo, $tid, $sid, 'error', null);
-                audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: probe budget exhausted without a final report');
+                audit($uid, $agentId, $step, 'session=' . $sid . ' error: probe budget exhausted without a final report');
                 return 'Westy did not settle on a root cause within the 8-probe limit. The transcript stays above; a human can take it from here.';
             }
             $note = 'ADAPTIVE DIAGNOSIS BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.';
@@ -582,9 +596,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         if (!in_array($class, ['read_only', 'mutating', 'unknown'], true)) $class = 'unknown';   // fail closed
         $seq   = $count + 1;
         // Decided here, before a reviewer or a person sees it. The gate, the reservation and the delivery decide it again.
-        if ($threat!==null && $retry===null && (westy_autonomy_class((string)$t['probe_script'])!=='C0'
-            || (str_contains((string)$t['probe_script'],'MP-CHECK-V1 ') && hash_equals(mp_catalog_eventlog_body(),(string)$t['probe_script']))
-            || endpoint_shell_scrub((string)$t['probe_script'])!==(string)$t['probe_script'])) {
+        if ($threat!==null && $retry===null && westy_threat_check_identity((string)$t['probe_script'])===null) {
             diag_threat_refuse($pdo,$session,$uid,$t,$class,'server');
             return null;
         }
@@ -606,12 +618,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         $terminalReview=null;$retryProof=null;
         if($terminal){
             $rated=diag_rate_ok($uid);
-            if($threat!==null&&$asked&&(!$rated||microtime(true)>=($session['ai_until']??INF))){
-                // The planner was paid for this answer. It counts, and the next minute goes on from it.
-                westy_threat_keep($pdo,$sid,['attempt'=>$attempt,'corrected'=>$corrected,'note'=>$note,'turn'=>$t]);
-                audit($uid,$agentId,'assistant_diag','session='.$sid.' answer kept for the next minute');
-                return 'The review waits for the next minute. No command was sent.';
-            }
+            // The answer is booked, and the next minute goes on from it.
+            if($threat!==null&&$asked&&microtime(true)>=($session['ai_until']??INF))return 'The review waits for the next minute. No command was sent.';
             if(!$rated)return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
             $history=westy_diag_probes_for($pdo,$sid);
             $evidence=array_slice($history,-2);
@@ -661,7 +669,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         // An older Agent has no independent review, so a person decides about every check of a threat there.
         if($threat!==null&&!$terminal&&$gate==='run')$gate='prompt';
         if($retry!==null&&($retry['decision']==='approved'||westy_autonomy_identity($retry['script'],$terminalReview['stage']??null)===null))$gate='prompt';
-        $save=static function()use($pdo,$tid,$uid,$agentId,$sid,$retry,$gate,$seq,$t,$class,$level,$effectiveLevel,$cardReason,$terminalReview,$check):?string{
+        $save=static function()use($pdo,$tid,$uid,$agentId,$sid,$retry,$gate,$seq,$t,$class,$level,$effectiveLevel,$cardReason,$terminalReview,$check,$step):?string{
             if ($check!==null) {
                 $current=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND agent_id=? AND id=? FOR UPDATE',[$tid,$agentId,$sid])->fetch(PDO::FETCH_ASSOC);
                 if (!$current || $current['status']!=='active' || (int)$current['user_id']!==$uid || westy_stop_fence($pdo,$current)!==null
@@ -697,7 +705,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                         $reason=westy_autonomy_hold_reason($terminalReview['review']??null,$script)??$reason;
                     westy_queue_propose($pdo,$queueItem,'probe',(int)$p['id'],$script,$reason);
                 }
-                audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' probe=' . $seq . ' pending class=' . $class
+                audit($uid, $agentId, $step, 'session=' . $sid . ' probe=' . $seq . ' pending class=' . $class
                     . ' level=' . $level . ' sha256=' . substr($p['script_sha256'], 0, 12));
                 return null;
             }
@@ -747,7 +755,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 return 'The retry is on hold under the current AI staff limits. A technician must review the case.';
             }
             westy_diag_session_close($pdo,$tid,$sid,'error',null,$retry===null?null:'escalation:start_unacknowledged');
-            audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: probe dispatch failed/refused');
+            audit($uid, $agentId, $step, 'session=' . $sid . ' error: probe dispatch failed/refused');
             return 'The device refused the probe (it may have gone offline or changed hands). The session was closed.';
         }
     }

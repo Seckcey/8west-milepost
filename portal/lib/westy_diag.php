@@ -284,7 +284,7 @@ function westy_diag_excerpt(string $output): string
  * T-0 §3.1); this only formats what it is handed. Failure-to-ground is the caller's empty array —
  * the model then works the problem statement alone rather than inventing device facts.
  */
-function westy_diag_device_context(array $agentRow, array $alertRows): string
+function westy_diag_device_context(array $agentRow, ?array $alertRows): string
 {
     $name = trim((string)($agentRow['display_name'] ?? ''));
     if ($name === '') $name = trim((string)($agentRow['hostname'] ?? ''));
@@ -296,7 +296,9 @@ function westy_diag_device_context(array $agentRow, array $alertRows): string
     if ($user !== '') $line .= ', last signed-in user ' . $user;
 
     $clock = is_array($agentRow['computer_time'] ?? null) ? $agentRow['computer_time'] : null;
-    $lines = [$line, mp_computer_clock_grounding($clock, time()), 'RECENT ALERTS ON THIS DEVICE (newest first):'];
+    $lines = [$line, mp_computer_clock_grounding($clock, time())];
+    if ($alertRows === null) return implode("\n", $lines);
+    $lines[] = 'RECENT ALERTS ON THIS DEVICE (newest first):';
     if (!$alertRows) {
         $lines[] = '(none)';
     } else {

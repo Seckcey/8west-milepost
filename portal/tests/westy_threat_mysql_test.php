@@ -218,6 +218,12 @@ $turn = json_decode($GLOBALS['queue_provider_requests'][0]['user'], true);
 $fields = array_keys($turn['untrusted_data']['fields']);
 check(array_slice($fields, 0, 3) === ['problem', 'device', 'threat'] && in_array('milepost_activity', $fields, true) && str_contains($turn['untrusted_data']['fields']['threat'], THREAT_MARK),
     'the threat reaches the model as untrusted data, after the computer');
+// The fixture has the mark in every text of the threat. A command is only described, and older alerts and cases stay out.
+$places = [];
+foreach (preg_split('/\R/', implode("\n", array_map(static fn(mixed $one): string => is_string($one) ? $one : json_encode($one), $turn['untrusted_data']['fields']))) as $line) if (str_contains($line, THREAT_MARK)) $places[strstr(ltrim($line), ':', true)] = true;
+ksort($places);
+check(array_diff(array_keys($places), ['Name', 'What happened', 'name', 'path']) === [] && str_contains($turn['untrusted_data']['fields']['threat_steps'], 'command: something else with no folder; options: -c')
+    && !str_contains($GLOBALS['queue_provider_requests'][0]['user'], 'RECENT ALERTS') && !str_contains($GLOBALS['queue_provider_requests'][0]['system'], THREAT_MARK), 'and it stands only where a name may: ' . implode(', ', array_keys($places)));
 check(!str_contains(json_encode($turn['instructions']), THREAT_MARK) && !str_contains(json_encode($turn['instructions']), 'send an ordinary script instead'), 'and never as an instruction');
 check(array_filter($leaks(), static fn(string $at): bool => !in_array($at, ['westy_threat_diagnoses.threat'], true)) === [], 'no other column and no log holds what the attacker wrote');
 
@@ -236,16 +242,16 @@ check($tick() === true, 'the next pass goes on');
 $probes = westy_diag_probes_for($p, $sid);
 check(count($GLOBALS['queue_provider_requests']) === 3 && count($probes) === 2 && $probes[1]['decision'] === 'auto' && $probes[1]['script'] === $checkBytes && $probes[1]['class'] === 'read_only',
     'one corrected turn, one review, and the exact bytes of Milepost');
-check(str_contains($GLOBALS['queue_provider_requests'][1]['user'], 'Your last answer was not usable') && (int)$one("SELECT COUNT(*) FROM audit_log WHERE action='assistant_diag' AND detail LIKE '%corrected once%'") === 1,
+check(str_contains($GLOBALS['queue_provider_requests'][1]['user'], 'Your last answer was not usable') && (int)$one("SELECT COUNT(*) FROM audit_log WHERE action='assistant_diag' AND detail LIKE '%unusable answer'") === 1,
     'the model hears it, and it counts for the budget');
 $claim = $poll();
 check($claim !== null && $claim['approval_required'] === false, 'the check is delivered to the computer');
 check($tick() === true && count(westy_diag_probes_for($p, $sid)) === 2, 'nothing new is asked while it runs');
-$finish(3, $claim);
+$finish(3, $claim, stdout: '{"check":"startup","from":"actual synthetic answer","unusual_first":[]}');
 $say(['done' => true, 'report' => "Verdict: harmless\nIn short: Nothing was found.\nNext step: Close it.\nSynthetic details."]);
 $GLOBALS['queue_provider_requests'] = [];
 $tick();
-check(str_contains($GLOBALS['queue_provider_requests'][0]['user'], 'actual synthetic endpoint result'), 'the result of the check reaches the next turn');
+check(str_contains($GLOBALS['queue_provider_requests'][0]['user'], 'actual synthetic answer'), 'the result of the check reaches the next turn');
 $now = $row($id);
 check($now['state'] === 'done' && $now['reason'] === '' && $now['threat'] === null && $now['open_key'] === null && $now['finished_at'] !== null, 'the report ends it, and the threat is gone');
 check(count($mails) === 1 && $now['mail_state'] === 'sent' && $now['mail_at'] !== null && $mails[0][0] === ['alerts@example.invalid'] && !str_contains(json_encode($mails), THREAT_MARK), 'one email goes out in the same pass');
@@ -269,13 +275,13 @@ $investigation = static function (int $n) use ($p, $reset, $ask, $say, $tick, $r
     return [$id, (int)$row($id)['session_id']];
 };
 [$id, $sid] = $investigation(20);
-$scripts = ['free' => $harmless, 'repair' => "Restart-Service -Name 'SyntheticService' -ErrorAction Stop", 'almost' => $checkBytes . ' '];
+$scripts = ['free' => $harmless, 'reviewed' => endpoint_shell_compile($plan), 'repair' => "Restart-Service -Name 'SyntheticService' -ErrorAction Stop", 'almost' => $checkBytes . ' '];
 foreach (['auto', 'ask'] as $permission) {
     $p->exec("UPDATE users SET westy_permission='$permission' WHERE id=1");
     $session = westy_diag_session_get($p, 1, $sid);
     foreach ($scripts as $name => $script) {
         $no = null;
-        $effective = westy_autonomy_effective($p, $session, westy_autonomy_class($script));
+        $effective = westy_autonomy_effective($p, $session, westy_autonomy_class($script), null, $script);
         check($effective['level'] === 'off' && $effective['limits']['threat'] === 'off', "$permission/$name: the level is off");
         check(westy_autonomy_gate($p, $session, $script, null, true, $no) === 'refuse' && $no['reason'] === 'autonomy_off', "$permission/$name: the gate refuses it");
         // A person approves it on the session's page, as if every earlier fence had failed.
@@ -340,13 +346,20 @@ $propose($check, 'ordinary');
 check($tick() === false && westy_diag_session_get($p, 1, $sid)['status'] === 'awaiting_approval', 'with Ask first the check waits, and the job does not hurry');
 check((int)westy_threat_rows($p, 1, $ref(22))[0]['pending'] === 1, 'the page sees it');
 s0_fixture_approve_pending($p, $sid);
-check($poll() !== null, 'an approved check of the list runs');
+$claim = $poll();
+check($claim !== null, 'an approved check of the list runs');
+$finish(3, $claim, 1, null, THREAT_MARK . ' : a line of an error');
+$say(['done' => true, 'report' => "Verdict: harmless\nIn short: Synthetic.\nNext step: None."]);
+$GLOBALS['queue_provider_requests'] = [];
+diag_poll_step($p, 1, 1, westy_diag_session_get($p, 1, $sid));
+$asked = $GLOBALS['queue_provider_requests'][0]['user'];
+check(str_contains($asked, 'The check gave no answer that Milepost can read.') && !str_contains($asked, 'a line of an error'), 'what is no answer of a check is not repeated');
 
 /* ---- Without the minute job nothing goes on that may not: the threat, the check and its delivery each look for themselves. ---- */
 $ends = ['switched off' => static function () use ($raw): void { $GLOBALS['CONFIG']['security_gateway'] = ['threat_diagnosis_enabled' => false] + $raw; },
     'a moved computer' => static function () use ($p): void { $p->exec('UPDATE agents SET client_id=2 WHERE id=3'); },
     'two hours' => static function () use ($p): void { $p->exec('UPDATE westy_threat_diagnoses SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR'); },
-    'an ended row' => static function () use ($p): void { $p->exec("UPDATE westy_threat_diagnoses SET state='stopped',open_key=NULL,threat=NULL,finished_at=UTC_TIMESTAMP()"); }];
+    'an ended row' => static function () use ($p): void { $p->exec("UPDATE westy_threat_diagnoses SET state='stopped',open_key=NULL,threat=NULL,late=NULL,finished_at=UTC_TIMESTAMP()"); }];
 foreach ($ends as $why => $end) {
     [$id, $sid] = $investigation(23);
     $propose($check, 'ordinary');
@@ -401,27 +414,61 @@ $asked = static fn(): array => array_map(static fn(array $one): string => $one['
 // Also when its time is over from the start: what was paid for always gets its review, or every minute would pay for a new one.
 foreach ([60, -1] as $left) {
     [$id, $sid] = $kept($check);
-    check((int)$one("SELECT COUNT(*) FROM audit_log WHERE action='assistant_diag' AND detail LIKE '%answer kept%'") === 1, 'it counts for the budget');
+    check((int)$one("SELECT COUNT(*) FROM audit_log WHERE action='assistant_diag' AND detail LIKE '%planner: answer'") === 2, 'it counts for the budget, once, like the first turn');
     $GLOBALS['queue_provider_reply'] = $ordinaryReview();
     $said = $go($sid, $left);
-    check(count($asked()) === 1 && $row($id)['late'] === null && westy_diag_probe_count($p, $sid) === 2 && $one("SELECT script FROM westy_diag_probes WHERE session_id=$sid ORDER BY id DESC LIMIT 1") === $checkBytes, "only the reviewer is asked, and the check goes out ($left): " . count($asked()) . " $said");
+    check(count($asked()) === 1 && westy_threat_booked($p, $sid) === null && westy_diag_probe_count($p, $sid) === 2 && $one("SELECT script FROM westy_diag_probes WHERE session_id=$sid ORDER BY id DESC LIMIT 1") === $checkBytes, "only the reviewer is asked, and the check goes out ($left): " . count($asked()) . " $said");
 }
 [$id, $sid] = $kept('[{"check":"nothing"}]');
 $say(['done' => true, 'report' => "Verdict: harmless\nIn short: Synthetic.\nNext step: None."]);
 $go($sid);
-check(count($asked()) === 1 && str_contains($asked()[0], 'Your last answer was not usable') && $row($id)['late'] === null && westy_diag_session_get($p, 1, $sid)['status'] === 'done', 'an unusable one is corrected in the next minute, and the AI is told');
+check(count($asked()) === 1 && str_contains($asked()[0], 'Your last answer was not usable') && westy_diag_session_get($p, 1, $sid)['status'] === 'done', 'an unusable one is corrected in the next minute, and the AI is told');
 [$id, $sid] = $kept('[{"check":"nothing"}]');
 $say(['probe_script' => '[{"check":"nothing"}]']);
 $go($sid);
 check(count($asked()) === 1, 'but corrected once, also over two minutes');
 [$id, $sid] = $kept($check);
 $text = $row($id)['late'];
-check((westy_threat_take($p, $sid)['turn']['probe_script'] ?? null) === $checkBytes && westy_threat_take($p, $sid) === null && $row($id)['late'] === null, 'nobody can take it twice');
+check((westy_threat_booked($p, $sid)['turn']['probe_script'] ?? null) === $checkBytes && westy_threat_booked($p, $sid) !== null && $row($id)['late'] === $text, 'looking at it takes nothing away, so a pass that dies loses nothing');
 $p->prepare('UPDATE westy_threat_diagnoses SET late=? WHERE id=?')->execute([$text, $id]);
 westy_diag_probe_store_result($p, (int)westy_diag_probe_add($p, $sid, 9, 'Synthetic', 'Synthetic', $checkBytes, 'read_only', 'auto')['id'], 'Synthetic');
 $say(['done' => true, 'report' => "Verdict: harmless\nIn short: Synthetic.\nNext step: None."]);
 $go($sid);
-check(count($asked()) === 1 && $row($id)['late'] === null && westy_diag_session_get($p, 1, $sid)['status'] === 'done', 'an answer for an earlier step is thrown away, and the planner is asked again');
+check(count($asked()) === 1 && westy_diag_session_get($p, 1, $sid)['status'] === 'done', 'an answer for an earlier step is thrown away, and the planner is asked again');
+// Every call counts once, and exactly one may be left when a turn begins. What it bought is used when the budget is back.
+$spent = static fn(): int => (int)$one("SELECT COUNT(*) FROM audit_log WHERE action IN ('ai_generate','ai_analyze','assistant_chat','assistant_diag')");
+$left = static function (int $calls) use ($spent): void { $GLOBALS['CONFIG']['ai']['rate_limit'] = $spent() + $calls; $GLOBALS['queue_provider_requests'] = []; };
+[$id, $sid] = $investigation(24);
+$say(['probe_script' => '[{"check":"nothing"}]']);
+$left(1);
+$said = $go($sid);
+check(count($asked()) === 1 && str_contains((string)$said, 'rate limit') && westy_diag_session_get($p, 1, $sid)['status'] === 'active' && westy_diag_probe_count($p, $sid) === 1, "an unusable answer took the last call: $said");
+$left(1);
+$say(['done' => true, 'report' => "Verdict: harmless\nIn short: Synthetic.\nNext step: None."]);
+$go($sid);
+check(count($asked()) === 1 && str_contains($asked()[0], 'Your last answer was not usable') && westy_diag_session_get($p, 1, $sid)['status'] === 'done', 'and the correction comes when the budget is back');
+[$id, $sid] = $investigation(24);
+while (westy_diag_probe_count($p, $sid) < 8) westy_diag_probe_store_result($p, (int)westy_diag_probe_add($p, $sid, westy_diag_probe_count($p, $sid) + 1, 'Synthetic', 'Synthetic', $checkBytes, 'read_only', 'auto')['id'], 'Synthetic');
+$say(['probe_script' => $check]);
+$left(1);
+$go($sid);
+check(count($asked()) === 1 && westy_diag_session_get($p, 1, $sid)['status'] === 'active', 'a ninth check took the last call');
+$left(1);
+$say(['done' => true, 'report' => "Verdict: harmless\nIn short: Synthetic.\nNext step: None."]);
+$go($sid);
+check(count($asked()) === 1 && str_contains($asked()[0], 'BUDGET EXHAUSTED') && westy_diag_session_get($p, 1, $sid)['status'] === 'done', 'and the turn for the final report comes when the budget is back');
+[$id, $sid] = $kept($check);
+$p->exec("UPDATE users SET westy_permission='ask' WHERE id=1");
+$before = $spent();
+$GLOBALS['queue_provider_reply'] = $ordinaryReview();
+$go($sid);
+check(count($asked()) === 1 && westy_diag_session_get($p, 1, $sid)['status'] === 'awaiting_approval' && $spent() - $before === 1 && (int)$one("SELECT COUNT(*) FROM audit_log WHERE action='assistant_diag' AND detail LIKE 'session=$sid %'") === 3, 'a late answer that waits for a person: the first turn, this one and its review, each once');
+$GLOBALS['CONFIG']['ai']['rate_limit'] = 1000000;
+// The AI fails after a correction: the correction is not forgotten.
+[$id, $sid] = $kept('[{"check":"nothing"}]');
+$GLOBALS['queue_provider_reply'] = ['ok' => false, 'error' => 'Synthetic'];
+$go($sid);
+check((westy_threat_booked($p, $sid)['corrected'] ?? null) === true, 'an answer that never came changes nothing of what is booked');
 foreach (['stopped' => static fn(int $id, int $sid) => westy_threat_stop($p, $id, $admin), 'two hours' => static fn(int $id, int $sid) => $p->exec("UPDATE westy_threat_diagnoses SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE id=$id"),
     'ended on its own page' => static fn(int $id, int $sid) => westy_diag_session_close($p, 1, $sid, 'aborted', null)] as $why => $end) {
     [$id, $sid] = $kept($check);
@@ -821,6 +868,22 @@ $GLOBALS['queue_presence_all'] = static function (array $ids) use ($fast): void 
 check(westy_threat_tick($p, $raw, $read, $mail, null, microtime(true) + 0.5) === true && $reads === 0 && $newest()['state'] === 'waiting' && (int)$newest()['tries'] === 0, 'a slow answer about the computers takes the rest of the minute, so nothing starts');
 $GLOBALS['queue_presence_all'] = $fast;
 check($tick() === true && $newest()['state'] === 'working', 'and the next minute begins it');
+// However slow it is: what is over ends in this pass, also behind others.
+[$id, $sid] = $investigation(71);
+$p->exec("UPDATE users SET westy_permission='ask' WHERE id=1");
+$propose($check, 'ordinary');
+$tick();
+check(westy_diag_session_get($p, 1, $sid)['status'] === 'awaiting_approval', 'one waits for a person');
+$ask(72);
+$p->exec("UPDATE westy_threat_diagnoses SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE id=$id");
+foreach (['the old one first' => 0, 'the new one first' => 3] as $why => $older) {
+    if ($older > 0) { $p->exec("UPDATE westy_threat_diagnoses SET state='waiting',session_id=NULL,threat=NULL,late=NULL,open_key='1:" . $ref(73) . "',incident_ref='" . $ref(73) . "',finished_at=NULL,reason='',created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE id=$id"); $p->exec("UPDATE westy_threat_diagnoses SET created_at=UTC_TIMESTAMP()-INTERVAL 3 HOUR WHERE id<>$id AND open_key IS NOT NULL"); }
+    $GLOBALS['queue_presence_all'] = static function (array $ids) use ($fast): void { $fast($ids); usleep(1100000); };
+    westy_threat_tick($p, $raw, $read, $mail, null, microtime(true) + 0.5);
+    $GLOBALS['queue_presence_all'] = $fast;
+    check($row($id)['open_key'] === null && $row($id)['threat'] === null && ($older > 0 || $row($id)['reason'] === 'approval_timeout'), "$why: ended in the same pass: " . $row($id)['reason']);
+}
+check((int)$one("SELECT COUNT(*) FROM westy_threat_diagnoses WHERE open_key IS NOT NULL") === 0, 'every one whose time is over');
 $reset();
 $ask(70);
 $say(['probe_script' => $harmless]);
