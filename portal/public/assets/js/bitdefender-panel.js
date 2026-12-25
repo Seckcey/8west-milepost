@@ -72,6 +72,7 @@
         card.replaceWith(panel);
         const announce = document.querySelector('[data-bd-announce]');
         if (announce) announce.textContent = announce.dataset.bdAnnounce;
+        document.dispatchEvent(new Event('bd-panel-shown'));
         if (hadFocus) {
           panel.tabIndex = -1;
           panel.focus({ preventScroll: true });

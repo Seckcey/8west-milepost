@@ -445,6 +445,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
         }
         // Between two turns someone can stop Westy or his time can run out. Then the threat goes to no provider.
+        if (($attempt>0||$corrected) && microtime(true)>=($session['ai_until']??INF)) return 'The next turn waits for the next minute. Nothing was sent.';
         if ($threat!==null && !westy_threat_may_ask($pdo,$sid,$uid)) return 'Westy may not work on this threat at the moment. Nothing was sent.';
 
         if($attempt===0&&isset($adaptive['turn'])){
@@ -606,6 +607,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             if($retryAt!==null&&($wait=westy_diag_infra_retry_wait($pdo,$session,$retryAt))!==null)return $wait;
             // The reviewer is an AI too, and the planner may have taken a minute.
             if($threat!==null&&!westy_threat_may_ask($pdo,$sid,$uid))return 'Westy may not work on this threat at the moment. No command was sent.';
+            if(microtime(true)>=($session['ai_until']??INF))return 'The next turn waits for the next minute. No command was sent.';
             $terminalReview=endpoint_terminal_alert_review($pdo,$session,(string)$t['probe_script'],(string)$t['explanation'],
                 array_map(static fn(array $p):array=>['script_sha256'=>$p['script_sha256'],'result'=>mb_strcut($p['result_excerpt']??'',0,6000,'UTF-8')],$evidence),null,$stage,$reviewerAudit,$earlier);
             // A role Stop at spend reservation means the reviewer was never called. A real verdict still applies.

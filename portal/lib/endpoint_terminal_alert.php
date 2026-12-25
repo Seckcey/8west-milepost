@@ -8,7 +8,11 @@ require_once __DIR__.'/westy_untrusted.php';
 
 function endpoint_terminal_alert_target(PDO $pdo,array $agent):bool
 {
-    if(!endpoint_terminal_installed($pdo))return false;
+    return endpoint_terminal_installed($pdo)&&endpoint_terminal_alert_version($agent);
+}
+/** The same for many computers: ask endpoint_terminal_installed() once, and this for each. */
+function endpoint_terminal_alert_version(array $agent):bool
+{
     // A missing/offline runtime on an upgraded device must never fall back to the
     // generic script route. A legacy device retains its existing reviewed checks.
     return version_compare((string)($agent['agent_version']??'0'),'1.26.6','>=');

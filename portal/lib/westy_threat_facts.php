@@ -221,10 +221,10 @@ function westy_threat_activity_text(array $jobs, array $details): array
     foreach ($details['nodes'] as $node) {
         $encoded = westy_threat_encoded($node['command']);
         if ($encoded !== null) $commands[$node['id']] = $encoded;
-        foreach (['path' => 'is a program in', 'parent' => 'was started by a program in'] as $key => $how) {
-            // Anyone can make a folder with this name elsewhere. Only an administrator can write to this one.
-            if (preg_match('~^(?:[A-Z]:|\\\\Device\\\\HarddiskVolume\d+)\\\\Program Files(?: \(x86\))?\\\\8 West IT\\\\Agent\\\\(?!.*\\\\\.\.?\\\\)~i', $node[$key]) === 1) $agent[$how][] = $node['id'];
-        }
+        // Anyone can make a folder with this name elsewhere. Only an administrator can write to this one.
+        if (preg_match('~^(?:[A-Z]:|\\\\Device\\\\HarddiskVolume\d+)\\\\Program Files(?: \(x86\))?\\\\8 West IT\\\\Agent\\\\(?!.*\\\\\.\.?\\\\)~i', $node['path']) === 1) $agent["is a program in the folder of Milepost's Agent on this computer."][] = $node['id'];
+        // Bitdefender gives only the name of the program that started another.
+        if (preg_match('~^(?:.*\\\\)?EightWestAgent\.exe$~i', $node['parent']) === 1) $agent["was started by a program with the name of Milepost's Agent. Its folder is not given and anyone can use that name, so this proves nothing."][] = $node['id'];
     }
     $rows = $said = $ours = [];
     $whole = null;
@@ -250,7 +250,7 @@ function westy_threat_activity_text(array $jobs, array $details): array
     elseif (count($jobs) >= WESTY_THREAT_JOBS) $lines[] = 'There may be more than these ' . WESTY_THREAT_JOBS . ' jobs. They are the ones nearest to the alarm.';
     $lines = [...$lines, ...array_slice($said, 0, 5)];
     if ($said === [] && $jobs !== []) $lines[] = 'No command in the threat was recognised as one of these jobs.';
-    foreach ($agent as $how => $ids) $lines[] = implode(', ', array_slice($ids, 0, 20)) . " $how the folder of Milepost's Agent on this computer.";
+    foreach ($agent as $how => $ids) $lines[] = implode(', ', array_slice($ids, 0, 20)) . " $how";
     [$text, $left] = westy_threat_fit([...$lines, ...$rows], WESTY_THREAT_FIELD - 100);
     if ($left !== []) $text .= "\n" . count($left) . ' more jobs are not shown here.';
     return ['text' => $text, 'matched_job_id' => $whole, 'ours' => $ours];
@@ -259,11 +259,12 @@ function westy_threat_activity_text(array $jobs, array $details): array
 /** Whether these entries raised every alarm of the threat, themselves or through what they started. Never when an alarm may be missing here. */
 function westy_threat_explains(array $details, array $ids): bool
 {
-    if (array_intersect(['nodes', 'detections'], $details['cut']) !== []) return false;
+    if (array_intersect(['nodes', 'links', 'detections'], $details['cut']) !== []) return false;
+    $known = array_fill_keys(array_column($details['nodes'], 'id'), true);
     $seen = array_fill_keys($ids, true);
     while ($ids !== []) {
         $id = array_shift($ids);
-        foreach ($details['links'] as ['from' => $from, 'to' => $to]) if ($from === $id && !isset($seen[$to])) { $seen[$to] = true; $ids[] = $to; }
+        foreach ($details['links'] as ['from' => $from, 'to' => $to]) if ($from === $id && isset($known[$to]) && !isset($seen[$to])) { $seen[$to] = true; $ids[] = $to; }
     }
     $alarms = array_column(array_filter($details['nodes'], static fn(array $node): bool => $node['trigger']), 'id');
     foreach ($details['detections'] as $found) {

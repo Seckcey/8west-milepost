@@ -111,6 +111,8 @@ wtf_check($found['matched_job_id'] === null && substr_count($found['text'], 'SAM
 foreach (['x -Token "Bearer hunter two" -Name keep' => 'x -Token *** -Name keep', "x -Password 'hunter ''two' -Name keep" => 'x -Password *** -Name keep', 'x --pass="hunter \\"two" -Name keep' => 'x --pass=*** -Name keep',
     'x /token:\\"Bearer hunter\\" -Name keep' => 'x /token:*** -Name keep', 'curl -H "Authorization: Basic hunter" keep' => 'curl -H "Authorization: *** keep', '$secretValue = "hunter two"; keep' => '$secretValue = ***; keep',
     'x -Token Bearer hunter keep' => 'x -Token *** keep', 'x -Password "hunter two' => 'x -Password ***', '{"client_secret":"hunter two","name":"keep"}' => '{"client_secret":***,"name":"keep"}',
+    'Start-Process a.exe "-Token `"Bearer hunter two`" -Name keep"' => 'Start-Process a.exe "-Token *** -Name keep"', 'a "-Password `\'hunter two`\' keep"' => 'a "-Password *** keep"', 'a "/p /pass ""hunter two"" keep"' => 'a "/p /pass *** keep"',
+    '{"a":"{\\\\\\"password\\\\\\":\\\\\\"hunter two\\\\\\",keep}"}' => '{"a":"{\\\\\\"password\\\\\\":***,keep}"}', 'x -Password "" -Name keep' => 'x -Password *** -Name keep',
     'tool.exe -Path "C:\\Some Folder\\a.exe" -Name keep' => 'tool.exe -Path "C:\\Some Folder\\a.exe" -Name keep'] as $from => $to) wtf_check(westy_threat_line($from, 500) === $to, "$from: " . westy_threat_line($from, 500));
 wtf_check(westy_threat_line('x -Password "' . str_repeat('ab ', 40000), 500) === '[too long to look for passwords, so not shown]', 'what is too long to check is not shown, and that is said');
 // Milepost's command counts only when it, or what it started, raised every alarm.
@@ -120,18 +122,22 @@ wtf_check($chain([2], []) === 12 && $chain([4], [$link(2, 3), $link(3, 4)]) === 
 wtf_check($chain([1], [$link(1, 2)]) === null && $chain([2, 4], [$link(2, 3)]) === null && $chain([3], []) === null && $chain([], []) === null, 'another alarm, or none that is known, is not explained by it');
 $partly = static fn(array $over): ?int => westy_threat_activity_text([$job(12, ['payload' => $script])], $details($over + ['nodes' => [bd_test_incident_node(1), bd_test_incident_node(2, ['trigger' => true, 'command' => $agent . $encode($script)])]]))['matched_job_id'];
 $seen = static fn(array $nodes): array => ['detections' => [['name' => 'Sample.Gen', 'by' => 'Scanner', 'at' => null, 'nodes' => $nodes]]];
-wtf_check($partly($seen(['n2'])) === 12 && $partly(['cut' => ['text', 'techniques', 'links']]) === 12, 'everything Bitdefender found is there and explained');
-foreach ([$seen(['n2', 'n77']), $seen(['n1']), $seen([]), ['cut' => ['nodes']], ['cut' => ['detections']]] as $over) wtf_check($partly($over) === null, 'something Bitdefender found is missing or not explained: ' . json_encode($over));
+wtf_check($partly($seen(['n2'])) === 12 && $partly(['cut' => ['text', 'techniques']]) === 12, 'everything Bitdefender found is there and explained');
+foreach ([$seen(['n2', 'n77']), $seen(['n1']), $seen([]), ['cut' => ['nodes']], ['cut' => ['links']], ['cut' => ['detections']],
+    $seen(['n2', 'n77']) + ['links' => [['from' => 'n2', 'to' => 'n77', 'text' => '']]]] as $over) wtf_check($partly($over) === null, 'something Bitdefender found is missing or not explained: ' . json_encode($over));
 $out = $ran('cmd.exe /c dir', [$job(12, ['payload' => $script])]);
 wtf_check($out['matched_job_id'] === null && str_contains($out['text'], 'No command in the threat was recognised'), 'nothing in common');
 $out = $ran($agent . $encode($script), []);
 wtf_check($out['matched_job_id'] === null && str_contains($out['text'], 'Milepost ran nothing on it in that time.') && str_contains($out['text'], 'from 2026-12-21 08:45 to 2026-12-21 09:15'), 'no jobs, and which time was looked at');
 
 $parent = static fn(string $path): string => $ran('', [], ['parent' => $path])['text'];
-wtf_check(str_contains($parent('C:\Program Files\8 West IT\Agent\EightWestAgent.exe'), "n3 was started by a program in the folder of Milepost's Agent") && str_contains($parent('\Device\HarddiskVolume3\program files\8 west it\agent\x.exe'), 'n3 was started by'), 'started by the Agent');
+// Bitdefender names the parent only by its file, in small letters.
+wtf_check(str_contains($parent('eightwestagent.exe'), "n3 was started by a program with the name of Milepost's Agent.") && str_contains($parent('eightwestagent.exe'), 'proves nothing') && !str_contains($parent('noteightwestagent.exe') . $parent('eightwestagent.exe.exe'), 'n3 was started'), 'started by something with the name of the Agent');
+$path = static fn(string $path): string => $ran('', [], ['path' => $path])['text'];
+wtf_check(str_contains($path('\Device\HarddiskVolume3\program files\8 west it\agent\x.exe'), 'n3 is a program in the folder'), 'also as Windows names the disk itself');
 wtf_check(str_contains($ran('', [], ['path' => 'C:\Program Files\8 West IT\Agent\EightWestAgent.exe'])['text'], 'n3 is a program in the folder'), 'the Agent itself');
 foreach (['C:\Users\sample\8 West IT\Agent\x.exe', 'C:\Temp\Program Files\8 West IT\Agent\x.exe', 'C:\Program Files\8 West IT\Agent\..\..\x.exe', 'C:\Program Files\8 West IT\Agent2\x.exe', '\\\\server\Program Files\8 West IT\Agent\x.exe'] as $fake) {
-    wtf_check(!str_contains($parent($fake), "Milepost's Agent"), "only the real folder: $fake");
+    wtf_check(!str_contains($path($fake), 'is a program in the folder'), "only the real folder: $fake");
 }
 
 /* ── The words for a job ── */

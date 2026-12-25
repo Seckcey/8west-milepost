@@ -152,7 +152,7 @@ test('the page of one threat asks once, writes one line without content, and kee
   assert.match(source, /\$live = \$fragment === '1' \|\| \(\$fragment === null && isset\(\$_GET\['live'\]\)\);/);
   assert.equal((source.match(/\$live\b\s*=/g) ?? []).length, 1);
   assert.match(source, /\} elseif \(\$live\) \{(?:(?!\n\})[\s\S])*mp_bd_incident_read\(/);
-  assert.deepEqual([...named(source)].filter(name => name.startsWith('westy_')).sort(), ['westy_threat_model', 'westy_threat_notice_take', 'westy_threat_render']);
+  assert.deepEqual([...named(source)].filter(name => name.startsWith('westy_')).sort(), ['westy_threat_live', 'westy_threat_live_save', 'westy_threat_model', 'westy_threat_notice_take', 'westy_threat_render']);
   const card = code(read('lib/westy_threat_view.php'));
   assert.equal(way(card, gateway), '');
   assert.equal(way(card, name => online(name) && name !== 'rt_call'), '', 'it asks the real-time server who is online, and nobody else');

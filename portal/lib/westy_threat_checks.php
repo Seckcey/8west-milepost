@@ -26,7 +26,7 @@ function westy_threat_checks(): array
         'programs' => 'Programs that run now, with their command and what started them, unusual places first.',
         'connections' => 'Open network connections and listening ports, with the program that has them.',
         'new_files' => 'Programs and scripts that were made or changed in the last 7 days in places where a user or malware can write.',
-        'powershell_log' => 'PowerShell of the last 7 days: which commands and web addresses are in the scripts that Windows itself found suspicious (checks of Milepost can be among them), and the commands PowerShell was started with.',
+        'powershell_log' => 'PowerShell of the last 7 days: which commands and web addresses are in the scripts that Windows itself found suspicious (checks of Milepost can be among them), and how PowerShell was started. The text of a script is never shown.',
         'sign_ins' => 'Sign-ins of the last 7 days at the screen and by Remote Desktop, and failed sign-ins by account and address.',
         'accounts' => 'Local accounts, members of Administrators, and accounts that were made, removed or changed in the last 30 days.',
         'protection' => 'Whether Bitdefender, Microsoft Defender, the firewall and the logs are on, what Defender found, and whether a log was cleared.',
@@ -103,10 +103,11 @@ function westy_threat_check_build(string $check): string
 
 /**
  * What looks like a password and its value, which can be a whole quoted text or stand behind "Bearer". For PHP and for
- * Windows PowerShell, so no quotation mark of either stands in it by itself. $1 is what stays.
+ * Windows PowerShell, so no quotation mark of either stands in it by itself. A quotation mark inside a quoted text has \, ` or
+ * another one before it. $1 is what stays.
  */
 const WESTY_THREAT_SECRET = <<<'RE'
-((?:passw(?:or)?d|(?<![a-z])pass(?:phrase)?|pwd|secret|token|authorization|bearer|credentials?|(?:api|access|account|shared|private).?key|enrollkey)(?:\w*\\?["\x27]?\s*[:=]\s*|\\?["\x27]?\s+))(?:(?:bearer|basic)\s+)?(?:\\"(?:(?!\\").)*(?:\\")?|"(?:\\.|\x60.|""|[^"])*"?|\x27(?:\x27\x27|[^\x27])*\x27?|[^\s;]+)
+((?:passw(?:or)?d|(?<![a-z])pass(?:phrase)?|pwd|secret|token|authorization|bearer|credentials?|(?:api|access|account|shared|private).?key|enrollkey)(?:\w*[\\\x60]*["\x27]*\s*[:=]\s*|[\\\x60]*["\x27]*\s+))(?:(?:bearer|basic)\s+)?(?:((?:\\+|\x60+)["\x27])(?:(?!\2).)*(?:\2)?|""(?=[^\s;,\x29\x5d\x7d"])(?:(?!"").)*(?:"")?|"(?:\\.|\x60.|""|[^"])*"?|\x27(?:\x27\x27|[^\x27])*\x27?|[^\s;]+)
 RE;
 
 /**
@@ -254,6 +255,7 @@ foreach($a in $do){$one=Rank $a
 if($own -and $a -match '^COM handler \S+$'){$plain++;$one=4}elseif($one -eq 3 -and $a -notmatch '\\'){$one=1+[int]$own}
 if($one -lt $rank){$rank=$one}}
 if($plain -and $plain -eq $do.Count){$com++;continue}
+if($plain -and $rank -gt 2){$rank=2}
 [pscustomobject]@{name=(Cut "$($t.TaskPath)$($t.TaskName)" 110);runs=(Cut ($do -join ' | '));as=(Cut "$($t.Principal.UserId)$($t.Principal.GroupId)" 50);state="$($t.State)";made=(Cut $t.Date 19);rank=$rank;own=$own}}
 Put 'unusual_first' ($rows|Where-Object{$_.rank -lt 3}|Sort-Object rank,own,@{Expression='made';Descending=$true}|Select-Object name,runs,as,state,made) 25
 $r.run_only_windows_programs=@($rows|Where-Object{$_.rank -ge 3}).Count;$r.com_handlers_in_the_microsoft_folder_not_listed=$com}
@@ -311,17 +313,33 @@ $d=$_.DirectoryName;$per[$d]=1+$per[$d]
 if($per[$d] -le 3){[pscustomobject]@{path=(Cut $_.FullName 190);made=(Utc $_.CreationTime);changed=(Utc $_.LastWriteTime);bytes=$_.Length}}}) 30}
 PS,
         // Windows gives a script block the level "warning" when it finds it suspicious itself, also while the log is not switched on.
+        // Any script can hold a secret, whoever wrote it. So this names what a script uses, and never repeats its text. With broken
+        // quotation marks a text can look like a command, so only what is shaped like a name counts.
         'powershell_log' => <<<'PS'
-Part 'Suspicious text' {Put 'windows_found_suspicious' (Log 'Microsoft-Windows-PowerShell/Operational' 'EventID=4104 and Level=3' 7 150 15|Where-Object{$_.Properties[0].Value -eq 1}|ForEach-Object{$t="$($_.Properties[2].Value)";$bad=$null
-$uses=[Management.Automation.PSParser]::Tokenize($t,[ref]$bad)|Where-Object{'Command','Member','Type' -contains $_.Type}|ForEach-Object{$_.Content}|Select-Object -Unique
-$hosts=[regex]::Matches($t,'(?i)https?://(?:[^/\s\x27"@]*@)?([\w.-]+)')|ForEach-Object{$_.Groups[1].Value}|Select-Object -Unique
-[pscustomobject]@{at=(Utc $_.TimeCreated);process=$_.ProcessId;file=(Cut $_.Properties[4].Value 110);length=$t.Length;uses=(Cut ($uses -join ' ') 260);web_addresses=(Cut ($hosts -join ' ') 120)}}) 12}
+function Uses($t){$bad=$null;Cut (([Management.Automation.PSParser]::Tokenize(("$t" -replace '\\+"','"'),[ref]$bad)|ForEach-Object{$n=$_.Content;switch("$($_.Type)"){'Command'{if($n -match '^[a-z]{2,20}-[a-z]{2,40}$' -or (Test-Path -LiteralPath "Alias:$n")){$n}elseif($n -match '([\w.-]{1,60}\.(exe|com|dll|msi|bat|cmd|ps1|vbs|js))$'){$matches[1]}}
+'Member'{if($n -match '^[a-z]\w{1,60}$'){$n}}
+'Type'{if($n -match '^\[?[a-z][\w.]{1,80}(\[\])?\]?$'){$n}}}}|Select-Object -Unique) -join ' ') 260}
+function Hosts($t){Cut (([regex]::Matches("$t",'(?i)https?://(?:[^/\s\x27"@]*@)?([\w.-]+)')|ForEach-Object{$_.Groups[1].Value}|Select-Object -Unique) -join ' ') 120}
+function Started($c){
+$o=[pscustomobject]@{program='';options='';runs='nothing named';uses='';web=(Hosts $c)}
+$all=[regex]::Match($c,'(?i)^\s*(?:"([^"]*)"|((?:[a-z]:|\\\\)(?:(?! -)[^"])*?\.exe)(?=\s|$)|(\S+))\s*(.*)$')
+$o.program=Cut ($all.Groups[1].Value+$all.Groups[2].Value+$all.Groups[3].Value) 110;$rest=$all.Groups[4].Value
+if($o.program -notmatch '(?i)(^|\\)(powershell(_ise)?|pwsh)(\.exe)?$'){if($rest){$o.runs='options that are not shown'};return $o}
+$known=[regex]::Match($rest,'(?i)^(?:[-/](?:nop[a-z]*|noni[a-z]*|nol[a-z]*|noe[a-z]*|sta|mta|(?:ex[a-z]*|ep|w|wi[a-z]*|v[a-z]*|inp[a-z]*|if|o|ou[a-z]*|of|ps[a-z]*|config[a-z]*)\s+[\w."-]+)(?:\s+|$))+')
+$o.options=Cut $known.Value.Trim() 160;$rest=$rest.Substring($known.Length)
+if(!$rest){return $o}
+if($rest -match '(?i)^[-/]f[a-z]*\s+(?:"([^"]*)"|(\S+))'){$o.runs='the file '+(Cut "$($matches[1])$($matches[2])" 150);return $o}
+if($rest -match '(?i)^[-/](?:e|ec|en[a-z]*)\s'){$o.runs='an encoded script';return $o}
+$text=$rest -replace '(?i)^[-/]c[a-z]*\s+';if($text -match '^"(.*)"\s*$'){$text=$matches[1]}
+$o.runs='a script in the command itself';$o.uses=Uses $text;$o}
+Part 'Suspicious text' {Put 'windows_found_suspicious' (Log 'Microsoft-Windows-PowerShell/Operational' 'EventID=4104 and Level=3' 7 150 15|Where-Object{$_.Properties[0].Value -eq 1}|ForEach-Object{$t="$($_.Properties[2].Value)"
+[pscustomobject]@{at=(Utc $_.TimeCreated);process=$_.ProcessId;file=(Cut $_.Properties[4].Value 110);length=$t.Length;uses=(Uses $t);web_addresses=(Hosts $t)}}) 12}
 Part 'Commands' {
 $mine='^\S*powershell\.exe"? -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '
 $rows=@(Log 'Windows PowerShell' 'EventID=400' 7 1200 32|ForEach-Object{if("$($_.Properties[2].Value)" -match 'HostApplication=([^\r\n]*)'){[pscustomobject]@{at=$_.TimeCreated;command=$matches[1]}}})
 $r.times_started=$rows.Count
-$sums=@($rows|Group-Object command|ForEach-Object{[pscustomobject]@{last=(Utc $_.Group[0].at);times=$_.Count;length=$_.Name.Length;like_milepost=($_.Name -match $mine);command=(Cut $_.Name 200)}})
-Put 'commands' ($sums|Where-Object{!$_.like_milepost}|Select-Object last,times,length,command) 15
+$sums=@($rows|Group-Object command|ForEach-Object{[pscustomobject]@{last=(Utc $_.Group[0].at);times=$_.Count;length=$_.Name.Length;like_milepost=($_.Name -match $mine);command=$_.Name}})
+Put 'commands' ($sums|Where-Object{!$_.like_milepost}|Select-Object -First 16|ForEach-Object{$c=Started $_.command;[pscustomobject]@{last=$_.last;times=$_.times;length=$_.length;program=$c.program;options=$c.options;runs=$c.runs;uses=$c.uses;web_addresses=$c.web}}) 15
 Put 'started_the_way_milepost_does' ($sums|Where-Object{$_.like_milepost}|Select-Object last,times,length) 8}
 PS,
         'sign_ins' => <<<'PS'

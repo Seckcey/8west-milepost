@@ -69,6 +69,13 @@ if (!westy_diag_dependencies_ready()) {
 
 $pdo = db();
 $tid = tenant_require();
+// The minute job drives the investigation of a threat. Looking at it changes nothing and needs no lock, so it also works while
+// the job waits for an AI. No AI answers here while the queue lock keeps the alert work waiting.
+$threatSession = in_array($_POST['action'] ?? '', ['poll', 'deny', 'followup'], true) && westy_threat_for_session($pdo, (int)($_POST['session_id'] ?? 0)) !== null;
+if ($threatSession && $_POST['action'] === 'poll') {
+    $session = diag_owned_session($pdo, $tid, (int)$_POST['session_id'], $uid, $role);
+    diag_snapshot($pdo, $tid, $uid, (int)$session['id'], null);
+}
 // Same lock order as the background worker and queue API: tenant queue, then agent/session.
 $queueLock = $readOnlySnapshot ? null : diag_lock($pdo, 'queue');
 if (!$readOnlySnapshot && $queueLock === null) json_err('Westy is updating this team’s queue. Try again in a moment.', 409);
@@ -87,8 +94,6 @@ $actionLock = $readOnlySnapshot ? null : diag_lock($pdo, (($_POST['action'] ?? '
     : 'session:' . (int)($_POST['session_id'] ?? 0));
 if (!$readOnlySnapshot && $actionLock === null) json_err('Westy is already updating this session. Refresh in a moment.', 409);
 register_shutdown_function(static function () use ($pdo, $actionLock): void { diag_unlock($pdo, $actionLock); });
-// The minute job drives the investigation of a threat. Here an AI never answers while the queue lock keeps the alert work waiting.
-$threatSession = in_array($_POST['action'] ?? '', ['poll', 'deny', 'followup'], true) && westy_threat_for_session($pdo, (int)($_POST['session_id'] ?? 0)) !== null;
 if ($threatSession) diag_unlock($pdo, $queueLock);
 
 /* ── Shared helpers ──────────────────────────────────────────────────────────────────────────── */
@@ -265,7 +270,7 @@ case 'start':
 
 case 'poll':
     $session = diag_owned_session($pdo, $tid, (int)($_POST['session_id'] ?? 0), $uid, $role);
-    $err = $threatSession ? null : diag_poll_step($pdo, $tid, $uid, $session);
+    $err = diag_poll_step($pdo, $tid, $uid, $session);
     diag_snapshot($pdo, $tid, $uid, (int)$session['id'], $err);
     break;
 

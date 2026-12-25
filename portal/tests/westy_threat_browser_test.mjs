@@ -126,6 +126,13 @@ try {
   assert.equal(t.asked.length, 2, 'and then it asks again');
   await t.close();
 
+  // Bitdefender answered the page, and its answer closes the way.
+  t = await open('none', ['check2']);
+  await t.page.evaluate(() => document.dispatchEvent(new Event('bd-panel-shown')));
+  await t.card.getByText('check 2 of at most 8').waitFor();
+  assert.equal(t.asked.length, 1, 'the card asks again after the live answer');
+  await t.close();
+
   // A tab in the background asks less often.
   t = await open('check2', ['check3']);
   await t.page.evaluate(() => {

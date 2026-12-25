@@ -27,6 +27,12 @@ $GLOBALS['CONFIG']['security_gateway'] = $raw;
 $GLOBALS['CONFIG']['alerts'] = ['email_to' => ['alerts@example.invalid']];
 $GLOBALS['CONFIG']['base_url'] = 'https://portal.example.invalid';
 $other->exec("SET time_zone='+00:00'");
+$presence = [];
+$GLOBALS['queue_presence_all'] = static function (array $ids) use ($p, $other, &$presence): void {
+    $presence[] = $ids;
+    // A test can hold it on the other connection. This job must not.
+    check(!$p->inTransaction() && (int)$p->query("SELECT COALESCE(IS_USED_LOCK('westy:1:queue')=CONNECTION_ID(),0)")->fetchColumn() === 0, 'the real-time server is asked without a transaction and without the queue lock');
+};
 
 $one = static fn(string $sql, array $args = []): mixed => (static function () use ($p, $sql, $args) { $st = $p->prepare($sql); $st->execute($args); return $st->fetchColumn(); })();
 $row = static fn(int $id): array => $p->query("SELECT * FROM westy_threat_diagnoses WHERE id=$id")->fetch(PDO::FETCH_ASSOC);
@@ -368,6 +374,17 @@ $GLOBALS['queue_provider_requests'] = [];
 $GLOBALS['queue_provider_hook'] = static function () use ($p): void { $p->exec('UPDATE users SET is_active=0 WHERE id=1'); };
 $tick();
 check(count($GLOBALS['queue_provider_requests']) === 1, 'the corrected turn asks again whether the threat may go to the AI');
+// One turn can ask an AI three times. After its time it asks no further one.
+foreach (['a check' => $check, 'an unusable answer' => '[{"check":"nothing"}]'] as $what => $said) foreach ([1, 2] as $calls) {
+    [$id, $sid] = $investigation(24);
+    $say(['probe_script' => $said]);
+    $GLOBALS['queue_provider_requests'] = [];
+    $GLOBALS['queue_provider_hook'] = static function (): void { usleep(300000); };
+    $left = $calls === 1 ? 0.2 : 60;
+    $answered = diag_poll_step($p, 1, 1, ['ai_until' => microtime(true) + $left] + westy_diag_session_get($p, 1, $sid));
+    check(count($GLOBALS['queue_provider_requests']) >= $calls && ($calls > 1 || (count($GLOBALS['queue_provider_requests']) === 1 && str_contains((string)$answered, 'waits for the next minute') && westy_diag_probe_count($p, $sid) === 1
+        && westy_diag_session_get($p, 1, $sid)['status'] === 'active')), "$what, $left seconds left: " . count($GLOBALS['queue_provider_requests']) . ' calls ' . $answered);
+}
 // The planner thinks for a minute, and meanwhile the client is stopped, the time runs out or the switch goes. The reviewer is an AI too.
 foreach (['the client is stopped' => static function () use ($p): void { $p->exec("CREATE TABLE client_autonomy_policies(tenant_id INT UNSIGNED,client_id INT UNSIGNED,level_c0 VARCHAR(12),level_c1 VARCHAR(12),level_c2_updates VARCHAR(12),level_c2 VARCHAR(12),level_c3 VARCHAR(12),level_c4 VARCHAR(12),
         revision BIGINT,stopped_at DATETIME,stopped_by INT,updates_paused_at DATETIME,updates_paused_until DATETIME,updates_paused_by INT,updates_stopped_at DATETIME,updates_stopped_by INT,updated_by INT,reason VARCHAR(255),updated_at DATETIME)");
@@ -460,6 +477,11 @@ westy_diag_session_close($p, 1, $sid, 'done', "Verdict: attack\nIn short: Found 
 check(!westy_threat_stop($p, $id, $admin), 'a Stop that comes after the report stops nothing');
 $tick();
 check($row($id)['state'] === 'done' && $row($id)['threat'] === null && count($mails) === 1 && str_contains($mails[0][1], 'Looks like a real attack') && !str_contains($mails[0][2], 'Found it'), 'the report stays and its email goes out');
+$reset();
+for ($i = 0; $i < 4; $i++) $ask(80 + $i);
+$p->exec("UPDATE westy_threat_diagnoses SET next_at=UTC_TIMESTAMP()+INTERVAL 60 SECOND");
+$presence = [];
+check($tick() === true && count($presence) === 1, 'one question about the computers of all that wait');
 [$id, $sid] = $investigation(37);
 require_once $root . '/lib/westy_threat_view.php';
 if (!function_exists('csrf_token')) { function csrf_token(): string { return 'synthetic'; } }
@@ -700,6 +722,15 @@ diag_unlock($other, $held);
 $say(['probe_script' => $harmless]);
 $GLOBALS['queue_provider_requests'] = [];
 check(westy_threat_tick($p, $raw, $read, $mail, null, microtime(true) - 1) === true && $reads === 1 && $newest()['state'] === 'working' && $GLOBALS['queue_provider_requests'] === [], 'after a read at the end of the minute the AI waits for the next one');
+// The real-time server is slow, and the minute is over before it answers.
+$reset();
+$ask(70);
+$GLOBALS['queue_provider_requests'] = [];
+$fast = $GLOBALS['queue_presence_all'];
+$GLOBALS['queue_presence_all'] = static function (array $ids) use ($fast): void { $fast($ids); usleep(1100000); };
+check(westy_threat_tick($p, $raw, $read, $mail, null, microtime(true) + 0.5) === true && $reads === 0 && $newest()['state'] === 'waiting' && (int)$newest()['tries'] === 0, 'a slow answer about the computers takes the rest of the minute, so nothing starts');
+$GLOBALS['queue_presence_all'] = $fast;
+check($tick() === true && $newest()['state'] === 'working', 'and the next minute begins it');
 $reset();
 $ask(70);
 $say(['probe_script' => $harmless]);

@@ -364,6 +364,9 @@ ft_same(["default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancesto
 ft_check(str_starts_with($headers['cache-control'] ?? '', 'no-store'), 'never cached');
 foreach (["$card&extra=1", str_replace('client_id=1', 'client_id=2', $card), str_replace('client_id=1', 'client_id=4', $card), "$threat&fragment=other", "$threat&fragment[]=1"] as $bad) ft_same(404, $send(1, $bad)[0], $bad);
 ft_same([$part, []], [$send(3, "$card&live=1")[1], $asked()], 'whatever stands beside it, nobody asks Bitdefender');
+// What the live answers said is in the person's session.
+$forget = static fn() => core_test_put($sessions[3], serialize(array_diff_key(unserialize((string)file_get_contents($sessions[3])), ['westy_threat_live' => 0])));
+$forget();
 ft_check(str_contains($html = $send(3, 'bitdefender_threat.php?client_id=3&incident=' . $other['incident_ref'])[1], 'not connected to a Bitdefender company. Connect it') && !str_contains($html, 'action="westy_threat.php"'), 'the last answer said that this client is not connected');
 $pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='incidents' AND scope_id=3");
 $html = $send(3, 'bitdefender_threat.php?client_id=3&incident=' . $other['incident_ref'])[1];
@@ -372,11 +375,20 @@ core_test_put("$app/online.json", '[10]');
 $html = $send(3, $threat)[1];
 ft_check(str_contains($html, 'PC-11 is offline now.') && !str_contains($html, 'action="westy_threat.php"'), 'its computer is offline: no button, and no other computer');
 core_test_put("$app/online.json", '[10,11,2,30]');
+$forget();
 $kept = $pdo->query("SELECT payload FROM bitdefender_saved_status WHERE kind='incidents' AND scope_id=1")->fetchColumn();
 $pdo->exec("UPDATE bitdefender_saved_status SET payload=JSON_OBJECT('v', JSON_EXTRACT(payload, '$.v'), 'd', JSON_OBJECT('refused', CAST('true' AS JSON))) WHERE kind='incidents' AND scope_id=1");
 $html = $send(3, $threat)[1];
 ft_check(str_contains($html, 'doesn&#039;t let Milepost read this client&#039;s threats. Check the client') && !str_contains($html, 'action="westy_threat.php"') && $asked() === [], 'Bitdefender lets nobody read it: that is said, and no button');
+ft_check($send(3, "$threat&fragment=1")[0] === 200 && count($asked()) === 1 && str_contains($send(3, $card)[1], 'action="westy_threat.php"') && str_contains($send(3, $threat)[1], 'action="westy_threat.php"'), 'a live answer counts more than the saved one: it can be read again');
 $pdo->prepare("UPDATE bitdefender_saved_status SET payload=? WHERE kind='incidents' AND scope_id=1")->execute([$kept]);
+$forget();
+core_test_put("$app/incidents.json", json_encode([1 => $other, 3 => $other]));
+ft_check(str_contains($send(3, $card)[1], 'action="westy_threat.php"') && str_contains($send(3, "$threat&fragment=1")[1], 'no longer lists this threat'), 'saved as there, but gone when the page asks');
+foreach ([$card, $card, $threat] as $n => $page) ft_check(str_contains($html = $send(3, $page)[1], 'no longer has this threat') && !str_contains($html, 'action="westy_threat.php"'), "then the card offers nothing, now and later: $n");
+$asked();
+core_test_put("$app/incidents.json", json_encode([1 => $incident, 3 => $other]));
+$forget();
 
 /* ── Asking, and stopping ── */
 ft_same([302, 405, 'POST'], [$send(null, 'westy_threat.php', $ask)[0], ($no = $send(1, 'westy_threat.php'))[0], $no[2]['allow'] ?? ''], 'only someone signed in, and only by sending');

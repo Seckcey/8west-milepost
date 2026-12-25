@@ -716,6 +716,11 @@ $p->exec("INSERT INTO westy_threat_diagnoses(tenant_id,client_id,agent_id,user_i
 $GLOBALS['queue_provider_requests']=[];
 $response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>$sid]);
 check($response->status===200&&$GLOBALS['queue_provider_requests']===[]&&westy_diag_probe_count($p,$sid)===0,'looking at a threat session asks no AI');
+// The job holds the session while an AI answers. The page keeps looking, or it would stop and never show the next question.
+check((int)$other->query("SELECT GET_LOCK('westy:1:queue',0)+GET_LOCK('westy:1:session:$sid',0)")->fetchColumn()===2,'the job is at work');
+$response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>$sid]);
+check($response->status===200&&$response->body['status']==='active','looking needs no lock '.json_encode($response->body));
+$other->query("SELECT RELEASE_ALL_LOCKS()");
 $probe=westy_diag_probe_add($p,$sid,1,'Synthetic','Synthetic',$body,'read_only','pending',endpoint_terminal_alert_review($p,$session,$body,'Synthetic',[],$ordinary));
 westy_diag_session_set_open($p,1,$sid,'awaiting_approval');
 $response=s4m_diag_post($p,$root,['action'=>'deny','session_id'=>$sid,'probe_id'=>$probe['id']]);

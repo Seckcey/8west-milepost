@@ -15,6 +15,7 @@
     let asking = false;
     let leaving = false;
     let later = false;
+    let news = false;
 
     const moving = () => 'westyPoll' in card.dataset;
     const now = panel => {
@@ -85,6 +86,8 @@
       } finally {
         clearTimeout(limit);
         asking = false;
+        if (news && !leaving) setTimeout(ask);
+        news = false;
         plan();
       }
     }
@@ -98,6 +101,11 @@
     // The list has let go, and there was news meanwhile.
     document.addEventListener('focusout', event => {
       if (later && event.target.matches('#westy-threat select')) setTimeout(ask);
+    });
+    // Bitdefender has answered the page. What it said can change what Westy can do.
+    document.addEventListener('bd-panel-shown', () => {
+      if (asking) news = true;
+      else ask();
     });
     // Back from the browser's memory, the click is long over.
     window.addEventListener('pageshow', event => {

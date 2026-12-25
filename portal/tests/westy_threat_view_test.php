@@ -96,7 +96,10 @@ $html = $draw([$working(['user_id' => 1])], $pc(5), ['user' => ['id' => 9, 'role
 wt_check(str_contains($html, 'value="stop"') && str_contains($html, 'westy_diag.php?session=77'), 'an administrator can do both');
 wt_check(!str_contains($draw([$working(['user_id' => null, 'user_name' => null])], $pc(5), ['user' => ['id' => 0, 'role' => 'tech']]), '<form'), 'one without a person belongs to nobody');
 
-foreach (['done', 'error', 'aborted'] as $status) wt_check(str_contains($html = $draw([$working(['session_status' => $status])], $pc(5)), 'Westy has finished. Milepost is saving the result.') && !str_contains($html, 'value="stop"') && str_contains($html, 'data-westy-poll'), "over, but not saved yet: $status");
+foreach (['done', 'error'] as $status) wt_check(str_contains($html = $draw([$working(['session_status' => $status])], $pc(5)), 'Westy has finished. Milepost is saving the result.') && !str_contains($html, 'value="stop"') && str_contains($html, 'data-westy-poll'), "over, but not saved yet: $status");
+wt_check(str_contains($html = $draw([$working(['session_status' => 'aborted'])], $pc(5)), 'Westy was stopped. Milepost is saving that.') && !str_contains($html, 'sends an email') && !str_contains($html, 'value="stop"') && str_contains($html, 'data-westy-poll'), 'stopped on the other page: no email is promised');
+wt_check(str_contains($html = $draw([$working(['asks' => true])], $pc(5)), 'The Westy permission is Ask first, so Westy waits for an OK before each check. Come back to this page to give it.') && !str_contains($html, 'You can close this page.'), 'Ask first counts while it works too');
+wt_check(!str_contains($draw([], null, ['computers' => $old, 'incident' => $unnamed]), 'You can close this page.'), 'nor when one in the list has an older Agent');
 
 /* ── Done ── */
 foreach (['attack' => 'tag-sev-critical', 'suspicious' => 'tag-sev-warning', 'harmless' => 'tag', 'ours' => 'tag-sev-warning', 'unclear' => 'tag'] as $verdict => $class) {

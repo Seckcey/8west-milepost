@@ -71,7 +71,55 @@ wtc_check(strpos($scripts['file'], '-band 0x441400') < strpos($scripts['file'], 
 wtc_check((0x1000 | 0x400 | 0x40000 | 0x400000) === 0x441400, 'offline, link, recall on open, recall on read');
 
 // A script in the log can hold a secret, whoever wrote it: the names of its commands and the hosts it speaks to, never its text.
-wtc_check(!str_contains($scripts['powershell_log'], 'text=') && str_contains($scripts['powershell_log'], "'Command','Member','Type' -contains"), 'no text of a script from the log');
+wtc_check(!str_contains($scripts['powershell_log'], ';text=') && !preg_match('/=\$t[;}]|command=\$_\.command/', $scripts['powershell_log']), 'no text of a script from the log');
+
+/* ── What two checks answer, in a real PowerShell where there is one (Windows' own, or the one of the CI) ── */
+$shell = PHP_OS_FAMILY === 'Windows' ? 'powershell.exe' : trim((string)shell_exec('command -v pwsh 2>/dev/null'));
+if ($shell === '') echo "NOTE no PowerShell here: what the checks answer was not tried\n";
+else {
+    $answer = static function (string $script) use ($shell): array {
+        $file = sys_get_temp_dir() . '/wtc-' . bin2hex(random_bytes(6)) . '.ps1';
+        file_put_contents($file, $script);
+        $said = (string)shell_exec(escapeshellarg($shell) . ' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' . escapeshellarg($file));
+        unlink($file);
+        return json_decode(trim($said), true, 32, JSON_THROW_ON_ERROR);
+    };
+    $event = static fn(array $values): string => "[pscustomobject]@{TimeCreated=[DateTime]'2026-12-24T10:00:00Z';ProcessId=42;Properties=@(" . implode(',', array_map(static fn(string $v): string => "[pscustomobject]@{Value='" . str_replace("'", "''", $v) . "'}", $values)) . ')}';
+    $body = '$x = ConvertTo-SecureString never-one -AsPlainText -Force; [IO.File]::ReadAllText("C:\\never\\two"); $y.Append("https://user:never-three@bad.example.invalid/never?k=never")';
+    $ps = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';
+    $commands = [
+        $ps . ' -NoProfile -ExecutionPolicy Bypass -Command ' . $body,
+        '"' . $ps . '" -w hidden -c "' . str_replace('"', '\\"', $body) . '"',
+        'powershell ConvertTo-SecureString never-four -AsPlainText -Force',
+        'powershell -c "$p = \\\\\\"never seven!\\\\\\"; never8; iex $p; & ""C:\\never nine\\never.txt""; (never:ten) | C:\\never\\tool.exe"',
+        'powershell.exe -nop -enc ' . str_repeat('bmV2ZXI', 12),
+        $ps . ' -ExecutionPolicy Bypass -File "C:\Some Folder\a.ps1" never-five -Password never-six',
+        'C:\Program Files\Some Host\host.exe never-seven',
+        $ps,
+    ];
+    $stub = "function Log(\$log,\$ids){if(\$ids -match '4104'){" . $event(['1', '1', $body, 'id', 'C:\Temp\a.ps1']) . '}else{' . implode(';', array_map(static fn(string $c): string => $event(['a', 'b', "x\n\tHostApplication=$c\n\ty"]), $commands)) . "}}\nPart 'Suspicious text'";
+    $said = $answer(str_replace("Part 'Suspicious text'", $stub, $scripts['powershell_log']));
+    $text = json_encode($said, JSON_UNESCAPED_SLASHES);
+    wtc_check(!str_contains($text, 'never') && !str_contains($text, 'bmV2') && $said['not_read'] === [], "no text of a script and no argument: $text");
+    $log = $said['windows_found_suspicious'][0];
+    wtc_check(str_contains($log['uses'], 'ConvertTo-SecureString') && str_contains($log['uses'], 'ReadAllText') && $log['web_addresses'] === 'bad.example.invalid' && $log['length'] === strlen($body), 'but what it uses');
+    $rows = array_column($said['commands'], null, 'length');
+    $row = static fn(int $n): array => $rows[strlen($commands[$n])];
+    wtc_check(count($rows) === 8 && str_contains($row(0)['uses'], 'ConvertTo-SecureString') && $row(0)['options'] === '-NoProfile -ExecutionPolicy Bypass' && $row(0)['web_addresses'] === 'bad.example.invalid', 'a script in the command');
+    wtc_check($row(1)['program'] === $ps && $row(1)['options'] === '-w hidden' && str_contains($row(1)['uses'], 'ConvertTo-SecureString'), 'quoted');
+    wtc_check($row(2)['uses'] === 'ConvertTo-SecureString' && $row(4)['runs'] === 'an encoded script' && $row(5)['runs'] === 'the file C:\Some Folder\a.ps1' && $row(7)['runs'] === 'nothing named', 'the other ways: ' . $text);
+    wtc_check($row(3)['uses'] === 'iex tool.exe', 'what broken quotation marks leave outside is no command: ' . $row(3)['uses']);
+    wtc_check(str_ends_with($row(6)['program'], 'host.exe') && $row(6)['runs'] === 'options that are not shown', 'another program');
+
+    $task = static fn(string $path, string $name, array $do): string => "[pscustomobject]@{TaskPath='$path';TaskName='$name';State='Ready';Date='2026-01-01T00:00:00';Principal=[pscustomobject]@{UserId='SYSTEM';GroupId=''};Actions=@(" . implode(',', array_map(static fn(string $a): string => str_starts_with($a, '{') ? "[pscustomobject]@{ClassId='$a'}" : "[pscustomobject]@{Execute='$a';Arguments='x'}", $do)) . ')}';
+    $windows = 'C:\Windows\System32\sc.exe';
+    $own = '\Microsoft\Windows\\';
+    $tasks = [$task($own, 'all-com', ['{1}', '{2}']), $task($own, 'windows', [$windows]), $task($own, 'windows-and-com', [$windows, '{1}']), $task($own, 'com-and-bad', ['{1}', 'C:\Users\Public\a.exe']), $task('\\', 'windows-then-bad', [$windows, 'C:\Users\Public\b.exe']), $task('\\', 'com', ['{3}'])];
+    $said = $answer("\$env:SystemRoot='C:\\Windows';\$env:windir='C:\\Windows'\nfunction Get-ScheduledTask{" . implode(';', $tasks) . "}\n" . $scripts['tasks']);
+    $names = array_map(static fn(array $one): string => substr($one['name'], (int)strrpos($one['name'], '\\') + 1), $said['unusual_first']);
+    sort($names);
+    wtc_check($names === ['com', 'com-and-bad', 'windows-and-com', 'windows-then-bad'] && $said['run_only_windows_programs'] === 1 && $said['com_handlers_in_the_microsoft_folder_not_listed'] === 1, 'every action of a task counts: ' . json_encode($said));
+}
 
 // Where a file came from can name a person or carry a key. Tasks without a plain program are not counted as Windows' own.
 wtc_check(str_contains($scripts['file'], "-TotalCount 1000)) -replace '[?#]\S*','?***') 400"), 'an address without what stands behind its question mark');

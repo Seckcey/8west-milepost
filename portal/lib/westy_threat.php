@@ -120,12 +120,13 @@ function westy_threat_may_ask(PDO $pdo, int $sid, int $uid): bool
     return $row !== null && westy_threat_running($pdo, $row) && westy_threat_allowed($pdo, (int)$row['client_id'], $uid);
 }
 
-/** Why it can't go on at this moment: offline, busy, westy_off or rate. '' when it can. */
-function westy_threat_waits(PDO $pdo, array $row): string
+/** Why it can't go on at this moment: offline, busy, westy_off or rate. '' when it can. $live: who is online, when that was asked already. */
+function westy_threat_waits(PDO $pdo, array $row, ?array $live = null): string
 {
     require_once __DIR__ . '/westy_diag_driver.php';
+    $live ??= rt_presence([(int)$row['agent_id']], tenant_require());
     return match (true) {
-        !rt_agent_online((int)$row['agent_id'], tenant_require()) => 'offline',
+        empty($live[(int)$row['agent_id']]['online']) => 'offline',
         westy_queue_active($pdo) !== null => 'busy',
         !westy_threat_allowed($pdo, (int)$row['client_id'], (int)$row['user_id']) => 'westy_off',
         !diag_rate_ok((int)$row['user_id']) => 'rate',
@@ -207,8 +208,11 @@ function westy_threat_computers(PDO $pdo, int $clientId): array
     $st->execute([$tid, $clientId]);
     $agents = array_filter($st->fetchAll(PDO::FETCH_ASSOC), static fn(array $a): bool => !empty(mp_agent_job_decision($a, 'powershell')['ok']));
     $live = $agents === [] ? [] : rt_presence(array_column($agents, 'id'), $tid);
+    // One answer for all of them. An upgrade that is half done is no reason to hide the page.
+    try { $installed = $agents !== [] && endpoint_terminal_installed($pdo); }
+    catch (DesktopRefused) { $installed = false; }
     return array_values(array_map(static fn(array $a): array => ['id' => (int)$a['id'], 'name' => (string)($a['display_name'] ?: $a['hostname']),
-        'online' => !empty($live[(int)$a['id']]['online']), 'reviewed' => endpoint_terminal_alert_target($pdo, $a)], $agents));
+        'online' => !empty($live[(int)$a['id']]['online']), 'reviewed' => $installed && endpoint_terminal_alert_version($a)], $agents));
 }
 
 /** Server words only: this task is kept for good and shown on other pages. */
@@ -261,7 +265,7 @@ function westy_threat_has_work(PDO $pdo): bool
 }
 
 /** Ends an investigation whose time, session, person, computer or switch is gone. True when it ended. */
-function westy_threat_settle(PDO $pdo, array $row, bool $enabled, int $now): bool
+function westy_threat_settle(PDO $pdo, array $row, bool $enabled, int $now, ?array $live = null): bool
 {
     $at = gmdate('Y-m-d H:i:s', $now);
     $id = (int)$row['id'];
@@ -276,7 +280,7 @@ function westy_threat_settle(PDO $pdo, array $row, bool $enabled, int $now): boo
         }
     }
     if ($now - (int)strtotime($row['created_at'] . ' UTC') >= WESTY_THREAT_LIMIT_S) {
-        $waits = ($session['status'] ?? '') === 'awaiting_approval' ? 'approval' : westy_threat_waits($pdo, $row);
+        $waits = ($session['status'] ?? '') === 'awaiting_approval' ? 'approval' : westy_threat_waits($pdo, $row, $live);
         return $end('failed', ['approval' => 'approval_timeout', 'offline' => 'offline_timeout', 'busy' => 'busy_timeout', 'westy_off' => 'westy_off'][$waits] ?? 'timeout');
     }
     if (!$enabled) return $end('stopped', 'switched_off');
@@ -294,21 +298,36 @@ function westy_threat_open(PDO $pdo): array
         WHERE t.tenant_id=? AND t.state IN ('waiting','working') ORDER BY t.next_at, t.id", [tenant_require(), tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
 }
 
-/** Takes one waiting investigation for this job alone, long enough to read its threat. */
-function westy_threat_claim(PDO $pdo, array $rows, int $now, bool &$again): ?array
+/**
+ * Ends what is over and picks the first waiting investigation that can start. This asks other servers, so nothing is held, and
+ * when they are slow the rest waits for the next pass. A row whose answer was slow goes to the end of the line.
+ */
+function westy_threat_next(PDO $pdo, array $rows, bool $enabled, callable $clock, ?float $until, bool &$again): ?array
 {
+    $began = microtime(true);
+    $live = null;
     foreach ($rows as $row) {
-        if ($row['state'] !== 'waiting') continue;
-        if ($row['next_at'] !== null && strtotime($row['next_at'] . ' UTC') > $now) { $again = true; continue; }
-        if (westy_threat_waits($pdo, $row) !== '') continue;
-        $claimed = tenant_query($pdo, "UPDATE westy_threat_diagnoses SET tries=tries+1, next_at=? WHERE tenant_id=? AND id=? AND state='waiting' AND tries=? AND (next_at IS NULL OR next_at<=?)",
-            [gmdate('Y-m-d H:i:s', $now + WESTY_THREAT_READ_HOLD_S), tenant_require(), $row['id'], $row['tries'], gmdate('Y-m-d H:i:s', $now)]);
-        if ($claimed->rowCount() !== 1) continue;
-        $row['tries'] = (int)$row['tries'] + 1;
-        $row['customer'] = (string)westy_threat_computer($pdo, (int)$row['agent_id'], (int)$row['client_id'])['suite_customer_id'];
-        return $row;
+        $start = microtime(true);
+        if ($live !== null && ($start - $began >= WESTY_THREAT_STEP_BUDGET_S || ($until !== null && $start >= $until && $start - $began >= 1))) { $again = true; break; }
+        $live ??= rt_presence(array_map('intval', array_column($rows, 'agent_id')), tenant_require());
+        if (westy_threat_settle($pdo, $row, $enabled, $clock(), $live) || $row['state'] !== 'waiting') continue;
+        if ($row['next_at'] !== null && strtotime($row['next_at'] . ' UTC') > $clock()) { $again = true; continue; }
+        if (westy_threat_waits($pdo, $row, $live) === '') return $row;
+        if (microtime(true) - $start >= 1) westy_threat_later($pdo, (int)$row['id'], $clock() + 20, (int)$row['tries']);
     }
     return null;
+}
+
+/** Takes it for this job alone, long enough to read its threat. The caller holds the queue lock, so no alert work starts meanwhile. */
+function westy_threat_claim(PDO $pdo, array $row, int $now): ?array
+{
+    if (westy_queue_active($pdo) !== null || !westy_threat_person($pdo, (int)$row['user_id'])) return null;
+    $computer = westy_threat_computer($pdo, (int)$row['agent_id'], (int)$row['client_id']);
+    if ($computer === null) return null;
+    $claimed = tenant_query($pdo, "UPDATE westy_threat_diagnoses SET tries=tries+1, next_at=? WHERE tenant_id=? AND id=? AND state='waiting' AND tries=? AND (next_at IS NULL OR next_at<=?)",
+        [gmdate('Y-m-d H:i:s', $now + WESTY_THREAT_READ_HOLD_S), tenant_require(), $row['id'], $row['tries'], gmdate('Y-m-d H:i:s', $now)]);
+    if ($claimed->rowCount() !== 1) return null;
+    return ['tries' => (int)$row['tries'] + 1, 'customer' => (string)$computer['suite_customer_id']] + $row;
 }
 
 /**
@@ -399,8 +418,11 @@ function westy_threat_later(PDO $pdo, int $id, int $at, int $tries): void
         [gmdate('Y-m-d H:i:s', $at), $tries, tenant_require(), $id]);
 }
 
-/** One turn of the ordinary driver for one session. True when looking again soon can help. */
-function westy_threat_step(PDO $pdo, array $row, int $now): bool
+/**
+ * One turn of the ordinary driver for one session. True when looking again soon can help. A turn can ask an AI three times.
+ * After $until, and at least a step's own time, it asks no further one and goes on in the next minute.
+ */
+function westy_threat_step(PDO $pdo, array $row, int $now, ?float $until = null): bool
 {
     $tid = tenant_require();
     $sid = (int)$row['session_id'];
@@ -409,6 +431,7 @@ function westy_threat_step(PDO $pdo, array $row, int $now): bool
     try {
         $session = westy_diag_session_get($pdo, $tid, $sid);
         if ($session === null || $session['status'] === 'awaiting_approval') return false;
+        if ($until !== null) $session['ai_until'] = max($until, microtime(true) + WESTY_THREAT_STEP_BUDGET_S);
         $said = diag_poll_step($pdo, $tid, (int)$row['user_id'], $session);
         // It said why it can't go on. Ask again in a moment, so five waiting sessions don't keep the sixth from its turn.
         westy_threat_later($pdo, (int)$row['id'], $now + ($said === null ? 0 : 20), 0);
@@ -445,12 +468,16 @@ function westy_threat_tick(PDO $pdo, array $raw, ?callable $read = null, ?callab
     $again = false;
     $claimed = null;
 
-    $lock = diag_lock($pdo, 'queue');
-    if ($lock === null) return true;
-    try {
-        $rows = array_values(array_filter(westy_threat_open($pdo), static fn(array $row): bool => !westy_threat_settle($pdo, $row, $enabled, $clock())));
-        $claimed = westy_threat_claim($pdo, $rows, $clock(), $again);
-    } finally { diag_unlock($pdo, $lock); }
+    $began = microtime(true);
+    $ready = westy_threat_next($pdo, westy_threat_open($pdo), $enabled, $clock, $until, $again);
+    $late = $until !== null && microtime(true) >= $until && microtime(true) - $began >= 1;
+    if ($ready !== null && $late) { $again = true; $ready = null; }
+    if ($ready !== null) {
+        $lock = diag_lock($pdo, 'queue');
+        if ($lock === null) return true;
+        try { $claimed = westy_threat_claim($pdo, $ready, $clock()); }
+        finally { diag_unlock($pdo, $lock); }
+    }
 
     $found = $claimed === null ? null : westy_threat_read($pdo, $claimed, $slug, $raw, $read ?? static function (string $slug, string $customer, string $ref, array $raw): array {
         return mp_bd_incident_read($slug, $customer, $ref, $raw);
@@ -458,16 +485,19 @@ function westy_threat_tick(PDO $pdo, array $raw, ?callable $read = null, ?callab
 
     if ($claimed !== null) {
         $again = true;
+        // Reading can take a while. What needs other servers is asked again before the lock, the rest under it.
+        westy_threat_settle($pdo, $claimed, $enabled, $clock());
+        $waits = isset($found['error']) ? '' : westy_threat_waits($pdo, $claimed);
         $lock = westy_threat_relock($pdo);
         // Without the lock nothing is decided. Give the turn back, so a busy moment is not a failed read.
         if ($lock === null) westy_threat_later($pdo, (int)$claimed['id'], $clock(), $claimed['tries'] - 1);
-        else try { westy_threat_took($pdo, $claimed, $found, $enabled, $clock()); }
+        else try { westy_threat_took($pdo, $claimed, $found, $enabled, $clock(), $waits); }
         finally { diag_unlock($pdo, $lock); }
     }
 
-    // After a read that took the rest of the minute no step begins: the other tenants and the alert work are waiting.
+    // After a read or a question that took the rest of the minute no step begins: the other tenants and the alert work are waiting.
     $steps = 0;
-    $first = $claimed === null;
+    $first = $claimed === null && !$late;
     $started = microtime(true);
     foreach (westy_threat_open($pdo) as $row) {
         // The person's answer sets its session going again. Until then it takes nobody's turn.
@@ -478,7 +508,7 @@ function westy_threat_tick(PDO $pdo, array $raw, ?callable $read = null, ?callab
             || ($until !== null && microtime(true) >= $until - WESTY_THREAT_STEP_BUDGET_S)))) { $again = true; break; }
         ++$steps;
         $first = false;
-        if (westy_threat_step($pdo, $row, $clock())) $again = true;
+        if (westy_threat_step($pdo, $row, $clock(), $until)) $again = true;
         // A step can end the case, and then its email goes out in this same pass.
         westy_threat_settle($pdo, $row, $enabled, $clock());
     }
@@ -496,18 +526,18 @@ function westy_threat_relock(PDO $pdo): ?string
 }
 
 /** What the read brought: a session, another try, or the end. */
-function westy_threat_took(PDO $pdo, array $claimed, array $found, bool $enabled, int $now): void
+function westy_threat_took(PDO $pdo, array $claimed, array $found, bool $enabled, int $now, string $waits = ''): void
 {
     $id = (int)$claimed['id'];
     $row = tenant_query($pdo, 'SELECT id,client_id,agent_id,user_id,state,session_id,tries,created_at FROM westy_threat_diagnoses WHERE tenant_id=? AND id=?', [tenant_require(), $id])->fetch(PDO::FETCH_ASSOC);
-    if (!$row || $row['state'] !== 'waiting' || (int)$row['tries'] !== $claimed['tries'] || westy_threat_settle($pdo, $row, $enabled, $now)) return;
+    if (!$row || $row['state'] !== 'waiting' || (int)$row['tries'] !== $claimed['tries']) return;
     if (isset($found['error'])) {
         if ($found['final'] || $claimed['tries'] >= WESTY_THREAT_READS) westy_threat_close($pdo, $id, 'failed', $found['error'], gmdate('Y-m-d H:i:s', $now));
         else westy_threat_later($pdo, $id, $now + 20, $claimed['tries']);
         return;
     }
     // Westy was switched off, reserved for alerts or lost the computer meanwhile. The read is thrown away and not counted.
-    if (westy_threat_waits($pdo, $row) !== '') { westy_threat_later($pdo, $id, $now + 20, $claimed['tries'] - 1); return; }
+    if ($waits !== '' || westy_queue_active($pdo) !== null) { westy_threat_later($pdo, $id, $now + 20, $claimed['tries'] - 1); return; }
     try {
         if (!westy_threat_begin($pdo, $claimed, $found['data'], $now)) westy_threat_later($pdo, $id, $now, $claimed['tries'] - 1);
     } catch (WestyThreatMoved) {
