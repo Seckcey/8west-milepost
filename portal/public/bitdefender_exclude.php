@@ -80,7 +80,7 @@ layout_header('Exclude an alert', $user, false, true);
   <?php if ($error !== null): ?><p class="bd-notice" role="alert"><?= e($error) ?></p><?php endif; ?>
   <?php if (!$read['ok']): ?><p class="bd-notice" role="alert">Milepost could not read this threat from Bitdefender just now. Nothing was changed. Open this page again in a moment.</p>
   <?php elseif ($alerts === []): ?><p class="bd-notice"><?= e(mp_bd_exclusion_none($read['data'])) ?></p>
-  <?php else: mp_bd_exclude_render(['alerts' => $alerts, 'clients' => $clients, 'clientId' => $clientId, 'incident' => $ref, 'chosen' => array_keys($chosen), 'csrf' => $csrf]); endif; ?>
+  <?php else: mp_bd_exclude_render(['alerts' => $alerts, 'clients' => $clients, 'clientId' => $clientId, 'incident' => $ref, 'chosen' => array_keys($chosen), 'csrf' => $csrf, 'warning' => mp_bd_exclusion_warning($read['data'])]); endif; ?>
 </div>
 <script src="assets/js/bitdefender-action.js?v=<?= e(MP_ASSET_VER) ?>" defer></script>
 <?php

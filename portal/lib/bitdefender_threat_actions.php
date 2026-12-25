@@ -32,7 +32,8 @@ function mp_bd_threat_actions_render(array $m): void
   <section class="card">
     <h3>False alarm from Milepost?</h3>
     <?php if ($alerts !== []): ?>
-    <p>Milepost's own Agent set off <?= count($alerts) === 1 ? 'an alert' : count($alerts) . ' alerts' ?> here. If it was your own script or task, Bitdefender can stop reporting it.</p>
+    <p>Milepost's own Agent <?= mp_bd_exclusion_verb($m['details']) ?> <?= count($alerts) === 1 ? 'an alert' : count($alerts) . ' alerts' ?> here. If it was your own script or task, Bitdefender can stop reporting it.</p>
+    <?php if (($warning = mp_bd_exclusion_warning($m['details'])) !== ''): ?><p class="bd-notice"><?= e($warning) ?></p><?php endif; ?>
     <p><a class="btn-ghost" href="<?= e(mp_bd_exclude_url($m['clientId'], $m['ref'])) ?>"><?= count($alerts) === 1 ? 'Exclude this alert…' : 'Exclude an alert…' ?></a></p>
     <?php else: ?>
     <p><?= e(mp_bd_exclusion_none($m['details'])) ?></p>
