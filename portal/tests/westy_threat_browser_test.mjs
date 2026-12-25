@@ -147,15 +147,17 @@ try {
   assert.equal(t.asked.length, 4, 'and it asks until it knows');
   await t.close();
 
-  // An answer that changes nothing leaves the button as it is, also under a hand.
-  t = await open('choose', ['choose']);
+  // An answer that changes nothing gives the button back, also under a hand.
+  t = await open('choose', [500, 'choose']);
   await t.page.locator('#westy-threat-computer').focus();
   await t.page.evaluate(() => document.dispatchEvent(new Event('bd-panel-shown')));
   for (let i = 0; i < 100 && !t.asked.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
   await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(await t.page.locator('#westy-threat-start').isDisabled(), true, 'off at once, and while nobody answers');
+  await t.turn();
   assert.equal(await t.page.locator('#westy-threat-start').isDisabled(), false);
   await t.page.clock.runFor(60000);
-  assert.equal(t.asked.length, 1, 'and nothing more is asked');
+  assert.equal(t.asked.length, 2, 'and nothing more is asked');
   await t.close();
 
   // A tab in the background asks less often.

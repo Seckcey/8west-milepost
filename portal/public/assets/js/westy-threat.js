@@ -111,6 +111,9 @@
     // Bitdefender has answered the page. What it said can change what Westy can do.
     document.addEventListener('bd-panel-shown', () => {
       news = true;
+      // The card stays while a hand is on its list. Until it knows better, its button starts nothing.
+      const start = card.querySelector('#westy-threat-start');
+      if (start && document.activeElement && document.activeElement.matches('#westy-threat select')) start.disabled = true;
       if (asking) again = true;
       else ask();
     });
