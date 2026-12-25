@@ -8,6 +8,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 require_once __DIR__ . '/../lib/bitdefender_threats.php';
+require_once __DIR__ . '/../lib/bitdefender_threat_actions.php';
 
 enforce_https();
 $user = require_login();
@@ -71,8 +72,9 @@ if (!mp_bd_customer_uuid_valid($client['suite_customer_id'])) {
     }
 }
 $incident = $details['incident'] ?? $known;
+$agent = $computers[$incident['computer']['endpoint_ref'] ?? ''] ?? null;
 $model = ['clientId' => $clientId, 'clientName' => (string)$client['name'], 'ref' => $ref, 'incident' => $incident, 'checkedAt' => $known === null ? null : $saved['checked_at'],
-    'agent' => $computers[$incident['computer']['endpoint_ref'] ?? ''] ?? null, 'details' => $details, 'refusal' => $refusal, 'now' => $live ? time() : $now];
+    'agent' => $agent, 'actions' => mp_bd_threat_actions(db(), $slug, $raw, $user, $agent), 'details' => $details, 'refusal' => $refusal, 'now' => $live ? time() : $now];
 if ($fragment) {
     security_headers();
     // The page's script reads this and puts it into the page. Opened by itself it is an attacker's text without the page's
@@ -87,7 +89,7 @@ if ($fragment) {
 // Drawn as a secret page: no Westy script beside what an attacker wrote, and its script may ask for the details and nothing else.
 layout_header('Threat', $user, false, true, '', 'bitdefender_threat.php');
 ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
   <p><a href="<?= e(mp_bd_threats_url($clientId)) ?>">← Threats</a></p>
   <h1>Threat</h1>

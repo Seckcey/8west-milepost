@@ -191,3 +191,16 @@
 .bd-found li:last-child{border-bottom:0}
 .bd-found small{display:block;margin-top:3px}
 @media(max-width:600px){#bd-threat{padding:16px}.bd-node{--bd-step:8px;padding:12px}.bd-node-head small{margin-left:0;flex-basis:100%}.bd-command-box{flex-direction:column}.bd-command{width:100%;box-sizing:border-box}.bd-node dl>div{grid-template-columns:minmax(0,1fr);gap:0}}
+.bd-package>h3,.bd-workspace .bd-notice,.bd-choose p{overflow-wrap:anywhere}
+.bd-choose label.check span{min-width:0;overflow-wrap:anywhere}
+.bd-choose fieldset{min-width:0;margin:18px 0;padding:0;border:0}
+.bd-choose legend{padding:0;font-size:14px;font-weight:650}
+.bd-choose label.check{margin:10px 0;font-size:14px;font-weight:400}
+.bd-choose>.bd-help{margin:14px 0}
+.bd-typed{margin-bottom:14px}
+.bd-subtitle~:is(#bd-isolation,#bd-exclusions,.bd-choose),.bd-subtitle+.bd-notice{margin-top:16px}
+#bd-isolation>h2>.tag{font-size:16px;padding:5px 12px}
+#bd-threat .card>h3:first-child{margin-top:0}
+#bd-threat .card>p:last-child{margin-bottom:0}
+#bd-exclusions .bd-package>.bd-facts:last-child{margin-bottom:0}
+#bd-exclusions details>form{margin-top:12px}

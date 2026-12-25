@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261224-protection-detections');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261225-protection-detections');

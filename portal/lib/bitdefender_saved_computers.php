@@ -10,8 +10,7 @@ require_once __DIR__ . '/bitdefender_saved_software.php';
 require_once __DIR__ . '/bitdefender_saved_view.php';   // mp_bd_saved_usable()
 require_once __DIR__ . '/bitdefender_protection_store.php';
 require_once __DIR__ . '/bitdefender_match_store.php';
-require_once __DIR__ . '/bitdefender_computer_status.php';
-require_once __DIR__ . '/bitdefender_customer_install_view.php';   // bd_install_other_av()
+require_once __DIR__ . '/bitdefender_computer_status.php';   // bd_install_other_av() too
 require_once __DIR__ . '/bitdefender_incidents.php';   // mp_bd_incident_is_open()
 
 const MP_BD_COMPUTERS_PER_PAGE = 100;
