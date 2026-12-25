@@ -164,15 +164,19 @@ $deep = $page(['details' => ['nodes' => array_map('bd_test_incident_node', range
 tv_check(substr_count($deep, 'class="bd-node ') === 200 && !str_contains($deep, 'bd-depth-7'), '200 entries, none pushed off the page');
 tv_check(preg_match('/customer/i', $html) === 0, 'staff pages say client');
 /* ── What an administrator can do from it ── */
-$own = ['nodes' => [bd_test_incident_node(1, ['parent' => MP_BD_AGENT_PATH])], 'links' => [], 'detections' => [['name' => 'Sample.Script', 'by' => '', 'at' => null, 'nodes' => ['n1']]]] + $details;
+$own = ['nodes' => [bd_test_incident_node(1, ['parent' => 'eightwestagent.exe'])], 'links' => [], 'detections' => [['name' => 'Sample.Script', 'by' => '', 'at' => null, 'nodes' => ['n1']]]] + $details;
 $can = static fn(array $set = []): array => $set + ['admin' => true, 'isolation' => true, 'exclusions' => true, 'known' => ['row' => null, 'cut' => null]];
 tv_check(str_contains($page(), 'isolate a computer or stop a program, open it there') && !str_contains($page(), 'bitdefender_isolate.php'), 'nothing while it is switched off');
 $html = $page(['details' => $own, 'actions' => $can()]);
 tv_check(str_contains($html, 'To change its status or stop a program, open it there.') && str_contains($html, 'href="bitdefender_isolate.php?id=5"')
     && str_contains($html, 'href="bitdefender_exclude.php?client_id=21&amp;incident=' . $incident['incident_ref'] . '"'), 'cut off, and exclude');
 tv_check(preg_match('/<[^>]*\s[a-z-]+=(?!")/', preg_replace('/&[a-z#0-9]+;/', '', $html)) === 0, 'every attribute still has its quotes');
+$html = $page(['details' => ['cut' => []] + $own + $details, 'actions' => $can()]);
+tv_check(str_contains($html, 'the folder of every program named EightWestAgent.exe here.'), 'and that the folder is not known');
 $html = $page(['details' => $details, 'actions' => $can()]);
-tv_check(!str_contains($html, 'bitdefender_exclude.php') && str_contains($html, 'own Agent did not set off an alert here'), 'an alert of another program can not be excluded');
+tv_check(!str_contains($html, 'bitdefender_exclude.php') && str_contains($html, 'tell whether its own Agent started a program'), 'a list that was cut does not prove that it was another program');
+$html = $page(['details' => ['cut' => [], 'detections' => [['nodes' => ['n2']] + $details['detections'][0]]] + $details, 'actions' => $can()]);
+tv_check(!str_contains($html, 'bitdefender_exclude.php') && str_contains($html, 'own Agent did not start a program that set off an alert here'), 'an alert of another program can not be excluded');
 $html = $page(['details' => $own, 'actions' => $can(['admin' => false])]);
 tv_check(!str_contains($html, 'bitdefender_exclude.php') && !str_contains($html, 'Cut off from the network…') && str_contains($html, 'Check whether it is cut off'), 'a technician can only look');
 tv_check(!str_contains($page(['actions' => $can()]), 'bitdefender_exclude.php'), 'nor anybody before Bitdefender answered');
