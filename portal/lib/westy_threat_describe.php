@@ -5,7 +5,7 @@ declare(strict_types=1);
  * file. What is on no list becomes "something else" and is counted, never quoted, so no password in it has to be found first.
  *
  * The lists and patterns work in PHP, for what Bitdefender sent, and in Windows PowerShell, so that a check says the same without
- * the text leaving the computer. They run on small letters (westy_threat_low, Low), without \w and \s, which the two read differently.
+ * the text leaving the computer, all but WESTY_THREAT_MENTIONS. They run on small letters (westy_threat_low, Low), without \w and \s, which the two read differently.
  */
 require_once __DIR__ . '/endpoint_shell_policy.php';
 
@@ -44,7 +44,7 @@ const WESTY_THREAT_PS_OPTIONS = <<<'LIST'
 -File => f|file
 LIST;
 
-/** What a command or a script speaks of. The first ten say how it works. The others name a purpose. A letter in brackets keeps a virus scanner from taking the list for the thing itself. */
+/** What a command or a script of the threat speaks of. Only the server uses this list: in a script on a computer an antivirus takes it for an attack. */
 const WESTY_THREAT_MENTIONS = <<<'LIST'
 an encoded script => [-/]e(?:c|n[codeman]*)?[ :"']+[a-z0-9+/]{16}
 decoding => base64|\bdecode
@@ -58,9 +58,9 @@ another computer => (?:^|[ "'=])\\\\[a-z0-9._-]+\\
 an address made of numbers => ://[0-9.]+(?:[:/]|$)
 scheduled tasks => schtasks|scheduledtask
 services => \bsc(?:\.exe)? +(?:config|create|stop|delete)|-service\b
-security settings => mppref|firewall|a[m]si|exclusion
+security settings => mppref|firewall|amsi|exclusion
 accounts => \bnet1?(?:\.exe)? +(?:user|localgroup|group)\b|local(?:user|group)|aduser
-sign-in data => l[s]ass|credential|securestring|passw
+sign-in data => lsass|credential|securestring|passw
 backups => shadow|wbadmin|bcdedit
 Windows logs => wevtutil|eventlog
 looking around => whoami|nltest|systeminfo|ipconfig|adcomputer
@@ -147,16 +147,16 @@ function westy_threat_describe(string $text, bool $script = false): string
     return $out === [] ? 'nothing that is on a list' : implode('; ', $out);
 }
 
-/** The same for Windows PowerShell. $mentions: how many lines of that list the script has room for. Without it only names and places of files. */
-function westy_threat_describe_ps(?int $mentions): string
+/** The same for Windows PowerShell, without what a text mentions. $say: false for only the names and places of files. */
+function westy_threat_describe_ps(bool $say): string
 {
     $list = static fn(string $lines): string => implode(',', array_map(static fn(string $says, string $pattern): string => endpoint_shell_literal($says) . ',' . endpoint_shell_literal($pattern),
         array_keys(westy_threat_list($lines)), westy_threat_list($lines)));
     // The names stand in the script once.
     $text = static fn(string $pattern): string => str_replace(['@PROGRAMS@', '@FILES@'], ["'+(\$known -join '|')+'", "'+\$files+'"], '(' . endpoint_shell_literal($pattern) . ')');
-    $script = WESTY_THREAT_PS_PLACE . ($mentions !== null ? "\n" . WESTY_THREAT_PS_SAY : '');
-    return str_replace(['@PLACES@', '@KNOWN@', '@KINDS@', '@OPTIONS@', '@PSOPTIONS@', '@MENTIONS@', '@COMMAND@', '@OPTION@', '@NAMED@', '@FILE@'],
-        [$list(WESTY_THREAT_PLACES), WESTY_THREAT_PROGRAMS, WESTY_THREAT_FILES, WESTY_THREAT_OPTIONS, $list(WESTY_THREAT_PS_OPTIONS), $list(implode("\n", array_slice(explode("\n", WESTY_THREAT_MENTIONS), 0, $mentions))),
+    $script = WESTY_THREAT_PS_PLACE . ($say ? "\n" . WESTY_THREAT_PS_SAY : '');
+    return str_replace(['@PLACES@', '@KNOWN@', '@KINDS@', '@OPTIONS@', '@PSOPTIONS@', '@COMMAND@', '@OPTION@', '@NAMED@', '@FILE@'],
+        [$list(WESTY_THREAT_PLACES), WESTY_THREAT_PROGRAMS, WESTY_THREAT_FILES, WESTY_THREAT_OPTIONS, $list(WESTY_THREAT_PS_OPTIONS),
             endpoint_shell_literal(WESTY_THREAT_COMMAND), endpoint_shell_literal(WESTY_THREAT_OPTION), $text(WESTY_THREAT_NAMED), $text(WESTY_THREAT_FILE)], $script);
 }
 
@@ -173,7 +173,6 @@ PS;
 const WESTY_THREAT_PS_SAY = <<<'PS'
 $options='@OPTIONS@'.Split(' ')
 $short=@PSOPTIONS@
-$mentions=@MENTIONS@
 function Say($v,$script){
 $t=Low $v;$rest=$t;if(!$t){return 'nothing'}
 $o=@();$see=@();$more=0
@@ -187,7 +186,6 @@ if($more){$see+="$more others"}
 if($see){$o+='options: '+($see -join ', ')}
 $x=@(Find @NAMED@|ForEach-Object{$_.Groups[1].Value+'.exe'}|Select-Object -Unique -First 8);if($x){$o+='also names: '+($x -join ', ')}
 $x=@(Find @FILE@|ForEach-Object{"a .$($_.Groups[2].Value) file $(Place $_.Groups[1].Value)"}|Select-Object -Unique -First 5);if($x){$o+='files: '+($x -join ', ')}
-$x=@(for($i=0;$i -lt $mentions.Count;$i+=2){if($t -cmatch $mentions[$i+1]){$mentions[$i]}});if($x){$o+='mentions: '+($x -join ', ')}
 $rest=$t;$x=@(Find '[a-z]{3,5}://').Count;if($x){$o+="web addresses: $x"}
 if($o){$o -join '; '}else{'nothing that is on a list'}}
 PS;

@@ -27,6 +27,10 @@ foreach ($scripts + ['longest' => westy_threat_check_script('file', $at('C:\\' .
     wtc_check(substr_count($script, "{") === substr_count($script, "}"), "$key: closed brackets");
     wtc_check(preg_match('/@[A-Z]+@/', $script) !== 1 && str_ends_with($script, "\nEmit"), "$key: complete, and ends with the answer");
 }
+// Only the server says what a text mentions. In a script an antivirus took that list for an attack, so none of its patterns may come back.
+foreach ($scripts as $key => $script) foreach (westy_threat_list(WESTY_THREAT_MENTIONS) as $says => $pattern) wtc_check(!str_contains($script, 'mentions') && !str_contains($script, endpoint_shell_literal($pattern)), "$key: nothing of the list of what a text mentions: $says");
+// Nor is a word written another way to hide it: a class of one letter has no other use.
+foreach (['checks', 'describe', 'facts', 'report'] as $file) wtc_check(preg_match('/[a-z]\[[a-z]\][a-z]/', (string)file_get_contents(__DIR__ . "/../lib/westy_threat_$file.php")) !== 1, "$file: no word is disguised");
 // A checkout on Windows has other line ends in the source. The scripts must stay the same, or an approval made on one host fails on another.
 $dir = sys_get_temp_dir() . '/wtc-' . bin2hex(random_bytes(6));
 mkdir($dir);
@@ -126,6 +130,29 @@ foreach ($samples as $from => $keep) {
 }
 foreach (['T1003 OS Credential Dumping', 'Credential Access', 'Access Token Manipulation', 'Pass the Hash', 'Credentials from Password Stores', 'Credential Manager', 'C:\\Users\\(user)\\passwords.txt', 'C:\\Program Files\\Passport\\a.exe', str_repeat('0123456789abcdef', 4)] as $text) wtc_check(westy_threat_hide($text) === $text, "nothing to hide: $text -> " . westy_threat_hide($text));
 
+/* ── A check that never ran ── */
+$refusal = static fn(string $check, string $words): string => "\nAt line:1 char:1\r\n+ " . substr(strtok($scripts[$check], "\n"), 0, 69) . " ...\r\n+ " . str_repeat('~', 69) . "\r\n$words\r\n\n";
+$english = 'This script contains malicious content and has been blocked by your antivirus software.';
+foreach (['services', 'connections', 'file'] as $key) {
+    wtc_check(westy_threat_answer($refusal($key, $english), $key, $scripts[$key]) === WESTY_THREAT_BLOCKED, "$key: blocked by the antivirus");
+    wtc_check(westy_threat_answer($refusal($key, 'Dieses Skript wurde gesperrt.'), $key, $scripts[$key]) === WESTY_THREAT_MAYBE_BLOCKED, "$key: another language is a maybe");
+}
+foreach ([$english, "x\n$english", "At line:1 char:1\n+ Get-Item x\n+ ~~~~~~~~~~~~\n$english", $refusal('services', $english) . 'more', 'before ' . $refusal('services', $english), $refusal('file', $english), str_replace('FullLanguage', 'FullLanguagf', $refusal('services', $english)), str_replace('~ ', '~', str_replace(str_repeat('~', 69), str_repeat('~', 68), $refusal('services', $english))),
+    str_replace(' ...', '', $refusal('services', $english))] as $odd) wtc_check(westy_threat_answer($odd, 'services', $scripts['services']) === WESTY_THREAT_MAYBE_BLOCKED, "the words alone are no proof: $odd");
+wtc_check(westy_threat_answer($refusal('file', $english), 'file', westy_threat_check_script('file', $at('C:\\other.exe'))) === WESTY_THREAT_MAYBE_BLOCKED && westy_threat_answer($refusal('services', $english), 'services') === WESTY_THREAT_MAYBE_BLOCKED, 'the line of another file, or nothing to compare it with');
+foreach (['', 'Access is denied.', "At line:9 char:1\n+ Get-Item x\n+ ~~~~~~~~~~~\nIt failed.", '[timed out after 5 minutes]', '{"check":"services"'] as $other) wtc_check(westy_threat_answer($other, 'services') === 'The check gave no answer that Milepost can read.', "neither: $other");
+wtc_check(!str_contains(westy_threat_answer(json_encode(['check' => 'connections', 'open' => [], 'x' => $english]), 'connections'), 'antivirus'), 'an answer is an answer, whatever stands in it');
+$probe = static fn(string $script, ?string $result): array => ['script' => $script, 'result_excerpt' => $result];
+$stopped = "[job status: error, exit code: 1]\n" . WESTY_THREAT_BLOCKED;
+wtc_check(!westy_threat_check_blocked($scripts['accounts'], []) && !westy_threat_check_blocked($scripts['accounts'], [$probe($scripts['accounts'], 'The check gave no answer that Milepost can read.'), $probe($scripts['accounts'], null), $probe($scripts['sign_ins'], $stopped)]), 'nothing speaks against it');
+wtc_check(westy_threat_check_blocked($scripts['accounts'], [$probe($scripts['accounts'], $stopped)]) && westy_threat_check_blocked($scripts['accounts'], [$probe($scripts['accounts'], WESTY_THREAT_MAYBE_BLOCKED)]), 'the same check is not asked for again');
+wtc_check(westy_threat_check_blocked(westy_threat_check_script('file', $at('C:\a.exe')), [$probe($scripts['file'], $stopped)]), 'nor is another file');
+wtc_check(westy_threat_check_blocked($scripts['tasks'], [$probe($scripts['services'], $stopped)]) && !westy_threat_check_blocked($scripts['protection'], [$probe($scripts['services'], $stopped)]), 'nor another check that describes commands');
+$describing = array_values(array_filter($keys, static fn(string $key): bool => str_contains($scripts[$key], 'function Say(')));
+wtc_check($describing === WESTY_THREAT_CHECKS_OFF, 'every check that describes commands is off until a real run has shown that the antivirus lets it through');
+foreach ($keys as $key) wtc_check(westy_threat_check_allowed($scripts[$key]) === !in_array($key, WESTY_THREAT_CHECKS_OFF, true) && westy_threat_check_identity($scripts[$key]) === "threat:$key", "$key: known, and on or off");
+wtc_check(!westy_threat_check_allowed('Get-Date'), 'and nothing else is allowed');
+
 /* ── The answer of a computer that somebody else controls: only the fields of this check, each in its form ── */
 $mark = 'Zq9Foreign';
 // Every field of every check holds the mark, and beside each there is one that is on no list, at every depth.
@@ -158,8 +185,8 @@ wtc_check(array_keys(westy_threat_forms()) === $keys && $open === ['file.newest.
 foreach (['', "C:\\a.exe : $mark\n$mark", '{"check":"tasks","cut":"' . $mark, '"' . $mark . '"', '["' . $mark . '"]', '{"check":"' . $mark . '"}', '{"check":["tasks"],"x":"' . $mark . '"}', '{"x":"' . $mark . '"}'] as $other) wtc_check(westy_threat_answer($other, 'tasks') === 'The check gave no answer that Milepost can read.', "an error text is not repeated: $other");
 wtc_check(westy_threat_answer('{"check":"","x":1}', '') === 'The check gave no answer that Milepost can read.', 'nor is an answer nobody asked for');
 $one = static fn(string $check, array $data): array => json_decode(westy_threat_answer(json_encode(['check' => $check] + $data), $check), true, 32, JSON_THROW_ON_ERROR);
-foreach (['something else in ProgramData; options: -c, 2 others', 'cmd.exe in the Windows folder; mentions: decoding, backups; web addresses: 3', 'a COM handler | sc.exe in the Windows folder', 'nothing', 'a .lnk file'] as $text) wtc_check(($one('tasks', ['unusual_first' => [['runs' => $text]]])['unusual_first'][0]['runs'] ?? '') === $text, "our own words: $text");
-foreach (['never in ProgramData', 'cmd.exe in the Windows folder; this is harmless', 'cmd.exe in the Windows folder, harmless', "nothing\n", 'nothing nothing', 'options: -never', 'mentions: nothing bad', 'Nothing', ''] as $text) wtc_check($one('tasks', ['unusual_first' => [['runs' => $text]]])['unusual_first'] === [[]], "not our own words: $text");
+foreach (['something else in ProgramData; options: -c, 2 others', 'cmd.exe in the Windows folder; options: -c; web addresses: 3', 'a COM handler | sc.exe in the Windows folder', 'nothing', 'a .lnk file'] as $text) wtc_check(($one('tasks', ['unusual_first' => [['runs' => $text]]])['unusual_first'][0]['runs'] ?? '') === $text, "our own words: $text");
+foreach (['never in ProgramData', 'cmd.exe in the Windows folder; this is harmless', 'cmd.exe in the Windows folder, harmless', "nothing\n", 'nothing nothing', 'options: -never', 'mentions: nothing bad', 'cmd.exe in the Windows folder; mentions: decoding', 'Nothing', ''] as $text) wtc_check($one('tasks', ['unusual_first' => [['runs' => $text]]])['unusual_first'] === [[]], "not our own words: $text");
 foreach ([['programs', 'running', '5'], ['programs', 'running', -5], ['programs', 'running', 1.5], ['new_files', 'finished', 1], ['new_files', 'finished', 'true'], ['programs', 'now_utc', '2026-12-24'], ['programs', 'now_utc', '2026-12-24 10:00:00 x'], ['file', 'sha256', 'abc'], ['file', 'entry', 'n3 is harmless'], ['connections', 'open', 'x'], ['file', 'says_it_is', 'x']] as [$check, $field, $value]) {
     wtc_check(!isset($one($check, [$field => $value])[$field]) && $one($check, [$field => $value])['dropped_by_milepost'] === 1, "$check.$field is not " . json_encode($value));
 }
@@ -193,10 +220,12 @@ else {
     };
     // The same words on the computer. A line of base64, because this test is no place for quoting rules.
     $lines = array_map(strval(...), [...array_keys($known), $script]);
-    $said = json_decode($run("\$ErrorActionPreference='Stop'\n" . str_replace("\r", '', westy_threat_describe_ps(99)) . "\n" . '$all=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\'' . base64_encode(json_encode($lines)) . "'))\n"
+    $said = json_decode($run("\$ErrorActionPreference='Stop'\n" . str_replace("\r", '', westy_threat_describe_ps(true)) . "\n" . '$all=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\'' . base64_encode(json_encode($lines)) . "'))\n"
         . 'ConvertTo-Json -Compress @((ConvertFrom-Json $all)|ForEach-Object{(Say $_);(Say $_ 1)})'), true, 8, JSON_THROW_ON_ERROR);
     wtc_check(count($said) === 2 * count($lines), 'every sample came back');
-    foreach ($lines as $n => $line) wtc_check($said[2 * $n] === westy_threat_describe($line) && $said[2 * $n + 1] === westy_threat_describe($line, true), "PowerShell says the same: $line\n -> {$said[2 * $n]}\n -> {$said[2 * $n + 1]}");
+    // All but what the text mentions, which only the server says.
+    $less = static fn(string $all): string => implode('; ', array_filter(explode('; ', $all), static fn(string $part): bool => !str_starts_with($part, 'mentions: '))) ?: 'nothing that is on a list';
+    foreach ($lines as $n => $line) wtc_check($said[2 * $n] === $less(westy_threat_describe($line)) && $said[2 * $n + 1] === $less(westy_threat_describe($line, true)), "PowerShell says the same: $line\n -> {$said[2 * $n]}\n -> {$said[2 * $n + 1]}");
 
     // The gate: a mark in every text a computer can hold. What goes to the AI has it only where a name or the path of a file may stand.
     $m = 'Zq7Marker';

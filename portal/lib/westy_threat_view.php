@@ -216,7 +216,7 @@ function westy_threat_checks_link(array $row, string $words): string
 function westy_threat_render_facts(array $row, int $now): void
 {
     $by = (string)($row['user_name'] ?? '');
-    $checks = (int)($row['checks_done'] ?? 0);
+    $checks = westy_threat_checks_words($row);
     $mail = westy_threat_mail_words($row, $now);
     $link = westy_threat_checks_link($row, 'See the checks');
     ?>
@@ -224,10 +224,16 @@ function westy_threat_render_facts(array $row, int $now): void
       <div><dt>Computer</dt><dd><a href="agent.php?id=<?= (int)$row['agent_id'] ?>"><?= e((string)($row['agent_name'] ?? '') ?: 'Open the computer') ?></a></dd></div>
       <div><dt>Asked by</dt><dd><?= e($by !== '' ? $by : 'Someone who no longer has an account') ?>, <?= e(westy_threat_at($row['created_at'], $now)) ?></dd></div>
       <?php if (($row['finished_at'] ?? null) !== null): ?><div><dt>Ended</dt><dd><?= e(westy_threat_at($row['finished_at'], $now)) ?></dd></div><?php endif; ?>
-      <div><dt>Checks</dt><dd><?= $checks === 0 ? ($row['open'] ? 'None done yet' : 'None done') : $checks . ' done' ?><?= $link === '' ? '' : ' · ' . $link ?></dd></div>
+      <div><dt>Checks</dt><dd><?= $checks === '' ? ($row['open'] ? 'None done yet' : 'None done') : e($checks) ?><?= $link === '' ? '' : (westy_threat_blocked_note($row) === '' ? ' · ' : '<br>') . $link ?></dd></div>
       <?php if ($mail !== ''): ?><div><dt>Email</dt><dd><?= e($mail) ?></dd></div><?php endif; ?>
     </dl>
 <?php
+}
+
+function westy_threat_render_blocked(array $row, bool $working = false): void
+{
+    $blocked = westy_threat_blocked_note($row, $working);
+    if ($blocked !== '') echo '    <p class="alert alert-warning">', e($blocked), "</p>\n";
 }
 
 /** The question itself, or why it can't be asked now. */
@@ -277,13 +283,15 @@ function westy_threat_render_ended(array $row, int $now): void
     if ($said === null) {
         echo '<p class="bd-notice">', e(westy_threat_reason_words((string)$row['reason'])), "</p>\n";
         westy_threat_render_facts($row, $now);
+        westy_threat_render_blocked($row);
         return;
     }
     ?>
     <p><?= westy_threat_verdict_tag($row) ?></p>
     <?php $careful = $said['verdict'] === 'harmless' || ($said['verdict'] === 'ours' && !westy_threat_matched($row)); ?>
     <p class="<?= $careful ? 'alert alert-warning' : 'bd-notice' ?>"><?= e(westy_threat_verdict_note($said['verdict'], westy_threat_matched($row))) ?></p>
-    <?php if ($said['verdict'] !== 'ours' && westy_threat_matched($row)): ?><p class="bd-notice">Milepost ran the same command on this computer.</p><?php endif; ?>
+    <?php if ($said['verdict'] !== 'ours' && westy_threat_matched($row)): ?><p class="bd-notice">Milepost itself ran the command that Bitdefender flagged.</p><?php endif; ?>
+    <?php westy_threat_render_blocked($row); ?>
     <?php foreach (['short' => 'In short', 'next' => 'Next step'] as $key => $heading): if (trim($said[$key]) === '') continue; ?>
     <h3><?= $heading ?></h3>
     <p class="bd-story"><?= westy_threat_text($said[$key]) ?></p>
@@ -303,7 +311,7 @@ function westy_threat_render_inner(array $m): void
         ?>
     <p data-westy-now<?= empty($row['pending']) ? '' : ' class="alert alert-warning"' ?>><strong><?= e(westy_threat_doing($row)) ?></strong> <?= empty($row['pending']) ? '' : westy_threat_checks_link($row, 'Review and answer the check') ?></p>
     <?php if (($row['session_status'] ?? '') !== 'aborted'): ?><p class="bd-help"><?= e(westy_threat_stay($row)) ?> Westy emails the alert address when it is done. If it can't finish within 2 hours, it stops and says so.</p><?php endif; ?>
-    <?php westy_threat_render_facts($row, $m['now']); ?>
+    <?php westy_threat_render_facts($row, $m['now']); westy_threat_render_blocked($row, !$row['ended']); ?>
     <?php if ($row['mine'] && !$row['ended']): ?><form method="post" action="westy_threat.php"><?= westy_threat_fields($m, 'stop') ?><input type="hidden" name="id" value="<?= (int)$row['id'] ?>"><button id="westy-threat-stop" class="btn-ghost" type="submit">Stop</button></form><?php endif; ?>
     <noscript><p><a href="<?= e(westy_threat_url($m['clientId'], $m['ref'])) ?>">Show how far it is</a></p></noscript>
 <?php

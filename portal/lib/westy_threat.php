@@ -219,15 +219,17 @@ function westy_threat_rows(PDO $pdo, int $clientId, string $ref): array
 {
     $tid = tenant_require();
     require_once __DIR__ . '/westy_diag.php';
+    require_once __DIR__ . '/westy_threat_report.php';
+    $counts = westy_threat_checks_counts();
     $rows = tenant_query($pdo, "SELECT t.id, t.client_id, t.agent_id, t.user_id, t.incident_number, t.severity, t.state, t.reason, t.session_id, t.matched_job_id,
             t.mail_state, t.mail_tries, t.mail_at, t.created_at, t.started_at, t.finished_at, s.status AS session_status, s.report,
             (SELECT COUNT(*) FROM westy_diag_probes p WHERE p.session_id=s.id) AS probe_count,
-            (SELECT COUNT(*) FROM westy_diag_probes p WHERE p.session_id=s.id AND p.decision IN ('auto','approved') AND p.result_excerpt IS NOT NULL AND p.result_excerpt<>?) AS checks_done,
+            {$counts['sql']},
             EXISTS(SELECT 1 FROM westy_diag_probes p WHERE p.session_id=s.id AND p.decision='pending') AS pending,
             COALESCE(NULLIF(a.display_name,''),a.hostname) AS agent_name, COALESCE(NULLIF(u.full_name,''),u.username) AS user_name
         FROM westy_threat_diagnoses t LEFT JOIN westy_diag_sessions s ON s.id=t.session_id AND s.tenant_id=?
         LEFT JOIN agents a ON a.id=t.agent_id AND a.tenant_id=t.tenant_id LEFT JOIN users u ON u.id=t.user_id AND u.tenant_id=?
-        WHERE t.tenant_id=? AND t.client_id=? AND t.incident_ref=? ORDER BY t.id DESC LIMIT 6", [WESTY_DIAG_NOT_STARTED, $tid, $tid, $tid, $clientId, $ref])->fetchAll(PDO::FETCH_ASSOC);
+        WHERE t.tenant_id=? AND t.client_id=? AND t.incident_ref=? ORDER BY t.id DESC LIMIT 6", [...$counts['params'], $tid, $tid, $tid, $clientId, $ref])->fetchAll(PDO::FETCH_ASSOC);
     if ($rows !== [] && in_array($rows[0]['state'], ['waiting', 'working'], true)) {
         require_once __DIR__ . '/westy_alert_queue.php';
         $rows[0]['waiting_for'] = westy_queue_active($pdo) === null ? '' : 'busy';
@@ -634,10 +636,13 @@ function westy_threat_mail_tick(PDO $pdo, ?callable $mail = null, ?int $now = nu
     $now ??= time();
     $tid = tenant_require();
     $at = static fn(int $seconds = 0): string => gmdate('Y-m-d H:i:s', $now + $seconds);
-    $rows = tenant_query($pdo, "SELECT t.*, s.report, c.name AS client_name, COALESCE(NULLIF(a.display_name,''),a.hostname) AS agent_name
+    require_once __DIR__ . '/westy_diag.php';
+    require_once __DIR__ . '/westy_threat_report.php';
+    $counts = westy_threat_checks_counts();
+    $rows = tenant_query($pdo, "SELECT t.*, s.report, {$counts['sql']}, c.name AS client_name, COALESCE(NULLIF(a.display_name,''),a.hostname) AS agent_name
         FROM westy_threat_diagnoses t LEFT JOIN westy_diag_sessions s ON s.id=t.session_id AND s.tenant_id=?
         LEFT JOIN clients c ON c.id=t.client_id AND c.tenant_id=? LEFT JOIN agents a ON a.id=t.agent_id AND a.tenant_id=t.tenant_id
-        WHERE t.tenant_id=? AND t.mail_state IN ('pending','sending') ORDER BY t.id LIMIT 5", [$tid, $tid, $tid])->fetchAll(PDO::FETCH_ASSOC);
+        WHERE t.tenant_id=? AND t.mail_state IN ('pending','sending') ORDER BY t.id LIMIT 5", [...$counts['params'], $tid, $tid, $tid])->fetchAll(PDO::FETCH_ASSOC);
     $again = $slow = false;
     foreach ($rows as $row) {
         if ($row['mail_state'] === 'sending') {
@@ -655,7 +660,6 @@ function westy_threat_mail_tick(PDO $pdo, ?callable $mail = null, ?int $now = nu
         $error = null;
         $handed = false;
         try {
-            require_once __DIR__ . '/westy_threat_report.php';
             require_once __DIR__ . '/mailer.php';
             [$subject, $body] = westy_threat_mail(array_diff_key($row, ['threat' => 0, 'report' => 0]),
                 westy_threat_report_parse($row['state'] === 'done' ? $row['report'] : null), (string)$row['client_name'], (string)$row['agent_name'], (string)cfg('base_url', ''));

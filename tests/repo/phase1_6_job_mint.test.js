@@ -200,6 +200,8 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // The Needs attention page test seeds three already-failed commands into in-memory SQLite so the
   // page has a Command row to render. CLI-only, no portal bootstrap, no config, no real database.
   'portal/tests/work_queue_page_test.php',
+  // A threat is compared with jobs that finished days ago, which the live queue can't mint. Same disposable schema.
+  'portal/tests/westy_threat_mysql_test.php',
   // Legacy reconciliation must seed already-delivered jobs, which cannot be minted through
   // the live queue. This CLI suite creates a new synthetic MySQL schema and copied config.
   'portal/tests/repair_execution_mysql_test.php',
