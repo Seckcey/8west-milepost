@@ -16,6 +16,8 @@ const THREAT_MARK = 'ATTACKERWROTETHIS';
 $log = $root . '/threat.log';
 ini_set('log_errors', '1');
 ini_set('error_log', $log);
+// The log goes with the test's folder, so a failure is also said here.
+set_exception_handler(static function (Throwable $e): void { echo 'FAIL ', $e::class, ': ', $e->getMessage(), ' (', basename($e->getFile()), ':', $e->getLine(), ")\n"; exit(1); });
 $p->exec("ALTER TABLE users ADD full_name VARCHAR(128) NOT NULL DEFAULT '', ADD username VARCHAR(64) NOT NULL DEFAULT 'person'");
 $p->exec("UPDATE clients SET name='Synthetic client'");
 $p->exec('ALTER TABLE jobs ADD script_run_id INT UNSIGNED NULL');
@@ -904,7 +906,8 @@ check($tick() === true && $newest()['state'] === 'waiting' && (int)$newest()['tr
 diag_unlock($other, $held);
 $tick(1);
 check($newest()['state'] === 'working', 'and the next pass goes on');
-check((int)$other->query("SELECT IS_FREE_LOCK('westy:1:queue')")->fetchColumn() === 1 && $leaks() === [], 'no lock is left, and nothing leaked');
+check((int)$other->query("SELECT IS_FREE_LOCK('westy:1:queue')")->fetchColumn() === 1, 'no lock is left');
+check(($at = $leaks()) === [], 'nothing leaked: ' . json_encode($at));
 
 /* ---- The real job, in its own process: the alert work's own words and exit code never change. -------------------------- */
 $reset();
