@@ -120,9 +120,17 @@ $threat = $details(['nodes' => [bd_test_incident_node(3, ['command' => $silent, 
 $out = westy_threat_activity_text([$job(12, ['payload' => $script]), $job(14, ['payload' => $check]), $job(15, ['payload' => str_replace("\n", "\r\n", westy_threat_check_script('services'))])], $threat);
 wtf_check(strlen($silent) === 511 && $out['matched_job_id'] === null && str_contains($out['text'], "n3 begins like the script of Milepost's job 14") && preg_match('/^Job 14: .* SAME BEGINNING AS n3$/m', $out['text']) === 1 && substr_count($out['text'], 'SAME ') === 1
     && str_contains($out['text'], 'likely but not certain') && str_contains($out['text'], 'Westy\'s check "connections"') && !str_contains($out['text'], 'No command in the threat was recognised'), 'cut without a mark: likely, and only the job it fits: ' . $out['text']);
-wtf_check(str_contains(implode("\n", wtf_copy($threat, $out['ours'])), "the encoded part begins like the script of Milepost's job 14") && str_contains(implode("\n", wtf_copy($threat)), 'its end may be missing'), 'also in the entry, and without a job it says that the end may be missing');
+wtf_check(str_contains(implode("\n", wtf_copy($threat, $out['ours'])), "the encoded part begins like the script of Milepost's job 14") && str_contains(implode("\n", wtf_copy($threat)), 'its end is missing')
+    && str_contains(implode("\n", wtf_copy($details(['nodes' => [bd_test_incident_node(3, ['command' => substr($silent, 0, 500)])]]))), 'its end may be missing'), 'also in the entry, and without a job it says that the end is missing, or may be at another length');
 wtf_check($ran($agent . substr($encode($script), 0, 90), [$job(12, ['payload' => $script])])['matched_job_id'] === null, 'a beginning is never the whole script');
 foreach ([substr($encode($script), 0, 90) . '"', substr($encode($script), 0, 90) . ' -NoExit', substr($encode($script), 0, 39), $encode(substr($script, 0, 16)), 'A' . substr($encode($script), 1, 90)] as $other) wtf_check(!str_contains($ran($agent . $other, [$job(12, ['payload' => $script])])['text'], 'SAME '), "something follows it, it is too short, it ends by itself or it is another: $other");
+// At the length where Bitdefender cuts, even a job with exactly those characters is only likely, and so is the longer one.
+$bare = substr($check, 0, intdiv(strlen(substr($silent, strlen($agent))), 8) * 3);
+$length = static fn(int $n): string => str_pad('"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"', $n - strlen($encode($bare)) - strlen(' -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ')) . ' -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' . $encode($bare);
+foreach ([511 => [null, 2], 512 => [14, 0]] as $n => [$matched, $likely]) {
+    $out = $ran($length($n), [$job(14, ['payload' => $bare]), $job(15, ['payload' => $check])]);
+    wtf_check(strlen($length($n)) === $n && $out['matched_job_id'] === $matched && substr_count($out['text'], 'SAME BEGINNING AS n3') === $likely, "$n characters: " . $out['text']);
+}
 // A whole script that another job only continues.
 $short = substr($script, 0, 30);
 $out = $ran($agent . $encode($short), [$job(13, ['payload' => $script]), $job(12, ['payload' => $short])]);

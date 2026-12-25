@@ -404,6 +404,12 @@ check($found['matched_job_id'] === $other4 && !str_contains($found['text'], 'too
 for ($i = 0; $i < WESTY_THREAT_JOBS + 5; $i++) $ran(4, $ownScript, $at);
 $found = westy_threat_activity($p, 3, $threat());
 check($found['matched_job_id'] === $other4 && str_contains($found['text'], 'too much to compare all of it'), 'more jobs than are read are said to be missing');
+// More jobs that only begin alike, all nearer to the alarm, don't hide the one that ran it whole.
+$deciding = "Get-Date # 1234567890123456789";   // 30 characters, so the command has no "=" at its end
+for ($i = 0; $i < WESTY_THREAT_JOBS + 5; $i++) $ran(4, "$deciding more", $at);
+$exact = $ran(4, $deciding, '2026-12-21 09:05:00');
+$found = westy_threat_activity($p, 3, $threat('extended', $encoded($deciding)));
+check(!str_ends_with($encoded($deciding), '=') && $found['matched_job_id'] === $exact && !str_contains($found['text'], 'SAME BEGINNING') && str_contains($found['text'], 'too much to compare all of it'), 'the whole script is found behind many beginnings: ' . $found['text']);
 // A computer that has another owner now takes its jobs along, as everywhere else in Milepost.
 $p->exec('DELETE FROM jobs WHERE agent_id=4');
 check(westy_threat_activity($p, 3, $threat())['matched_job_id'] === null, 'and without them nothing is found');

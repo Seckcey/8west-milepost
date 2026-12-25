@@ -19,7 +19,7 @@ wtr_check(!str_contains($all, 'Ask for these first'), 'nothing about a test');
 $GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => 29];
 $trial = implode("\n", westy_threat_instructions(29));
 foreach (array_keys(westy_threat_checks()) as $check) wtr_check(str_contains($trial, " $check: "), "the test computer has the check $check");
-wtr_check(str_contains($trial, 'Ask for these first, in this order, one at a time') && str_contains($trial, implode(', ', WESTY_THREAT_CHECKS_OFF)) && !str_contains($trial, "can't be checked at the moment") && strlen($trial) < 10500 && implode("\n", westy_threat_instructions(30)) === $all, 'and runs them first, and no other computer does');
+wtr_check(str_contains($trial, 'Ask for these first, in this order, one at a time') && str_contains($trial, implode(', ', WESTY_THREAT_CHECKS_OFF)) && !str_contains($trial, 'clear without a check') && str_contains($all, 'clear without a check') && !str_contains($trial, "can't be checked at the moment") && strlen($trial) < 10500 && implode("\n", westy_threat_instructions(30)) === $all, 'and runs them first, and no other computer does');
 unset($GLOBALS['CONFIG']);
 
 /* ── The head of a report ── */

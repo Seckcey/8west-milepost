@@ -19,6 +19,8 @@ const WESTY_THREAT_SCRIPT_MAX = 9000;
 const WESTY_THREAT_JOBS_ELSEWHERE = 5000;
 /** Beginnings of scripts that are compared with those jobs. Any command that may be cut has one. */
 const WESTY_THREAT_BEGINNINGS = 100;
+/** Bitdefender cut a command after this many characters without a mark. One of exactly this length counts as cut, so it is never the whole script. */
+const WESTY_THREAT_SILENT_CUT = 511;
 const WESTY_THREAT_COMPUTER_NAME = "COALESCE(NULLIF(a.display_name,''),a.hostname)";
 
 /** The Agent's way to start a script (JobRunner.cs). Anyone can copy it, so it proves nothing. */
@@ -158,7 +160,8 @@ function westy_threat_encoded(string $command): ?array
     if (preg_match('~(?:^|\s)[-/–—―](?:ec|e(?:n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)?)[\s:]+["\']?([A-Za-z0-9+/]{16,}={0,2})(…)?~iu', $command, $m) !== 1) return null;
     $bytes = base64_decode(substr($m[1], 0, intdiv(strlen($m[1]), 4) * 4), true);
     if ($bytes === false) return null;
-    $cut = isset($m[2]) ? true : (!str_ends_with($m[1], '=') && str_ends_with($command, $m[1]) ? null : false);
+    $open = !str_ends_with($m[1], '=') && str_ends_with($command, $m[1]);
+    $cut = isset($m[2]) || ($open && in_array(WESTY_THREAT_SILENT_CUT, [strlen($command), mb_strlen($command, 'UTF-8')], true)) ? true : ($open ? null : false);
     return ['payload' => $m[1], 'cut' => $cut, 'text' => mb_convert_encoding(substr($bytes, 0, intdiv(strlen($bytes), 2) * 2), 'UTF-8', 'UTF-16LE')];
 }
 
@@ -316,14 +319,19 @@ function westy_threat_jobs_elsewhere(PDO $pdo, int $agentId, array $details): ar
     if (count($ids) > WESTY_THREAT_JOBS_ELSEWHERE) { array_pop($ids); $all = false; }
     $jobs = [];
     $marks = static fn(array $list): string => implode(',', array_fill(0, count($list), '?'));
-    $same = [...($whole === [] ? [] : ['SHA2(j.payload,256) IN (' . $marks($whole) . ')']), ...array_fill(0, count($begin), 'BINARY LEFT(j.payload,?)=?')];
-    $params = array_map(strval(...), array_keys($whole));
+    $params = [];
     foreach ($begin as $text) array_push($params, mb_strlen($text, 'UTF-8'), $text);
-    foreach (array_chunk($ids, 500) as $some) {
-        if (count($jobs) >= WESTY_THREAT_JOBS) { $all = false; break; }
-        array_push($jobs, ...westy_threat_jobs($pdo, $agentId, $details, ['sql' => 'j.id IN (' . $marks($some) . ') AND (' . implode(' OR ', $same) . ')', 'params' => [...$some, ...$params]]));
+    // Whole scripts first, on all of them: many jobs that only begin alike must not take the place of the one that decides.
+    $looks = [];
+    if ($whole !== []) $looks[] = ['SHA2(j.payload,256) IN (' . $marks($whole) . ')', array_map(strval(...), array_keys($whole))];
+    if ($begin !== []) $looks[] = [implode(' OR ', array_fill(0, count($begin), 'BINARY LEFT(j.payload,?)=?')), $params];
+    foreach ($looks as [$same, $values]) foreach (array_chunk($ids, 500) as $some) {
+        if (count($jobs) >= WESTY_THREAT_JOBS) { $all = false; break 2; }
+        $found = westy_threat_jobs($pdo, $agentId, $details, ['sql' => 'j.id IN (' . $marks($some) . ") AND ($same)", 'params' => [...$some, ...$values]]);
+        if (count($found) >= WESTY_THREAT_JOBS) $all = false;
+        $jobs += array_column($found, null, 'id');   // a whole one also begins that way
     }
-    return ['jobs' => $jobs, 'all' => $all && count($jobs) < WESTY_THREAT_JOBS];
+    return ['jobs' => array_values($jobs), 'all' => $all && count($jobs) < WESTY_THREAT_JOBS];
 }
 
 /**
