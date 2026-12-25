@@ -123,7 +123,7 @@ function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $
     // when it can't be told whether this is such a session, it is Off.
     if((int)($session['id']??0)>0){
         require_once __DIR__.'/westy_threat.php';
-        try{$threat=westy_threat_for_session($pdo,(int)$session['id']);$off=$threat!==null&&($class!=='C0'||($script!==null&&westy_threat_check_identity($script)===null)||!westy_threat_running($pdo,$threat));}
+        try{$threat=westy_threat_for_session($pdo,(int)$session['id']);$off=$threat!==null&&($class!=='C0'||($script!==null&&!westy_threat_check_allowed($script))||!westy_threat_running($pdo,$threat));}
         catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$off=true;}
         if($off)$result['limits']['threat']='off';
     }

@@ -19,6 +19,17 @@ require_once __DIR__ . '/westy_threat_describe.php';
 /** Westy is shown 4,000 bytes of a result (WESTY_UNTRUSTED_FIELD_BYTES). A longer answer would lose its end. */
 const WESTY_THREAT_CHECK_ANSWER = 3800;
 
+/**
+ * Checks that describe commands. With an older text Bitdefender took them for an attack, stopped them and made a new threat of them.
+ * They stay off until a real run on a computer with Bitdefender has shown that the text they have now is let through. One that is
+ * stopped there leaves this file for good: its text is never changed only to get past an antivirus.
+ */
+const WESTY_THREAT_CHECKS_OFF = ['startup', 'tasks', 'services', 'programs', 'powershell_log'];
+
+/** What is kept of a check that never ran. The page, the AI and the counts go by these sentences. */
+const WESTY_THREAT_BLOCKED = 'Blocked by the antivirus on this computer. The check did not run.';
+const WESTY_THREAT_MAYBE_BLOCKED = 'Windows refused to run this check. Maybe the antivirus on this computer blocked it. The check did not run.';
+
 /** What each check shows, for the model. */
 function westy_threat_checks(): array
 {
@@ -109,15 +120,40 @@ function westy_threat_check_compile(mixed $probeScript, array $files): ?string
     return westy_threat_check_script('file', ['entry' => $one['entry']] + $files[$one['entry']]);
 }
 
+/** Whether this script is a check that may run at all now. */
+function westy_threat_check_allowed(string $script): bool
+{
+    $name = westy_threat_check_identity($script);
+    return $name !== null && !in_array(substr($name, 7), WESTY_THREAT_CHECKS_OFF, true);
+}
+
+/**
+ * Whether the antivirus of the computer already stopped this check in the same investigation, or one that describes commands the
+ * same way. Asking again would only make another alarm.
+ * @param list<array{script:string,result_excerpt:?string}> $probes
+ */
+function westy_threat_check_blocked(string $script, array $probes): bool
+{
+    $describes = static fn(?string $name): bool => $name !== null && preg_match('/\bSay /', westy_threat_check_bodies()[substr($name, 7)]) === 1;
+    $name = westy_threat_check_identity($script);
+    foreach ($name === null ? [] : $probes as $probe) {
+        $text = (string)($probe['result_excerpt'] ?? '');
+        if (!str_ends_with($text, WESTY_THREAT_BLOCKED) && !str_ends_with($text, WESTY_THREAT_MAYBE_BLOCKED)) continue;
+        $was = westy_threat_check_identity((string)$probe['script']);
+        if ($was === $name || ($describes($was) && $describes($name))) return true;
+    }
+    return false;
+}
+
 function westy_threat_check_build(string $check): string
 {
     static $built = [];
     if (isset($built[$check])) return $built[$check];
     $body = westy_threat_check_bodies()[$check];
     $script = WESTY_THREAT_PS_START;
-    foreach (['Plain' => WESTY_THREAT_PS_PLAIN, 'Say' => westy_threat_describe_ps(in_array($check, ['startup', 'tasks', 'services'], true) ? 10 : 99), 'Rank' => WESTY_THREAT_PS_RANK, 'Own' => WESTY_THREAT_PS_OWN, 'Who' => WESTY_THREAT_PS_WHO, 'Log' => WESTY_THREAT_PS_LOG] as $calls => $function) {
+    foreach (['Plain' => WESTY_THREAT_PS_PLAIN, 'Say' => westy_threat_describe_ps(true), 'Rank' => WESTY_THREAT_PS_RANK, 'Own' => WESTY_THREAT_PS_OWN, 'Who' => WESTY_THREAT_PS_WHO, 'Log' => WESTY_THREAT_PS_LOG] as $calls => $function) {
         if (preg_match("/\\b$calls /", $body) === 1) $script .= "\n" . $function;
-        elseif ($calls === 'Say' && preg_match('/\b(?:Place|Known|Kind) /', $body) === 1) $script .= "\n" . westy_threat_describe_ps(null);
+        elseif ($calls === 'Say' && preg_match('/\b(?:Place|Known|Kind) /', $body) === 1) $script .= "\n" . westy_threat_describe_ps(false);
     }
     // A Windows checkout gives this file other line ends. The bytes are compared, so they must be the same everywhere.
     $script = str_replace(["\r", '@CHECK@', '@MAX@'], ['', $check, (string)WESTY_THREAT_CHECK_ANSWER], "$script\n$body\nEmit");
@@ -127,7 +163,7 @@ function westy_threat_check_build(string $check): string
 /** The Agent starts a script of up to 9,000 characters in its command, and a longer one from a file on the computer. So the names are short. */
 const WESTY_THREAT_CHECK_BYTES = 9000;
 const WESTY_THREAT_PS_SHORT = ['ForEach-Object' => '%', 'Where-Object' => '?', 'Select-Object' => 'select', 'Sort-Object' => 'sort', 'Group-Object' => 'group', 'Get-CimInstance' => 'gcim', 'Get-ChildItem' => 'gci', '-ErrorAction SilentlyContinue' => '-ea 0', '-OperationTimeoutSec' => '-ot', '-LiteralPath' => '-lit', '[void]$notes.Add(' => 'Note(',
-    '$mentions' => '$ml', '$options' => '$ol', '$places' => '$pl', '$known' => '$kl', '$files' => '$fl', '$clock' => '$cl', '$hosts' => '$hl'];
+    '$options' => '$ol', '$places' => '$pl', '$known' => '$kl', '$files' => '$fl', '$clock' => '$cl', '$hosts' => '$hl'];
 
 /**
  * What a check answered, before it is stored and any AI reads it. Whoever controls the computer controls this text, so it is read by
@@ -137,7 +173,7 @@ function westy_threat_answer(string $output, string $check): string
 {
     $form = westy_threat_forms()[$check] ?? null;
     $data = json_decode(trim($output), true, 16);
-    if ($form === null || !is_array($data) || ($data['check'] ?? null) !== $check) return 'The check gave no answer that Milepost can read.';
+    if ($form === null || !is_array($data) || ($data['check'] ?? null) !== $check) return westy_threat_no_answer($output);
     $lists = array_keys(array_filter($form, static fn(mixed $one): bool => is_array($one) && array_is_list($one)));
     $dropped = 0;
     $out = westy_threat_form($data, ['now_utc' => 'time', 'left_out' => array_fill_keys($lists, 'number')] + $form, $dropped, ['check', 'not_read']);
@@ -146,6 +182,17 @@ function westy_threat_answer(string $output, string $check): string
     if (isset($out['left_out'])) $out['left_out'] = (object)$out['left_out'];
     if ($dropped > 0) $out['dropped_by_milepost'] = $dropped;
     return json_encode($out, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+}
+
+/**
+ * Why there is no answer. An antivirus stops a script before its first line: Windows then repeats that line and says so in the
+ * language of the computer, without any code. Only the English words are known, so another language is a maybe.
+ */
+function westy_threat_no_answer(string $output): string
+{
+    if (preg_match('/\bblocked\s+by\s+your\s+antivirus\s+software\b/i', $output) === 1) return WESTY_THREAT_BLOCKED;
+    if (preg_match('/^\+ (?:if\(\$ExecutionContext\.SessionState|\$entry=).*\R\+ +~{10,}/m', $output) === 1) return WESTY_THREAT_MAYBE_BLOCKED;
+    return 'The check gave no answer that Milepost can read.';
 }
 
 /** The fields of $data that $form has. $known: read elsewhere, so not counted as dropped. */
@@ -224,7 +271,7 @@ function westy_threat_forms(): array
     $many = static fn(string $one): string => "$one(?:, $one)*";
     $option = '(?:' . $words([...array_keys(westy_threat_list(WESTY_THREAT_PS_OPTIONS)), ...array_map(static fn(string $one): string => "-$one", explode(' ', WESTY_THREAT_OPTIONS))]) . '|\d{1,6} others)';
     $part = "(?:$known $place|options: " . $many($option) . '|also names: ' . $many($exe) . '|files: ' . $many('a \.(?:' . WESTY_THREAT_FILES . ") file $place")
-        . '|mentions: ' . $many($words(array_keys(westy_threat_list(WESTY_THREAT_MENTIONS)))) . '|web addresses: \d{1,6})';
+        . '|web addresses: \d{1,6})';
     $one = "(?:$part(?:; $part)*|nothing(?: that is on a list)?|something else|$kind|a COM handler)";
     $described = "$one(?: \| $one)*";
     $who = '(?:Windows|another account|a group)?';

@@ -127,7 +127,7 @@ foreach (['whole' => $encode($script), 'cut' => substr($encode($script), 0, strl
 $threat = $details(['summary' => ["It ran $agent" . $encode($script)], 'nodes' => [bd_test_incident_node(3, ['trigger' => true, 'command' => '"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"' . substr($agent, 14) . $encode($script)])]]);
 $found = westy_threat_activity_text([], $threat);
 $asked = implode("\n", wtf_copy($threat, $found['ours']) + ['milepost_activity' => $found['text']]);
-wtf_check($found['ours'] === [] && $found['matched_job_id'] === null && !str_contains($asked, 'never-sho') && !str_contains($asked, substr($encode($script), 0, 40)) && str_contains($asked, 'no job is known for it') && str_contains($asked, 'this proves nothing')
+wtf_check($found['ours'] === [] && $found['matched_job_id'] === null && !str_contains($asked, 'never-sho') && !str_contains($asked, substr($encode($script), 0, 40)) && str_contains($asked, 'no job in that time is known for it. Anyone') && str_contains($asked, 'this proves nothing')
     && str_contains($asked, 'It ran powershell.exe [the rest is not shown]'), 'a script started the way of the Agent is not repeated either, nor in the story');
 // Two jobs with the same beginning: neither is named as a fact.
 $cut = $details(['nodes' => [bd_test_incident_node(3, ['trigger' => true, 'command' => $agent . substr($encode($script), 0, 90) . '…'])]]);
@@ -151,6 +151,33 @@ $out = $ran('cmd.exe /c dir', [$job(12, ['payload' => $script])]);
 wtf_check($out['matched_job_id'] === null && str_contains($out['text'], 'No command in the threat was recognised'), 'nothing in common');
 $out = $ran($agent . $encode($script), []);
 wtf_check($out['matched_job_id'] === null && str_contains($out['text'], 'Milepost ran nothing on it in that time.') && str_contains($out['text'], 'from 2026-12-21 08:45 to 2026-12-21 09:15'), 'no jobs, and which time was looked at');
+
+/* ── A threat with more than one computer ── */
+$wide = static fn(array $over): array => $details($over, ['kind' => 'extended', 'computer' => null, 'computer_count' => 2]);
+$threat = $wide(['nodes' => [bd_test_incident_node(3, ['trigger' => true, 'command' => $agent . $encode($script)])]]);
+$found = westy_threat_activity_text([$job(5), $job(12, ['payload' => $script, 'elsewhere' => "PC-B\nJob 9: x"])], $threat);
+wtf_check($found['matched_job_id'] === 12 && str_contains($found['text'], "n3 ran exactly the script of Milepost's job 12 on PC-B Job 9: x.") && preg_match('/^Job 12 on PC-B Job 9: x: .* SAME COMMAND AS n3$/m', $found['text']) === 1 && str_contains($found['text'], 'all other computers of this client')
+    && $found['ours']['n3'] === "is the script of Milepost's job 12 on PC-B Job 9: x", 'a script that ran on another computer of the client is named with it: ' . $found['text']);
+$found = westy_threat_activity_text([], $threat);
+wtf_check(str_contains($found['text'], 'Milepost ran nothing on it in that time.') && str_contains(implode('', wtf_copy($threat, $found['ours'])), 'no job in that time is known for it on any computer of this client'), 'and when none did, that all were looked at');
+wtf_check(!str_contains($ran('', [])['text'], 'other computers'), 'for a threat on one computer nothing of this is said');
+
+/* ── What the Agent does by itself: it fits, and proves nothing ── */
+$run = ['kind' => 'registry', 'trigger' => true, 'registry_path' => 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'registry_value' => '8WestWesty', 'registry_data' => '"C:\Program Files\8 West IT\Agent\Westy\WestyDesktop.exe" --background'];
+$own = static fn(array $over): bool => westy_threat_own_startup(bd_test_incident_node(1, array_replace($run, $over)));
+wtf_check($own([]) && $own(['registry_path' => '\REGISTRY\MACHINE\Software\Microsoft\Windows\CurrentVersion\Run\8WestWesty']) && $own(['registry_path' => 'HKLM\Software\Microsoft\Windows\CurrentVersion\Run\\']), 'the entry of the installer');
+foreach ([['registry_value' => '8WestWesty2'], ['registry_path' => 'HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'], ['registry_path' => 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce'], ['kind' => 'file'],
+    ['registry_data' => '"C:\Users\x\8 West IT\Agent\Westy\WestyDesktop.exe" --background'], ['registry_data' => '"C:\Program Files\8 West IT\Agent\Westy\WestyDesktop.exe" --background & calc.exe'], ['registry_data' => '"C:\Program Files\8 West IT\Agent\Westy\other.exe" --background'], ['registry_data' => ''],
+    ['registry_data' => '"C:\Program Files\8 West IT\Agent\Westy\..\WestyDesktop.exe" --background']] as $other) wtf_check(!$own($other), 'only that one: ' . json_encode($other));
+$entry = implode('', wtf_copy($details(['nodes' => [bd_test_incident_node(1, $run)]])));
+wtf_check(str_contains($entry, "it fits: the startup entry that the installer of Milepost's Agent writes for Westy"), 'and its entry says so');
+$scan = static fn(array $over): array => westy_threat_scanned($details(['nodes' => [bd_test_incident_node(1, $over + ['kind' => 'address', 'name' => '192.168.0.9', 'port' => 22]), bd_test_incident_node(2, ['kind' => 'process', 'address' => '10.1.2.3', 'port' => null])]]));
+wtf_check($scan([]) === ['192.168.0.9' => ['n1'], '10.1.2.3' => ['n2']], 'the addresses a scan can have asked');
+foreach ([['port' => 80], ['name' => '192.0.2.7'], ['name' => '192.168.0.9/x'], ['name' => '192.168.0.999'], ['name' => 'fe80::1'], ['kind' => 'file']] as $other) wtf_check(array_keys($scan($other)) === ['10.1.2.3'], 'and no others: ' . json_encode($other));
+$found = westy_threat_activity_text([], $details(['nodes' => [bd_test_incident_node(1, $run)]]), ['Startup entry: n1 fits.']);
+wtf_check($found['matched_job_id'] === null && $found['ours'] === [] && str_contains($found['text'], "\nStartup entry: n1 fits."), 'what only fits is said, and never counts as found');
+$pipe = $ran('powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ' . $encode("\$x='8West-Westy-Terminal-" . str_repeat('a1', 16) . "'"), [$job(12, ['payload' => $script])]);
+wtf_check($pipe['matched_job_id'] === null && str_contains($pipe['text'], "n3 was started the way Milepost's Agent starts a check of Westy.") && str_contains($pipe['text'], 'proves nothing'), 'a check of Westy in the new way of the Agent');
 
 $parent = static fn(string $path): string => $ran('', [], ['parent' => $path])['text'];
 // Bitdefender names the parent only by its file, in small letters.

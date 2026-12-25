@@ -698,7 +698,7 @@ foreach(['moved','here'] as $where){
     $resetS4();$p->exec('DELETE FROM westy_threat_diagnoses');$p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
     $sid=westy_diag_session_create($p,1,1,3,'Synthetic threat','ask');$session=westy_diag_session_get($p,1,$sid);
     $p->exec("INSERT INTO westy_threat_diagnoses(tenant_id,client_id,agent_id,user_id,incident_ref,open_key,state,session_id,created_at) VALUES(1,1,3,1,'inc_".str_repeat('0',32)."','1:x','working',$sid,UTC_TIMESTAMP())");
-    $body=westy_threat_check_script('startup');
+    $body=westy_threat_check_script('connections');
     $review=endpoint_terminal_alert_review($p,$session,$body,'Synthetic',[],$ordinary);
     $probe=westy_diag_probe_add($p,$sid,1,'Synthetic','Synthetic',$body,'read_only','pending',$review);
     westy_diag_session_set_open($p,1,$sid,'awaiting_approval');

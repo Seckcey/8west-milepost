@@ -216,7 +216,7 @@ function westy_threat_checks_link(array $row, string $words): string
 function westy_threat_render_facts(array $row, int $now): void
 {
     $by = (string)($row['user_name'] ?? '');
-    $checks = (int)($row['checks_done'] ?? 0);
+    $checks = westy_threat_checks_words($row);
     $mail = westy_threat_mail_words($row, $now);
     $link = westy_threat_checks_link($row, 'See the checks');
     ?>
@@ -224,10 +224,12 @@ function westy_threat_render_facts(array $row, int $now): void
       <div><dt>Computer</dt><dd><a href="agent.php?id=<?= (int)$row['agent_id'] ?>"><?= e((string)($row['agent_name'] ?? '') ?: 'Open the computer') ?></a></dd></div>
       <div><dt>Asked by</dt><dd><?= e($by !== '' ? $by : 'Someone who no longer has an account') ?>, <?= e(westy_threat_at($row['created_at'], $now)) ?></dd></div>
       <?php if (($row['finished_at'] ?? null) !== null): ?><div><dt>Ended</dt><dd><?= e(westy_threat_at($row['finished_at'], $now)) ?></dd></div><?php endif; ?>
-      <div><dt>Checks</dt><dd><?= $checks === 0 ? ($row['open'] ? 'None done yet' : 'None done') : $checks . ' done' ?><?= $link === '' ? '' : ' · ' . $link ?></dd></div>
+      <div><dt>Checks</dt><dd><?= $checks === '' ? ($row['open'] ? 'None done yet' : 'None done') : e($checks) ?><?= $link === '' ? '' : ' · ' . $link ?></dd></div>
       <?php if ($mail !== ''): ?><div><dt>Email</dt><dd><?= e($mail) ?></dd></div><?php endif; ?>
     </dl>
 <?php
+    $blocked = westy_threat_blocked_note($row);
+    if ($blocked !== '') echo '    <p class="alert alert-warning">', e($blocked), "</p>\n";
 }
 
 /** The question itself, or why it can't be asked now. */
@@ -283,7 +285,7 @@ function westy_threat_render_ended(array $row, int $now): void
     <p><?= westy_threat_verdict_tag($row) ?></p>
     <?php $careful = $said['verdict'] === 'harmless' || ($said['verdict'] === 'ours' && !westy_threat_matched($row)); ?>
     <p class="<?= $careful ? 'alert alert-warning' : 'bd-notice' ?>"><?= e(westy_threat_verdict_note($said['verdict'], westy_threat_matched($row))) ?></p>
-    <?php if ($said['verdict'] !== 'ours' && westy_threat_matched($row)): ?><p class="bd-notice">Milepost ran the same command on this computer.</p><?php endif; ?>
+    <?php if ($said['verdict'] !== 'ours' && westy_threat_matched($row)): ?><p class="bd-notice">Milepost itself ran the same command.</p><?php endif; ?>
     <?php foreach (['short' => 'In short', 'next' => 'Next step'] as $key => $heading): if (trim($said[$key]) === '') continue; ?>
     <h3><?= $heading ?></h3>
     <p class="bd-story"><?= westy_threat_text($said[$key]) ?></p>

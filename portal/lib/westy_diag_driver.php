@@ -42,9 +42,10 @@ function diag_threat_refuse(PDO $pdo,array $session,int $uid,array $turn,string 
         if($status!=='active')return;
         $p=westy_diag_probe_add($pdo,$sid,westy_diag_probe_count($pdo,$sid)+1,(string)$turn['hypothesis'],(string)$turn['explanation'],(string)$turn['probe_script'],$class,'pending',$review);
         if(!westy_diag_probe_decide($pdo,(int)$p['id'],$sid,'denied',$p['script_sha256']))throw new RuntimeException('Refused check could not be saved');
-        westy_diag_probe_store_result($pdo,(int)$p['id'],$by==='review'
-            ?'Refused by the independent review. It never ran. Ask for another check from the list, or finish.'
-            :'Refused by Milepost. It never ran. This investigation can only use the checks from the list.');
+        westy_diag_probe_store_result($pdo,(int)$p['id'],match($by){
+            'review'=>'Refused by the independent review. It never ran. Ask for another check from the list, or finish.',
+            'antivirus'=>'Refused by Milepost. It never ran. The antivirus on this computer already stopped this check or one like it, so asking again would only make another alarm.',
+            default=>'Refused by Milepost. It never ran. This investigation can only use the checks from the list.'});
         mp_audit_write($pdo,$tid,$uid,(int)$session['agent_id'],'assistant_diag_note','session='.$sid.' probe='.$p['id'].' refused by='.$by.' class='.$class.' sha256='.substr($p['script_sha256'],0,12),'',true);
     });
 }
@@ -597,9 +598,10 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         if (!in_array($class, ['read_only', 'mutating', 'unknown'], true)) $class = 'unknown';   // fail closed
         $seq   = $count + 1;
         // Decided here, before a reviewer or a person sees it. The gate, the reservation and the delivery decide it again.
-        if ($threat!==null && $retry===null && westy_threat_check_identity((string)$t['probe_script'])===null) {
-            diag_threat_refuse($pdo,$session,$uid,$t,$class,'server');
-            return null;
+        if ($threat!==null && $retry===null) {
+            $by=!westy_threat_check_allowed((string)$t['probe_script'])?'server'
+                :(westy_threat_check_blocked((string)$t['probe_script'],westy_diag_probes_for($pdo,$sid))?'antivirus':null);
+            if($by!==null){diag_threat_refuse($pdo,$session,$uid,$t,$class,$by);return null;}
         }
         // What is left was written by Milepost and only reads. The approval card must not call it a change.
         if($threat!==null&&$retry===null)$class='read_only';
