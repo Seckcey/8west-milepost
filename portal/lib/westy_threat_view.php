@@ -139,7 +139,7 @@ function westy_threat_doing(array $row): string
     return match (true) {
         ($row['session_status'] ?? '') === 'aborted' => 'Westy was stopped. Milepost is saving that.',
         $row['ended'] => 'Westy has finished. Milepost is saving the result.',
-        $started && !empty($row['pending']) => $row['mine'] ? 'Westy is waiting for your OK for its next check.'
+        $started && !empty($row['pending']) => $row['mine'] ? 'Westy needs your OK for its next check.'
             : 'Westy is waiting for ' . ((string)($row['user_name'] ?? '') ?: 'an administrator') . ' to allow its next check.',
         !$row['online'] => $name . ' is offline. Westy ' . ($started ? 'goes on' : 'starts') . ' when it is back online.',
         ($row['waiting_for'] ?? '') === 'busy' => 'Westy is waiting for other work to finish first.',
@@ -156,7 +156,7 @@ function westy_threat_stay(array $row): string
     if (!empty($row['pending'])) return '';
     if ($row['reviewed'] && ($row['asks'] ?? '') === '') return 'You can close this page.';
     return (!$row['reviewed'] ? 'This computer has an older Milepost Agent' : ($row['asks'] === 'person' ? 'The Westy permission is Ask first' : 'The Westy settings of this client are Ask first')) . ', so Westy waits for an OK before each check.'
-        . ($row['mine'] ? ' Come back to this page to give it.' : '');
+        . ($row['mine'] ? ' Keep this page open or come back to it to give your OK.' : '');
 }
 
 /** Where the email about an ended investigation is. '' when there is none to speak of. */
@@ -224,7 +224,7 @@ function westy_threat_render_facts(array $row, int $now): void
       <div><dt>Computer</dt><dd><a href="agent.php?id=<?= (int)$row['agent_id'] ?>"><?= e((string)($row['agent_name'] ?? '') ?: 'Open the computer') ?></a></dd></div>
       <div><dt>Asked by</dt><dd><?= e($by !== '' ? $by : 'Someone who no longer has an account') ?>, <?= e(westy_threat_at($row['created_at'], $now)) ?></dd></div>
       <?php if (($row['finished_at'] ?? null) !== null): ?><div><dt>Ended</dt><dd><?= e(westy_threat_at($row['finished_at'], $now)) ?></dd></div><?php endif; ?>
-      <div><dt>Checks</dt><dd><?= $checks === 0 ? 'None done' : $checks . ' done' ?><?= $link === '' ? '' : ' · ' . $link ?></dd></div>
+      <div><dt>Checks</dt><dd><?= $checks === 0 ? ($row['open'] ? 'None done yet' : 'None done') : $checks . ' done' ?><?= $link === '' ? '' : ' · ' . $link ?></dd></div>
       <?php if ($mail !== ''): ?><div><dt>Email</dt><dd><?= e($mail) ?></dd></div><?php endif; ?>
     </dl>
 <?php
@@ -249,6 +249,7 @@ function westy_threat_render_form(array $m): void
         return;
     }
     ?>
+    <?php if ($again): ?><h3>Ask again</h3><?php endif; ?>
     <form method="post" action="westy_threat.php" class="bd-company-form">
       <?= westy_threat_fields($m, 'start') ?>
       <?php if ($m['agent'] !== null): ?>
@@ -262,9 +263,9 @@ function westy_threat_render_form(array $m): void
       </select>
       <p class="bd-help" id="westy-threat-why"><?= e($m['why']) ?> Only computers that are online are listed.</p>
       <?php endif; ?>
-      <?php if ($m['asks'] !== ''): ?><p class="bd-help"><?= $m['asks'] === 'person' ? 'Your Westy permission is' : 'The Westy settings of this client are' ?> Ask first, so Westy waits for your OK before each check. Come back to this page to give it.</p>
-      <?php elseif (!$m['reviewed']): ?><p class="bd-help">This computer has an older Milepost Agent, so Westy waits for your OK before each check. Come back to this page to give it.</p><?php endif; ?>
-      <button id="westy-threat-start" class="<?= $again ? 'btn-ghost' : 'btn-primary' ?>" type="submit"><?= $again ? 'Ask again' : 'Ask Westy to investigate' ?></button>
+      <?php if ($m['asks'] !== ''): ?><p class="bd-help"><?= $m['asks'] === 'person' ? 'Your Westy permission is' : 'The Westy settings of this client are' ?> Ask first, so Westy waits for your OK before each check. Keep this page open or come back to it: a "Review and answer the check" link shows here each time Westy waits.</p>
+      <?php elseif (!$m['reviewed']): ?><p class="bd-help">This computer has an older Milepost Agent, so Westy waits for your OK before each check. Keep this page open or come back to it: a "Review and answer the check" link shows here each time Westy waits.</p><?php endif; ?>
+      <button id="westy-threat-start" class="<?= $again ? 'btn-ghost' : 'btn-primary' ?>" type="submit"><?= $again ? 'Ask Westy again' : 'Ask Westy to investigate' ?></button>
     </form>
 <?php
 }
@@ -280,8 +281,9 @@ function westy_threat_render_ended(array $row, int $now): void
     }
     ?>
     <p><?= westy_threat_verdict_tag($row) ?></p>
-    <?php if ($said['verdict'] === 'harmless' || ($said['verdict'] === 'ours' && !westy_threat_matched($row))): ?><p class="alert alert-warning"><?= e(westy_threat_verdict_note($said['verdict'], false)) ?></p>
-    <?php elseif (westy_threat_matched($row)): ?><p class="bd-notice">Milepost ran the same command on this computer.</p><?php endif; ?>
+    <?php $careful = $said['verdict'] === 'harmless' || ($said['verdict'] === 'ours' && !westy_threat_matched($row)); ?>
+    <p class="<?= $careful ? 'alert alert-warning' : 'bd-notice' ?>"><?= e(westy_threat_verdict_note($said['verdict'], westy_threat_matched($row))) ?></p>
+    <?php if ($said['verdict'] !== 'ours' && westy_threat_matched($row)): ?><p class="bd-notice">Milepost ran the same command on this computer.</p><?php endif; ?>
     <?php foreach (['short' => 'In short', 'next' => 'Next step'] as $key => $heading): if (trim($said[$key]) === '') continue; ?>
     <h3><?= $heading ?></h3>
     <p class="bd-story"><?= westy_threat_text($said[$key]) ?></p>
@@ -299,16 +301,16 @@ function westy_threat_render_inner(array $m): void
     $row = $m['row'];
     if ($row !== null && $row['open']) {
         ?>
-    <p data-westy-now<?= empty($row['pending']) ? '' : ' class="alert alert-warning"' ?>><strong><?= e(westy_threat_doing($row)) ?></strong> <?= empty($row['pending']) ? '' : westy_threat_checks_link($row, 'Review the check') ?></p>
-    <?php if (($row['session_status'] ?? '') !== 'aborted'): ?><p class="bd-help"><?= e(westy_threat_stay($row)) ?> Westy sends an email to the alert address when it is done, after 2 hours at the latest.</p><?php endif; ?>
+    <p data-westy-now<?= empty($row['pending']) ? '' : ' class="alert alert-warning"' ?>><strong><?= e(westy_threat_doing($row)) ?></strong> <?= empty($row['pending']) ? '' : westy_threat_checks_link($row, 'Review and answer the check') ?></p>
+    <?php if (($row['session_status'] ?? '') !== 'aborted'): ?><p class="bd-help"><?= e(westy_threat_stay($row)) ?> Westy emails the alert address when it is done. If it can't finish within 2 hours, it stops and says so.</p><?php endif; ?>
     <?php westy_threat_render_facts($row, $m['now']); ?>
     <?php if ($row['mine'] && !$row['ended']): ?><form method="post" action="westy_threat.php"><?= westy_threat_fields($m, 'stop') ?><input type="hidden" name="id" value="<?= (int)$row['id'] ?>"><button id="westy-threat-stop" class="btn-ghost" type="submit">Stop</button></form><?php endif; ?>
     <noscript><p><a href="<?= e(westy_threat_url($m['clientId'], $m['ref'])) ?>">Show how far it is</a></p></noscript>
 <?php
     } else {
         if ($row === null) {
-            echo '<p>Westy looks at the computer and says if this threat is real and what to do next. It changes nothing. It makes up to ', WESTY_THREAT_CHECKS_MAX,
-                ' checks, which takes a few minutes, and sends an email to the alert address when it is done.', $m['asks'] !== '' || !$m['reviewed'] || in_array(false, array_column($m['choices'], 'reviewed'), true) ? '' : ' You can close this page.', "</p>\n";
+            echo '<p>Westy looks at the computer and tells you if this threat looks like a real attack and what to do next. It only looks: it changes nothing. It runs up to ', WESTY_THREAT_CHECKS_MAX,
+                ' checks, which takes a few minutes, then emails the alert address.', $m['asks'] !== '' || !$m['reviewed'] || in_array(false, array_column($m['choices'], 'reviewed'), true) ? '' : ' You can close this page.', "</p>\n";
         } else {
             $mail = westy_threat_mail_words($row, $m['now']);
             // Heard, not seen: the tag or the reason below it says the same.
@@ -319,7 +321,9 @@ function westy_threat_render_inner(array $m): void
         westy_threat_render_form($m);
     }
     if ($m['older'] !== []) {
-        echo '<details class="bd-install-details" id="westy-threat-older"><summary>Earlier diagnoses (', count($m['older']), ')</summary><ul class="bd-found">';
+        // The newest one can say something else, so an attack is not hidden down here.
+        $attacks = count(array_filter($m['older'], static fn(array $old): bool => ($old['said']['verdict'] ?? '') === 'attack'));
+        echo '<details class="bd-install-details" id="westy-threat-older"><summary>Earlier diagnoses (', count($m['older']), ')', $attacks > 0 ? " · $attacks said: " . e(westy_threat_verdict_words('attack', false)) : '', '</summary><ul class="bd-found">';
         // An email leads to this page, also when somebody has asked again since. So each one can be read in full.
         foreach ($m['older'] as $old) {
             echo '<li><details id="westy-threat-older-', (int)$old['id'], '"><summary>',

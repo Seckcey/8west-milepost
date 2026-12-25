@@ -206,6 +206,13 @@
 #bd-exclusions details>form{margin-top:12px}
 /* Westy's diagnosis. What a model wrote keeps its lines and never widens the page. */
 #westy-threat .tag{white-space:normal}
+#westy-threat>p>.tag{font-size:14px;padding:4px 10px}
+#westy-threat [data-westy-now].alert a{display:inline-block;padding:6px 0;font-weight:650}
+#westy-threat .bd-install-details>summary{display:list-item;cursor:pointer}
+#westy-threat-older li>details[open]{border-left:3px solid var(--line);padding-left:14px}
+#westy-threat-older li>details>summary{cursor:pointer}
+#westy-threat-older li>details>p{margin:10px 0 0}
+#westy-threat-older h3{font-size:14px;margin:18px 0 4px}
 #westy-threat>:is(p,dl):not(.sr-only){margin:14px 0 0}
 #westy-threat>.bd-facts{margin:16px 0}
 #westy-threat form{margin-top:16px}

@@ -120,8 +120,8 @@ function westy_threat_mail(array $row, array $parsed, string $client, string $co
     if (($row['incident_number'] ?? null) !== null) $lines[] = 'Incident: ' . (int)$row['incident_number'];
     $severity = preg_replace('/[^A-Za-z ]/', '', (string)($row['severity'] ?? ''));
     if ($severity !== '') $lines[] = 'Severity: ' . ucfirst($severity);
-    $lines[] = 'Next step: ' . ($done ? westy_threat_verdict_note($parsed['verdict'], $matched) : 'Open the threat to see what is known, or to ask Westy again.');
-    $lines[] = "\n" . ($done ? 'Westy only looked and changed nothing. His report:' : 'The threat:');
+    $lines[] = 'What to do: ' . ($done ? westy_threat_verdict_note($parsed['verdict'], $matched) : 'Open the threat to see what is known, or to ask Westy again.');
+    $lines[] = "\n" . ($done ? 'Westy only looked and changed nothing. Read the full report here:' : 'The threat:');
     $lines[] = rtrim($baseUrl, '/') . '/bitdefender_threat.php?' . http_build_query(['client_id' => (int)$row['client_id'], 'incident' => (string)$row['incident_ref']]);
     return ["Threat on $computer: $result", implode("\n", $lines) . "\n"];
 }

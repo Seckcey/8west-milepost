@@ -86,7 +86,7 @@ try {
   await t.turn();
   await t.card.getByText('check 3 of at most 8').waitFor();
   await t.turn();
-  assert.equal(await t.card.getByRole('link', { name: 'Review the check' }).getAttribute('href'), 'westy_diag.php?session=77');
+  assert.equal(await t.card.getByRole('link', { name: 'Review and answer the check' }).getAttribute('href'), 'westy_diag.php?session=77');
   await t.turn();
   await t.card.getByText('Milepost is about to send it.', { exact: true }).waitFor();
   assert.match(await t.said.textContent(), /^Westy is done: .+ Email: Milepost is about to send it\.$/);
