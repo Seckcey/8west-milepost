@@ -150,6 +150,10 @@ $staged = $threat([['One', $path]]);
 $staged['nodes'][0] = ['name' => BD_TEST_AGENT, 'path' => 'C:\Staging\EightWestAgent.exe'] + $staged['nodes'][0];
 $same([['One'], 'elsewhere'], $told($staged), 'two whole paths that differ are two programs, also without a link');
 $same([['One'], 'unsure'], $told($with_nodes($one, $agent(), ['id' => 'n201', 'path' => ''] + $agent())), 'our Agent is listed, and one more of that name without its folder');
+foreach (['C:\Users\Public\…' => 'elsewhere', 'C:\Program Files\8 West IT\Agent\old\…' => 'elsewhere', 'C:\Program Files\8 We…' => 'unsure', 'C:\…' => 'unsure', '…' => 'unsure', strtr($path, '\\', '/') => 'sure'] as $said => $answer) {
+    $same([$answer === 'elsewhere' ? [] : ['One'], $answer], $told($with_nodes($one, $agent(['path' => $said])) + ['cut' => ['text']]), "a path tells as much as is left of it: $said");
+}
+$same([['One'], 'sure'], $told($threat([['One', strtr($path, '\\', '/')]])), 'slashes of the other kind are the same path');
 $raised = ['detections' => [], 'cut' => []] + $threat([['One', $path]]);
 $raised['nodes'][0]['trigger'] = true;
 $same([[], true], [mp_bd_exclusion_alerts($raised), str_contains(mp_bd_exclusion_none($raised), "can't tell")], 'an answer without any detection does not say what was found on a program');
@@ -210,9 +214,9 @@ $nothing([], 'and Bitdefender was not asked');
 $same([200, true, ['GET incident 1']], [$status, str_starts_with($headers['cache-control'] ?? '', 'no-store'), $state()['asked']], 'the page reads the threat');
 $has($html, ['<strong>Sample.Script</strong>', 'name="clients[]" value="1" checked>', 'name="clients[]" value="3">', 'name="clients[]" value="6">', 'Birch &lt;img src=x&gt;', 'action="' . e($url) . '"'],
     ['<img src=x', 'Zeta', 'Cedar', 'Elm'], 'the alert, this client ticked, the others not');
-$has($html, ['Bitdefender gives only the name EightWestAgent.exe here, not its folder.', 'for every client you choose'], [], 'our Agent is not listed: said before anything is excluded');
+$has($html, ['the folder of every program named EightWestAgent.exe here.', 'for every client you choose'], [], 'our Agent is not listed: said before anything is excluded');
 $set($with_nodes($threat([['Sample.Script', BD_TEST_AGENT]]), $agent()));
-$has($send(1, $url)[1], ['<strong>Sample.Script</strong>'], ['not its folder', 'from another folder'], 'it is listed: nothing to add');
+$has($send(1, $url)[1], ['<strong>Sample.Script</strong>'], ['the folder of every program', 'from another folder'], 'it is listed: nothing to add');
 $set($mixed);
 $has($send(1, $url)[1], ['<strong>By.Path</strong>', 'from another folder', 'Exclude this alert</button>'], ['By.Name'], 'one alert is offered, and another program of that name is still told');
 $set($with_nodes($threat([['Sample.Script', BD_TEST_AGENT]]), $stranger));
@@ -399,9 +403,9 @@ $same([], $open(), 'nor a settled one');
 $page = "bitdefender_threat.php?client_id=1&incident=$ref";
 $link = 'href="' . e($url) . '"';
 $set();
-$has($send(1, "$page&fragment=1")[1], [$link, 'own Agent may have set off an alert here.', 'not its folder.'], ['did not start'], 'an administrator can exclude our Agent\'s alert');
+$has($send(1, "$page&fragment=1")[1], [$link, 'own Agent may have set off an alert here.', 'the folder of every program'], ['did not start'], 'an administrator can exclude our Agent\'s alert');
 $set($with_nodes($threat([['Sample.Script', BD_TEST_AGENT]]), $agent()));
-$has($send(1, "$page&fragment=1")[1], [$link, 'own Agent set off an alert here.'], ['not its folder', 'may have'], 'and it is listed');
+$has($send(1, "$page&fragment=1")[1], [$link, 'own Agent set off an alert here.'], ['the folder of every program', 'may have'], 'and it is listed');
 $set($mixed);
 $has($send(1, "$page&fragment=1")[1], [$link, 'from another folder'], ['may have'], 'another program of that name is told beside the alert that can be excluded');
 $set();

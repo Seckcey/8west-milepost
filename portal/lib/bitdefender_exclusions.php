@@ -14,7 +14,7 @@ const MP_BD_EXCLUSION_CLIENTS = 100;
 
 /** Said beside whatever is offered: a name alone is no proof, and anyone can give a program this one. */
 const MP_BD_EXCLUSION_ELSEWHERE = "A program named EightWestAgent.exe, like Milepost's own Agent, runs here from another folder. Treat this threat as a real one.";
-const MP_BD_EXCLUSION_UNSURE = "Bitdefender gives only the name EightWestAgent.exe here, not its folder. It may be another program with that name. If it is, treat this threat as a real one: an exclusion would not stop that program's alerts, but it would hide this alert whenever Milepost's own Agent sets it off, for every client you choose.";
+const MP_BD_EXCLUSION_UNSURE = "Bitdefender doesn't give the folder of every program named EightWestAgent.exe here. One may be another program with that name. If so, treat this threat as a real one: an exclusion would not stop that program's alerts, but it would hide this alert whenever Milepost's own Agent sets it off, for every client you choose.";
 
 /** Whether this name or path is of a program with our Agent's file name. */
 function mp_bd_exclusion_named(string $program): bool
@@ -22,11 +22,21 @@ function mp_bd_exclusion_named(string $program): bool
     return preg_match('~(?:^|[\\\\/])' . preg_quote(MP_BD_AGENT_FILE, '~') . '$~iD', $program) === 1;
 }
 
-/** Whether two programs are known by their whole paths, and these are different ones. */
+/** Whether two paths can't be of the same program. A path that is cut short ("…") tells only as much as is left of it. */
 function mp_bd_exclusion_differ(string $one, string $other): bool
 {
-    foreach ([$one, $other] as $path) if (preg_match('~[\\\\/]~', $path) !== 1 || str_ends_with($path, '…')) return false;
-    return strcasecmp($one, $other) !== 0;
+    [$one, $other] = [strtolower(strtr($one, '/', '\\')), strtolower(strtr($other, '/', '\\'))];
+    if (!str_contains($one, '\\') || !str_contains($other, '\\')) return false;
+    $start = static fn(string $path): ?string => str_ends_with($path, '…') ? substr($path, 0, -strlen('…')) : null;
+    [$cut, $otherCut] = [$start($one), $start($other)];
+    if ($cut === null && $otherCut === null) return $one !== $other;
+    return !($cut !== null && str_starts_with($otherCut ?? $other, $cut)) && !($otherCut !== null && str_starts_with($cut ?? $one, $otherCut));
+}
+
+/** Whether this is our Agent's whole path. */
+function mp_bd_exclusion_whole(string $path): bool
+{
+    return strcasecmp(strtr($path, '/', '\\'), MP_BD_AGENT_PATH) === 0;
 }
 
 /**
@@ -41,7 +51,7 @@ function mp_bd_exclusion_agents(array $details): array
         // The entry of the parent itself may be missing. Its name alone is nothing new.
         if (mp_bd_exclusion_named($node['parent']) && strcasecmp($node['parent'], MP_BD_AGENT_FILE) !== 0) $programs[] = $node['parent'];
         foreach ($programs as $path) {
-            $out[strcasecmp($path, MP_BD_AGENT_PATH) === 0 ? 'here' : (mp_bd_exclusion_differ($path, MP_BD_AGENT_PATH) ? 'elsewhere' : 'unknown')] = true;
+            $out[mp_bd_exclusion_whole($path) ? 'here' : (mp_bd_exclusion_differ($path, MP_BD_AGENT_PATH) ? 'elsewhere' : 'unknown')] = true;
         }
     }
     return $out;
@@ -80,7 +90,7 @@ function mp_bd_exclusion_parent(array $node, array $details): string
         }
         if (!$started) return 'unknown';
     }
-    if (strcasecmp($node['parent'], MP_BD_AGENT_PATH) === 0) return 'path';
+    if (mp_bd_exclusion_whole($node['parent'])) return 'path';
     return strcasecmp($node['parent'], MP_BD_AGENT_FILE) === 0 ? 'name' : 'other';
 }
 
