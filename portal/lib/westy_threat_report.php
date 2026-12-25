@@ -65,7 +65,7 @@ function westy_threat_verdict_words(string $verdict, bool $matched): string
         'attack' => 'Looks like a real attack',
         'suspicious' => 'Needs a closer look',
         'harmless' => 'Westy thinks it is harmless',
-        'ours' => $matched ? "Set off by Milepost's own work" : "May be Milepost's own work, needs a closer look",
+        'ours' => $matched ? "Set off by Milepost's own work" : "Needs a closer look: may be Milepost's own work",
         default => "Westy can't tell",
     };
 }
@@ -77,8 +77,8 @@ function westy_threat_verdict_note(string $verdict, bool $matched): string
         'attack' => 'Read the report now and act on it.',
         'suspicious' => 'Read the report and look at the computer before you close the threat.',
         'harmless' => 'Nothing proves this for certain. Read why Westy thinks so before you close the threat.',
-        'ours' => $matched ? 'Milepost itself ran the same command. Read the report, then close the threat in GravityZone.'
-            : "Milepost can't confirm this for everything in the threat. Check it before you close the threat.",
+        'ours' => $matched ? 'Milepost itself ran the command that Bitdefender flagged. Read the report, then close the threat in GravityZone.'
+            : "Milepost can't confirm that its own work set this off. Read the report and look at the computer before you close the threat.",
         default => 'Read what Westy found and look at the computer yourself.',
     };
 }
@@ -87,20 +87,21 @@ function westy_threat_verdict_note(string $verdict, bool $matched): string
 function westy_threat_checks_words(array $row): string
 {
     $words = [];
-    foreach (['checks_done' => 'done', 'checks_blocked' => 'blocked by the antivirus', 'checks_maybe' => 'maybe blocked by the antivirus'] as $key => $what) if ((int)($row[$key] ?? 0) > 0) $words[] = (int)$row[$key] . " $what";
+    foreach (['checks_done' => 'done', 'checks_blocked' => 'blocked by the antivirus', 'checks_maybe' => 'maybe blocked' . ((int)($row['checks_blocked'] ?? 0) > 0 ? '' : ' by the antivirus')] as $key => $what) if ((int)($row[$key] ?? 0) > 0) $words[] = (int)$row[$key] . " $what";
     return implode(', ', $words);
 }
 
-/** What blocked checks mean for the person who reads the result. '' when there was none. */
-function westy_threat_blocked_note(array $row): string
+/** What blocked checks mean for the person who reads the result. $working: Westy still works on it. '' when there was none. */
+function westy_threat_blocked_note(array $row, bool $working = false): string
 {
     $sure = (int)($row['checks_blocked'] ?? 0);
     $count = $sure + (int)($row['checks_maybe'] ?? 0);
     if ($count === 0) return '';
     $some = static fn(int $n): string => $n === 1 ? "one of Westy's checks" : "$n of Westy's checks";
     $what = $sure === 0 ? 'may have blocked ' . $some($count) : 'blocked ' . $some($sure) . ($count > $sure ? ' and may have blocked ' . ($count - $sure) . ' more' : '');
-    return "The antivirus on the computer $what, so what "
-        . ($count === 1 ? 'it' : 'they') . ' would have shown is not known. Bitdefender may list ' . ($count === 1 ? 'it' : 'them') . ' as a new threat.';
+    if ($working) return "The antivirus on the computer $what. Westy goes on with the others. If Bitdefender shows a new threat on this computer now, it may be " . ($count === 1 ? 'that blocked check.' : 'one of those blocked checks.');
+    return "The antivirus on the computer $what. What " . ($count === 1 ? 'it' : 'they') . ' would have shown is not known. If Bitdefender shows a new threat on this computer from the same time, it may be '
+        . ($count === 1 ? "Westy's blocked check." : "one of Westy's blocked checks.");
 }
 
 /** The three counts of a session's checks, for a query on westy_diag_probes p. @return array{sql:string,params:list<string>} */
@@ -155,10 +156,10 @@ function westy_threat_mail(array $row, array $parsed, string $client, string $co
     $severity = preg_replace('/[^A-Za-z ]/', '', (string)($row['severity'] ?? ''));
     if ($severity !== '') $lines[] = 'Severity: ' . ucfirst($severity);
     $lines[] = 'What to do: ' . ($done ? westy_threat_verdict_note($parsed['verdict'], $matched) : 'Open the threat to see what is known, or to ask Westy again.');
+    $blocked = westy_threat_blocked_note($row);
+    if ($blocked !== '') $lines[] = "\nKeep in mind: $blocked\n";
     $checks = westy_threat_checks_words($row);
     if ($checks !== '') $lines[] = "Checks: $checks";
-    $blocked = westy_threat_blocked_note($row);
-    if ($blocked !== '') $lines[] = $blocked;
     $lines[] = "\n" . ($done ? 'Westy only looked and changed nothing. Read the full report here:' : 'The threat:');
     $lines[] = rtrim($baseUrl, '/') . '/bitdefender_threat.php?' . http_build_query(['client_id' => (int)$row['client_id'], 'incident' => (string)$row['incident_ref']]);
     return ["Threat on $computer: $result", implode("\n", $lines) . "\n"];

@@ -47,6 +47,8 @@ if (($argv[1] ?? '') === '--html') {
         'donePending' => $draw([$done('ours', ['mail_state' => 'pending']), $done('attack', ['id' => 40])], null, ['incident' => $unnamed]),
         'done' => $draw([$done('ours'), $done('attack', ['id' => 40])], null, ['incident' => $unnamed]),
         'doneGreen' => $draw([$done('ours', ['matched_job_id' => 9])], $pc(5)),
+        'checkBlocked' => $draw([$working(['checks_done' => 1, 'checks_blocked' => 1])], $pc(5)),
+        'blocked' => $draw([$done('unclear', ['checks_done' => 4, 'checks_blocked' => 2, 'checks_maybe' => 1])], $pc(5)),
         'long' => $draw([$done('attack', ['agent_name' => $long, 'user_name' => $long, 'report' => $report('attack', $long, $long, "$long\n$hostile")]), $done('harmless', ['id' => 39, 'report' => $report('harmless', $long)])], $pc(5)),
     ], JSON_THROW_ON_ERROR);
     exit;
@@ -110,10 +112,10 @@ foreach (['attack' => 'tag-sev-critical', 'suspicious' => 'tag-sev-warning', 'ha
 }
 $html = $draw([$done('ours')], $pc(5));
 wt_check(str_contains($html, 'A script of your own ran.') && str_contains($html, 'Close it in GravityZone.') && str_contains($html, "First line.\n  Second line.") && str_contains($html, '<details class="bd-install-details" id="westy-threat-report-41"><summary>'), 'in short, the next step and the rest folded');
-wt_check(str_contains($html, 'Milepost can&#039;t confirm this for everything in the threat. Check it before you close the threat.') && !str_contains($html, 'tag-st-resolved'), 'Westy says it was Milepost and Milepost found nothing: a warning');
+wt_check(str_contains($html, 'Milepost can&#039;t confirm that its own work set this off. Read the report and look at the computer before you close the threat.') && !str_contains($html, 'tag-st-resolved'), 'Westy says it was Milepost and Milepost found nothing: a warning');
 $html = $draw([$done('ours', ['matched_job_id' => 9])], $pc(5));
-wt_check(str_contains($html, 'Milepost itself ran the same command.') && !str_contains($html, 'confirm this') && str_contains($html, 'tag-st-resolved'), 'and when it did find it');
-wt_check(str_contains($draw([$done('attack', ['matched_job_id' => 9])], $pc(5)), 'Milepost itself ran the same command.') && !str_contains($draw([$done('harmless')], $pc(5)), 'confirm this'), 'a match is said with every verdict');
+wt_check(str_contains($html, 'Milepost itself ran the command that Bitdefender flagged.') && !str_contains($html, 't confirm that') && str_contains($html, 'tag-st-resolved'), 'and when it did find it');
+wt_check(str_contains($draw([$done('attack', ['matched_job_id' => 9])], $pc(5)), 'Milepost itself ran the command that Bitdefender flagged.') && !str_contains($draw([$done('harmless')], $pc(5)), 't confirm that'), 'a match is said with every verdict');
 wt_check(str_contains($html = $draw([$done('harmless')], $pc(5)), '<p class="alert alert-warning">Nothing proves this for certain.') && str_contains($html, 'Westy is done: Westy thinks it is harmless. Nothing proves this'), 'harmless is an opinion, seen and heard');
 foreach (['attack', 'suspicious', 'unclear'] as $verdict) wt_check(str_contains($draw([$done($verdict)], $pc(5)), '<p class="bd-notice">' . e(westy_threat_verdict_note($verdict, false)) . '</p>'), "what to do about it stands on the card: $verdict");
 wt_check(str_contains($draw([$done('ours'), $done('attack', ['id' => 40]), $done('harmless', ['id' => 39])], $pc(5)), '<summary>Earlier diagnoses (2) · 1 said: Looks like a real attack</summary>'), 'an earlier attack is not hidden');
@@ -121,6 +123,9 @@ wt_check(str_contains($draw([$working()], $pc(5)), '<dd>None done yet') && str_c
 $blocked = $draw([$done('unclear', ['checks_done' => 4, 'checks_blocked' => 3])], $pc(5));
 wt_check(str_contains($blocked, '<dd>4 done, 3 blocked by the antivirus') && str_contains($blocked, '<p class="alert alert-warning">The antivirus on the computer blocked 3 of Westy&#039;s checks') && !str_contains($draw([$done('unclear')], $pc(5)), 'antivirus'), 'a blocked check is not a done one, and the card says what that means');
 wt_check(str_contains($draw([$working(['checks_blocked' => 1])], $pc(5)), '<dd>1 blocked by the antivirus'), 'also while Westy still works');
+wt_check(strpos($blocked, 'The antivirus on the computer') < strpos($blocked, '<h3>In short') && substr_count($blocked, 'The antivirus on the computer') === 1 && str_contains($blocked, 'antivirus<br><a href'), 'said once, before anybody reads the next step');
+wt_check(str_contains($going = $draw([$working(['checks_blocked' => 1])], $pc(5)), 'Westy goes on with the others.') && !str_contains($going, 'is not known') && substr_count($going, 'The antivirus on the computer') === 1, 'what a block means while Westy works');
+wt_check(str_contains($draw([$done('unclear', ['state' => 'failed', 'reason' => 'timeout', 'report' => null, 'checks_blocked' => 1])], $pc(5)), 'The antivirus on the computer blocked one of'), 'and when he did not finish');
 wt_check(str_contains($html, 'Westy can be wrong. The threat stays open in GravityZone until someone closes it there.'), 'who closes the threat');
 wt_check(str_contains($html, '<dd>Pat, 14:20 UTC</dd>') && str_contains($html, '<dd>5 done · <a href="westy_diag.php?session=77">See the checks</a></dd>') && str_contains($html, 'href="agent.php?id=5">PC-5</a>'), 'who asked, how much was checked, and where');
 wt_check(str_contains($html, '>Ask Westy again</button>') && !str_contains($html, 'data-westy-poll') && !str_contains($html, 'value="stop"'), 'it can be asked again, and nothing moves any more');

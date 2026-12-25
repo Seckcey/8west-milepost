@@ -311,7 +311,7 @@ check([(int)$shownRow['checks_done'], (int)$shownRow['checks_blocked'], (int)$sh
 $mails = [];
 $say(['done' => true, 'report' => "Verdict: unclear\nIn short: Synthetic.\nNext step: Look."]);
 $tick();
-check(count($mails) === 1 && str_contains($mails[0][2], 'Checks: 1 done, 1 blocked by the antivirus, 1 maybe blocked by the antivirus') && str_contains($mails[0][2], "blocked one of Westy's checks and may have blocked 1 more, so what they"), 'and the email says it too');
+check(count($mails) === 1 && str_contains($mails[0][2], 'Checks: 1 done, 1 blocked by the antivirus, 1 maybe blocked') && str_contains($mails[0][2], "blocked one of Westy's checks and may have blocked 1 more. What they"), 'and the email says it too');
 
 /* ---- Milepost's own work: on the chosen computer, and for a wide threat on all of this client and of no other. ---------- */
 $reset();
