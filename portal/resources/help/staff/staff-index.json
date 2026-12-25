@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.10",
+  "version": "0.5.11",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -1828,7 +1828,8 @@
         "not installed",
         "duplicate package",
         "offline",
-        "Windows server"
+        "Windows server",
+        "set up Bitdefender"
       ],
       "ui_labels": [
         "Protection",
@@ -1861,8 +1862,8 @@
       "order": 231,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-23",
-        "commit": "e8aac235a1e951e7d66b15eb0c697c7d79599964"
+        "date": "2026-12-24",
+        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
       },
       "body": {
         "format": "blocks",
@@ -1984,7 +1985,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Every step, label and message checked against the Milepost code at e8aac235: one install panel, up to ten computers, computer card, same-computer question, refusals."
+        "verdict": "One new search word, body unchanged. What changed in the install pages since e8aac235 and every message quoted here checked against the Milepost code at 6e8a6754. Tried in Milepost's help search."
       }
     },
     {
@@ -2468,7 +2469,7 @@
         "technician",
         "msp_admin"
       ],
-      "title": "Stop Bitdefender from reporting an alert our own Agent set off",
+      "title": "Exclude a Bitdefender alert that our own Agent caused",
       "summary": "Confirm a false alarm from Milepost's Agent, exclude that exact alert for chosen clients, understand the risk, and remove an exclusion later.",
       "keywords": [
         "exclude",
@@ -2481,7 +2482,8 @@
         "GravityZone",
         "rule",
         "remove",
-        "scripts"
+        "scripts",
+        "stop reporting"
       ],
       "ui_labels": [
         "Protection",
@@ -2576,7 +2578,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Every step, label, role and warning checked against the Milepost code at 6e8a6754: how our Agent is recognized, what a rule covers, the list, removing, what is not confirmed."
+        "verdict": "New title only, body unchanged. Every step, label, role and warning was checked against the Milepost code at 6e8a6754. Tried in Milepost's help search with a technician's and an admin's questions."
       }
     },
     {
