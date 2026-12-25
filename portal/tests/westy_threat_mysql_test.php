@@ -50,7 +50,7 @@ $leaks = static function () use ($p, $schema, $log): array {
         if ([$t, $c] === ['westy_threat_diagnoses', 'threat']) continue;
         if ((int)$p->query("SELECT COUNT(*) FROM `$t` WHERE `$c` LIKE '%" . THREAT_MARK . "%'")->fetchColumn() > 0) $found[] = "$t.$c";
     }
-    if (str_contains((string)@file_get_contents($log), THREAT_MARK)) $found[] = 'error_log';
+    foreach (preg_split('/\R/', (string)@file_get_contents($log)) as $line) if (str_contains($line, THREAT_MARK)) $found[] = "error_log: $line";
     return $found;
 };
 $closedClean = static fn(): bool => (int)$p->query("SELECT COUNT(*) FROM westy_threat_diagnoses WHERE state NOT IN ('waiting','working') AND (threat IS NOT NULL OR late IS NOT NULL OR open_key IS NOT NULL OR finished_at IS NULL)")->fetchColumn() === 0;
