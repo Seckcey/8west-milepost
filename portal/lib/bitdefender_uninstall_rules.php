@@ -21,21 +21,22 @@ require_once __DIR__ . '/customer_benefit_protection.php';
  * @param array<string,mixed> $agent the computer; its id counts, everything else is read again
  * @param array<string,mixed> $raw   the security_gateway configuration
  * @param ?string             $ref   its record at Bitdefender now, besides those Milepost has written down for it
- * @return array{ok:bool,reason:string,place:bool,replacement:?array{agent_id:int,name:string,state:string},doubts:list<array{name:string,paid:bool}>}
+ * @return array{ok:bool,reason:string,place:bool,replacement:?array{agent_id:int,name:string,state:string},doubts:list<array{agent_id:int,name:string,paid:bool}>}
  */
 function mp_bd_uninstall_check(PDO $pdo, array $agent, array $raw, ?string $ref = null): array
 {
     $id = (int)($agent['id'] ?? 0);
-    $earlier = [];
-    $answer = static function (string $reason, bool $place = false, ?array $replacement = null) use ($pdo, $id, &$earlier): array {
-        return ['ok' => $reason === 'ok', 'reason' => $reason, 'place' => $place, 'replacement' => $replacement, 'doubts' => $reason === 'ok' ? mp_bd_uninstall_doubts($pdo, [$id, ...$earlier]) : []];
+    [$earlier, $client] = [[], 0];
+    $answer = static function (string $reason, bool $place = false, ?array $replacement = null) use ($pdo, $id, &$client, &$earlier): array {
+        return ['ok' => $reason === 'ok', 'reason' => $reason, 'place' => $place, 'replacement' => $replacement, 'doubts' => $reason === 'ok' ? mp_bd_uninstall_doubts($pdo, $client, [$id, ...$earlier]) : []];
     };
-    $read = $pdo->prepare('SELECT os_name FROM agents WHERE id = :agent AND tenant_id = :tenant AND is_archived = 0');
+    $read = $pdo->prepare('SELECT os_name, client_id FROM agents WHERE id = :agent AND tenant_id = :tenant AND is_archived = 0');
     $read->execute(['agent' => $id, 'tenant' => tenant_require()]);
     $computer = $read->fetch(PDO::FETCH_ASSOC);
     // Without a computer nothing is found that speaks against it. That must never read as permission.
     if (!is_array($computer)) throw new RuntimeException('Computer unavailable');
 
+    $client = (int)$computer['client_id'];
     $os = (string)$computer['os_name'];
     if (mp_os_name_is_server($os)) return $answer('server');
     if (!mp_os_name_is_workstation($os)) return $answer('edition_unknown');
@@ -124,27 +125,33 @@ function mp_bd_uninstall_earlier(PDO $pdo, int $agentId, ?string $ref): array
 }
 
 /**
- * Computers with a paid order or an included place whose record staff called an old one of this computer. That can be an earlier
- * enrollment of it, or another computer that only had the same name. Milepost can't tell, so it is no refusal: a person has to know.
+ * Computers of this client whose record staff called an old one of this computer, and that have a paid order or an included place, by
+ * themselves or by an enrollment before. Each can be this computer, or another one that only had the same name. Milepost can't tell, so
+ * it is no refusal: a person has to know. A computer that belongs to another client by now is not named here.
  *
  * @param list<int> $agents this computer and its other enrollments
- * @return list<array{name:string,paid:bool}>
+ * @return list<array{agent_id:int,name:string,paid:bool}>
  */
-function mp_bd_uninstall_doubts(PDO $pdo, array $agents): array
+function mp_bd_uninstall_doubts(PDO $pdo, int $client, array $agents): array
 {
-    if (!mp_bd_uninstall_table($pdo, 'bitdefender_match_decisions')) return [];
-    // An answer that was given while the computer was another client's says nothing here.
-    $refs = tenant_query($pdo, "SELECT m.endpoint_ref FROM bitdefender_match_decisions m JOIN agents a ON a.id = m.agent_id AND a.tenant_id = m.tenant_id AND a.client_id = m.client_id
-        WHERE m.tenant_id = ? AND m.decision = 'old_record' AND m.agent_id IN (" . implode(',', array_fill(0, count($agents), '?')) . ')', [tenant_require(), ...$agents])->fetchAll(PDO::FETCH_COLUMN);
-    $doubts = [];
-    foreach (array_diff(array_unique(mp_bd_uninstall_computers($pdo, $refs)), $agents) as $other) {
-        $paid = mp_bd_uninstall_paid($pdo, $other);
-        $places = mp_bd_uninstall_places($pdo, $other);
-        if (!$paid && $places['held'] === null && !$places['unclear'] && !$places['target']) continue;
-        $read = $pdo->prepare('SELECT hostname, display_name FROM agents WHERE id = ? AND tenant_id = ?');
-        $read->execute([$other, tenant_require()]);
-        $row = $read->fetch(PDO::FETCH_ASSOC) ?: [];
-        $doubts[] = ['name' => (string)(($row['display_name'] ?? '') ?: ($row['hostname'] ?? '')), 'paid' => $paid];
+    $answers = bd_match_decision_rows($pdo, true);
+    $refs = [];
+    foreach ($answers as $row) if (in_array($row['agent_id'], $agents, true) && bd_match_called_old($answers, $row['agent_id'], $row['endpoint_ref'])) $refs[] = $row['endpoint_ref'];
+    [$seen, $doubts] = [$agents, []];
+    foreach (mp_bd_uninstall_computers($pdo, array_values(array_unique($refs))) as $other) {
+        if (in_array($other, $seen, true)) continue;
+        $group = [$other, ...mp_bd_uninstall_earlier($pdo, $other, null)];
+        $seen = [...$seen, ...$group];
+        $read = $pdo->prepare('SELECT id, hostname, display_name FROM agents WHERE tenant_id = ? AND client_id = ? AND id IN (' . implode(',', array_fill(0, count($group), '?')) . ') ORDER BY id = ? DESC, id DESC');
+        $read->execute([tenant_require(), $client, ...$group, $other]);
+        $computers = $read->fetchAll(PDO::FETCH_ASSOC);
+        $paid = $place = false;
+        foreach ($computers as $computer) {
+            $found = mp_bd_uninstall_places($pdo, (int)$computer['id']);
+            $paid = $paid || mp_bd_uninstall_paid($pdo, (int)$computer['id']);
+            $place = $place || $found['held'] !== null || $found['unclear'] || $found['target'];
+        }
+        if ($paid || $place) $doubts[] = ['agent_id' => (int)$computers[0]['id'], 'name' => (string)($computers[0]['display_name'] ?: $computers[0]['hostname']), 'paid' => $paid];
     }
     return $doubts;
 }

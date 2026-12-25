@@ -43,7 +43,7 @@ $draw = static function (array $set = [], array $have = []) use ($known, $ref, $
     return trim((string)ob_get_clean());
 };
 $file = ['id' => 3, 'state' => 'ready', 'requester_id' => 1, 'file_name' => 'ST_PC-10_2026-12-24.zip', 'file_bytes' => 48234567, 'created_at' => gmdate('Y-m-d H:i:s', $now - 600), 'expires_at' => gmdate('Y-m-d H:i:s', $now + 80000)];
-$modules = array_fill_keys(MP_BD_CONTROL_MODULES, 'enabled');
+$modules = bd_test_module_states();
 $removed = ['uninstall' => $action('uninstall', $over), 'removal' => $work('removal', 'removed', ['ended_at' => '2026-12-24 10:05:00'])];
 echo json_encode([
     'asking' => $draw(['asking' => true]),

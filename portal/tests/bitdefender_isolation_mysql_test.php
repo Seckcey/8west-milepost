@@ -105,6 +105,34 @@ $same($ep(1), $record()['ref'], 'whichever comes first in the list');
 $list([1 => 500, 2 => 500]);
 $same(null, $record()['ref'], 'seen at the same moment: neither');
 $has($record()['why'], ['more than one record'], [], 'and why');
+/* Bitdefender was installed again by hand: the old record and the new one x staff's answer about the old one x the list x its order. */
+$says = $pdo->prepare('UPDATE bitdefender_match_decisions SET decision=? WHERE endpoint_ref=?');
+foreach ([   // old and new: [online, seen how many seconds ago or null], and which one the computer has now
+    'the new one online, without a time' => [[false, 86400], [true, null], 2],
+    'the new one online and seen later' => [[false, 86400], [true, 60], 2],
+    'the new one is off by now' => [[false, 86400], [false, 600], 2],
+    'the old one still called online, the new one seen later' => [[true, 3600], [true, 60], 2],
+    'the old one still called online, the new one without a time' => [[true, 3600], [true, null], null],
+    'the old one online, but the new one seen later' => [[true, 86400], [false, 60], null],
+    'none online, the new one without a time' => [[false, 86400], [false, null], null],
+    'none online and no times' => [[false, null], [false, null], null],
+    'both online without a time' => [[true, null], [true, null], null],
+    'seen at the same moment' => [[false, 500], [false, 500], null],
+    'the old one is in use again' => [[true, 60], [false, 86400], 1],
+] as $what => [$old, $new, $now2]) foreach (['same_computer', 'old_record'] as $answer) foreach ([true, false] as $hasList) foreach ([false, true] as $turned) {
+    $two = [];
+    foreach ([1 => $old, 2 => $new] as $n => [$online, $ago]) $two[] = ['endpoint_ref' => $ep($n), 'name' => 'PC-10', 'online_state' => $online ? 'online' : 'offline', 'observed_at' => $at(0), 'last_seen_at' => $ago === null ? null : $at($ago)];
+    $put($turned ? array_reverse($two) : $two);
+    $says->execute([$answer, $ep(1)]);
+    if (!$hasList) $pdo->exec('UPDATE bitdefender_saved_status SET source_hash = REVERSE(source_hash)');
+    $is = !$hasList ? null : ($answer === 'old_record' ? 2 : $now2);
+    $counts = [$answer === 'same_computer' && in_array($is, [null, 1], true), in_array($is, [null, 2], true)];
+    $found = $record();
+    $same([$is === null ? null : $ep($is), $is === null, $counts], [$found['ref'], $found['why'] !== '', [mp_bd_isolation_counts($pdo, 10, $ep(1)), mp_bd_isolation_counts($pdo, 10, $ep(2))]],
+        "$what; staff on the old one: $answer; list: " . ($hasList ? 'yes' : 'no') . ($turned ? ', turned' : ''));
+    if (!$hasList) $pdo->exec('UPDATE bitdefender_saved_status SET source_hash = REVERSE(source_hash)');
+}
+$pdo->exec("UPDATE bitdefender_match_decisions SET decision='same_computer'");
 $pdo->prepare('DELETE FROM bitdefender_match_decisions WHERE endpoint_ref=?')->execute([$ep(2)]);
 $list([1 => 60]);
 

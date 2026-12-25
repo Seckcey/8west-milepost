@@ -59,7 +59,7 @@ if ($method === 'POST') {
     // The page may have been open while someone moved the computer to another client or linked it to another record.
     $notice = match (true) {
         $_POST['client'] !== (string)$agent['client_id'] => MP_BD_AGENT_OTHER_CLIENT,
-        $record['ref'] === null => $record['why'],
+        $record['ref'] === null => $record['why'] . ' Nothing was sent.',
         $_POST['record'] !== $record['ref'] => MP_BD_AGENT_MOVED,
         default => null,
     };

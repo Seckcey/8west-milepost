@@ -14,7 +14,9 @@ require_once __DIR__ . '/bitdefender_uninstall_rules.php';
 const MP_BD_AGENT_PARTS = ['modules', 'logs', 'uninstall'];
 const MP_BD_AGENT_MOVED = 'By now Milepost links this computer to another record at Bitdefender. Nothing was sent. Look at it again before you do this.';
 const MP_BD_AGENT_OTHER_CLIENT = 'By now this computer belongs to another client. Nothing was sent. Look at it again before you do this.';
-const MP_BD_AGENT_OTHER_SUCCESSOR = "What Milepost knows about the client's included protection has changed since you opened this page. Look at it again before you uninstall Bitdefender.";
+const MP_BD_AGENT_OTHER_SUCCESSOR = "What Milepost knows about paid orders and included protection has changed since you opened this page. Read it again before you uninstall Bitdefender.";
+/** The Gateway holds back a change of another module this long after one that nobody knows the outcome of. */
+const MP_BD_AGENT_MODULE_WAIT = 30 * 86400;
 const MP_BD_AGENT_STATES = ['enabled' => 'On', 'disabled' => 'Off', 'unknown' => 'Not known'];
 
 /** What a step does while nothing holds it up. */
@@ -100,7 +102,7 @@ function mp_bd_agent_latest_change(PDO $pdo, int $agentId, string $kind, ?string
  * that is over (mp_bd_agent_uninstall_over()) also counts while there is only another record: that is an earlier one Bitdefender still lists. Once
  * Bitdefender has seen a record since, the same or another, the program is back, and the uninstall says nothing any more.
  *
- * earlier_module: while the last change of a module was refused, the one before it that nobody knows the outcome of. The refusal may be about that one.
+ * earlier_module: while the last change of a module was refused because of an earlier one, the one that can be: mp_bd_agent_module_waits().
  * earlier: the newest file of a collection before the last one that $userId may still download.
  *
  * @return array{module:?array,earlier_module:?array,uninstall:?array,removal:?array,logs:?array,collect:?array,file:?array,earlier:?array,who:string}
@@ -113,8 +115,8 @@ function mp_bd_agent_known(PDO $pdo, array $agent, array $parts, array $record, 
     $known = ['module' => null, 'earlier_module' => null, 'uninstall' => null, 'removal' => null, 'logs' => null, 'collect' => null, 'file' => null, 'earlier' => null, 'who' => ''];
     if (in_array('modules', $parts, true) && $ref !== null) {
         $known['module'] = $mine(mp_bd_agent_latest_change($pdo, $id, 'set_module', $ref));
-        $before = ($known['module']['state'] ?? '') === 'refused' ? $mine(mp_bd_agent_latest_change($pdo, $id, 'set_module', $ref, false, true)) : null;
-        if ($before !== null && $before['state'] === 'unknown') $known['earlier_module'] = $before;
+        $before = ($known['module']['state'] ?? '') === 'refused' && $known['module']['reason'] === 'in_progress' ? $mine(mp_bd_agent_latest_change($pdo, $id, 'set_module', $ref, false, true)) : null;
+        if ($before !== null && mp_bd_agent_module_waits($before)) $known['earlier_module'] = $before;
     }
     if (in_array('uninstall', $parts, true)) {
         // One that was sent counts, also when a second request was refused after it.
@@ -123,7 +125,8 @@ function mp_bd_agent_known(PDO $pdo, array $agent, array $parts, array $record, 
             if ($row === null || mp_bd_agent_installed_since($pdo, $id, $row['created_at'])) continue;
             $work = $mine(mp_bd_agent_work_after($pdo, (int)$row['id']));
             $over = mp_bd_agent_uninstall_over($row, $work);
-            if ($over === null ? $ref !== null && $row['target_ref'] !== $ref : mp_bd_isolation_back($record['records'] ?? [], (string)$row['target_ref'], $over)) continue;
+            // Under way or not known, it is about the record it was sent for. Once the program is gone, it is about the computer.
+            if ($over === null ? ($ref !== null && $row['target_ref'] !== $ref) || mp_bd_isolation_old($pdo, $id, (string)$row['target_ref']) : mp_bd_isolation_back($record['records'] ?? [], (string)$row['target_ref'], $over)) continue;
             [$known['uninstall'], $known['removal']] = [$row, $work];
             break;
         }
@@ -141,6 +144,12 @@ function mp_bd_agent_known(PDO $pdo, array $agent, array $parts, array $record, 
         $known['who'] = $user ? (string)($user['full_name'] ?: $user['username']) : 'someone who is not in Milepost any more';
     }
     return $known;
+}
+
+/** Nobody knows what came of this change of a module, and it may still be carried out: the Gateway refuses another one because of it. */
+function mp_bd_agent_module_waits(array $row): bool
+{
+    return $row['state'] === 'unknown' && ($row['settled_at'] === null || strtotime(mp_bd_action_confirmed($row)[0] . ' UTC') > time() - MP_BD_AGENT_MODULE_WAIT);
 }
 
 /** Bitdefender was installed again after this moment, so an uninstall before it is over. */
@@ -254,10 +263,11 @@ function mp_bd_agent_uninstall_refusal(array $live, array $agent, array $check, 
     };
 }
 
-/** For the form: whether the computer has an included place, and who is to take it over. An uninstall is sent only for what the person saw. */
+/** For the form: whether the computer has an included place, who is to take it over, and which computers it warned about. An uninstall is sent only for what the person saw. */
 function mp_bd_agent_successor(array $check): string
 {
-    return $check['place'] ? 'place:' . ($check['replacement']['agent_id'] ?? '') : 'none';
+    return ($check['place'] ? 'place:' . ($check['replacement']['agent_id'] ?? '') : 'none')
+        . (($check['doubts'] ?? []) === [] ? '' : ':' . hash('sha256', json_encode($check['doubts'], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE)));
 }
 
 /** The exact form, from this session, for a part that is switched on: which request it is, or null. */
@@ -333,7 +343,8 @@ function mp_bd_agent_logs_text(array $work, ?array $collect): string
         in_array($collect['state'], ['sending', 'unknown'], true) => 'Milepost asked Bitdefender to collect its logs, and is finding out whether it accepted that.',
         $collect['state'] === 'done' => 'Bitdefender has collected its logs. Milepost gets the file next.',
         // It doesn't always say how far it is.
-        default => match (json_decode((string)$collect['result_json'], true)['progress'] ?? '') {
+        default => ($collect['reason'] === 'no_lookup' ? "Milepost can't get news about this from Bitdefender right now, and goes on trying. The last it heard: " : '')
+            . match (json_decode((string)$collect['result_json'], true)['progress'] ?? '') {
             'queued' => 'Bitdefender has the request. It begins when the computer picks it up.',
             'working' => MP_BD_AGENT_WORK_STEPS['collect'],
             default => 'Bitdefender has the request. It has not said yet whether the computer began.',
@@ -499,7 +510,7 @@ function mp_bd_agent_module_result(array $row): void
         return;
     }
     echo '    <p', $row['state'] === 'done' ? '' : ' class="bd-notice"', ' role="status">', e(mp_bd_action_text($row)), ' Asked for by ', e($row['requested_name']), ', ', e(mp_bd_agent_time($row['created_at'])), ".</p>\n";
-    if ($row['state'] === 'unknown') echo "    <p class=\"bd-help\">If the list doesn't show this change, ask for the same one again: ", e(mp_bd_action_words($row)['label']), ". Until Bitdefender shows it, for up to 30 days, another module can be refused here, because this change may still be carried out.</p>\n";
+    if (mp_bd_agent_module_waits($row)) echo "    <p class=\"bd-help\">If the list doesn't show this change, ask for the same one again: ", e(mp_bd_action_words($row)['label']), ". Until Bitdefender shows it, for up to 30 days, another module can be refused here, because this change may still be carried out.</p>\n";
     $result = json_decode((string)$row['result_json'], true);
     [$before, $after] = [$result['before']['modules'] ?? [], $result['after']['modules'] ?? []];
     if ($before === [] || $after === []) return;

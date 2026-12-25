@@ -217,10 +217,22 @@ foreach([true,false] as $paid) {
     $first=$underRecord($old,$paid?'installation':'answer');$now=$computer('Reception');$second='ep_'.bin2hex(random_bytes(16));
     $answered($now,$first,'old_record');$answered($now,$second,'same_computer');
     check($with($now,$second)==='ok','a rejected record brings no order and no place with it');
-    check($doubts($now,$second)===[['name'=>'Reception','paid'=>$paid]],'but it is named');
-    $p->exec("UPDATE agents SET client_id=4 WHERE id=$now");
-    check($doubts($now,$second)===[],'not after the computer went to another client');
-    $p->exec("UPDATE agents SET client_id=1 WHERE id=$now");
+    check($doubts($now,$second)===[['agent_id'=>$old,'name'=>'Reception','paid'=>$paid]],'but it is named');
+    foreach([$now,$old] as $moved) {
+        $p->exec("UPDATE agents SET client_id=4 WHERE id=$moved");
+        check($doubts($now,$second)===[],'not after one of the two went to another client');
+        $p->exec("UPDATE agents SET client_id=1 WHERE id=$moved");
+    }
+    // The order or place belongs to an enrollment before that one, and only confirmed records tie those two together.
+    $between=$computer('Reception');$middle='ep_'.bin2hex(random_bytes(16));
+    $answered($between,$first,'same_computer');$answered($between,$middle,'same_computer');
+    $p->exec("UPDATE agents SET is_archived=1 WHERE id=$between");
+    $last=$computer('Reception');$newest='ep_'.bin2hex(random_bytes(16));
+    $answered($last,$middle,'old_record');$answered($last,$newest,'same_computer');
+    check($with($last,$newest)==='ok' && $doubts($last,$newest)===[['agent_id'=>$between,'name'=>'Reception','paid'=>$paid]],'one enrollment further back it is still named, once');
+    $p->exec("UPDATE agents SET client_id=4 WHERE id=$old");
+    check($doubts($last,$newest)===[],'but not what an enrollment has that is another client\'s by now');
+    $p->exec("UPDATE agents SET client_id=1 WHERE id=$old");
 }
 $old=$computer();$first=$underRecord($old,'answer');$now=$computer();$answered($now,$first,'old_record');
 check($with($now,null)==='ok' && $doubts($now)===[],'a rejected record of a computer that had neither says nothing');

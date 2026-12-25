@@ -42,7 +42,7 @@ $clear = static function () use (&$g, &$mails, $new, $pdo): void { $pdo->exec('D
 /** Bitdefender says what came of one. $after: the modules that are not on by then, for a change of a module. */
 $ends = static function (array $row, string $state, string $reason = '', ?array $after = null) use (&$g): void {
     $ended = bd_test_action_ended($g->actions[$row['idempotency_key']], $state, $reason, false);
-    if ($after !== null) $ended['after'] = ['isolated' => false, 'modules' => array_replace(array_fill_keys(MP_BD_CONTROL_MODULES, 'enabled'), $after)];
+    if ($after !== null) $ended['after'] = ['isolated' => false, 'modules' => array_replace(bd_test_module_states(), $after)];
     $g->actions[$row['idempotency_key']] = $ended;
 };
 

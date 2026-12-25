@@ -61,27 +61,41 @@ function mp_bd_isolation_record(PDO $pdo, string $slug, array $raw, array $agent
     }
     $owners = mp_bd_threat_computers($pdo, $answers, $client)[$client] ?? [];
     $mine = array_keys(array_filter($owners, static fn(array $computer): bool => (int)$computer['id'] === (int)$agent['id']));
-    // After a new installation Bitdefender keeps the earlier record. The one that was seen last is the computer.
-    $seen = [];
-    foreach ($saved['payload'] as $record) if (in_array($record['endpoint_ref'], $mine, true)) $seen[$record['endpoint_ref']] = (int)strtotime((string)($record['last_seen_at'] ?? ''));
-    arsort($seen);
-    $times = array_values($seen);
-    $linked = array_map('strval', array_keys($seen));
-    $contact = ['records' => [], 'named' => []];
+    $records = $named = [];
     $host = strtolower(trim((string)$agent['hostname']));
     foreach ($saved['payload'] as $record) {
         $ref = (string)$record['endpoint_ref'];
+        $contact = ['ref' => $ref, 'seen' => (int)strtotime((string)($record['last_seen_at'] ?? '')),
+            'online' => ($record['online_state'] ?? null) === 'online' ? (int)strtotime((string)mp_security_gateway_endpoint_contact($record)) : 0];
         // The same two names a new installation is looked for by.
         $same = $host !== '' && in_array($host, [strtolower(trim((string)$record['name'])), explode('.', strtolower(trim((string)($record['fqdn'] ?? ''))))[0]], true);
-        $list = in_array($ref, $linked, true) ? 'records' : ($same && !isset($owners[$ref]) ? 'named' : null);
-        if ($list !== null) $contact[$list][] = ['ref' => $ref, 'seen' => (int)strtotime((string)($record['last_seen_at'] ?? '')),
-            'online' => ($record['online_state'] ?? null) === 'online' ? (int)strtotime((string)mp_security_gateway_endpoint_contact($record)) : 0];
+        if (in_array($ref, $mine, true)) $records[] = $contact;
+        elseif ($same && !isset($owners[$ref])) $named[] = $contact;
     }
-    return ['linked' => $linked, 'current' => mp_bd_saved_since($saved) === null] + $contact + match (true) {
-        $seen === [] => ['ref' => null, 'why' => 'Milepost does not know which record at Bitdefender is this computer. Link it on its page first, or use GravityZone.'],
-        count($seen) > 1 && $times[0] === $times[1] => ['ref' => null, 'why' => 'Bitdefender has more than one record of this computer, and Milepost can not tell which one is current. Use GravityZone.'],
-        default => ['ref' => (string)array_key_first($seen), 'why' => ''],
+    $linked = array_column($records, 'ref');
+    $ref = mp_bd_isolation_latest($records);
+    return ['linked' => $linked, 'current' => mp_bd_saved_since($saved) === null, 'records' => $records, 'named' => $named] + match (true) {
+        $records === [] => ['ref' => null, 'why' => 'Milepost does not know which record at Bitdefender is this computer. Link it on its page first, or use GravityZone.'],
+        $ref === null => ['ref' => null, 'why' => 'Bitdefender has more than one record of this computer, and Milepost can not tell which one is current. Use GravityZone.'],
+        default => ['ref' => $ref, 'why' => ''],
     };
+}
+
+/**
+ * After a new installation Bitdefender keeps the earlier record. Which of a computer's records is the one it has now, or null when that
+ * can't be told: it has to be later than every other one by when Bitdefender saw them last, or by being the one that is online. Nothing
+ * may speak against it. A time that Bitdefender doesn't give says nothing.
+ *
+ * @param list<array{ref:string,seen:int,online:int}> $records
+ */
+function mp_bd_isolation_latest(array $records): ?string
+{
+    $later = static function (array $a, array $b): bool {
+        $says = [$a['seen'] > 0 && $b['seen'] > 0 ? $a['seen'] <=> $b['seen'] : 0, ($a['online'] > 0) <=> ($b['online'] > 0)];
+        return max($says) > 0 && min($says) >= 0;
+    };
+    foreach ($records as $one) if (array_filter($records, static fn(array $other): bool => $other['ref'] !== $one['ref'] && !$later($one, $other)) === []) return $one['ref'];
+    return null;
 }
 
 /** mp_bd_isolation_record() for a computer by its number, or null when there is no such computer. Whether cutting off is switched on makes no difference. */
@@ -119,13 +133,16 @@ function mp_bd_isolation_back(array $records, string $target, int $since): bool
  */
 function mp_bd_isolation_counts(PDO $pdo, int $agentId, string $target): bool
 {
-    try { $answers = bd_match_decision_rows($pdo); }
-    catch (BdMatchAnswersUnavailable) { return false; }
-    $answers = array_column(array_filter($answers, static fn(array $row): bool => $row['agent_id'] === $agentId && $row['endpoint_ref'] === $target), 'decision');
-    // A record can have an answer for each company it was in. "Same computer" for the client it has now links it, also in bd_deploy_links_from().
-    if (in_array('old_record', $answers, true) && !in_array('same_computer', $answers, true)) return false;
+    if (mp_bd_isolation_old($pdo, $agentId, $target)) return false;
     $now = mp_bd_isolation_now($pdo, $agentId);
     return ($now['linked'] ?? null) === null || ($now['ref'] !== null ? $target === $now['ref'] : in_array($target, $now['linked'], true));
+}
+
+/** The first rule of mp_bd_isolation_counts(). While the answers can't be read, any record may be an old one. */
+function mp_bd_isolation_old(PDO $pdo, int $agentId, string $target): bool
+{
+    try { return bd_match_called_old(bd_match_decision_rows($pdo), $agentId, $target); }
+    catch (BdMatchAnswersUnavailable) { return true; }
 }
 
 /** The last request that counts for this computer, or null. */
