@@ -316,8 +316,8 @@ foreach ([false, true] as $on) {
 $can = ['modules' => "Switch some of Bitdefender's modules on or off on a Windows computer.", 'logs' => "Collect Bitdefender's logs from a Windows computer.", 'uninstall' => 'Uninstall Bitdefender from a Windows computer.'];
 foreach ([[], ['modules'], ['logs'], ['uninstall'], ['modules', 'logs', 'uninstall']] as $parts) {
     $html = $show($computers(['parts' => $parts]));
-    foreach ($can as $part => $says) {
-        bd_workspace_check(str_contains($html, "<li>$says An admin does that.</li>") === in_array($part, $parts, true), "$part among what Milepost can, with " . (implode(', ', $parts) ?: 'nothing'));
+    foreach ($can as $ability => $says) {
+        bd_workspace_check(str_contains($html, "<li>$says An admin does that.</li>") === in_array($ability, $parts, true), "$ability among what Milepost can, with " . (implode(', ', $parts) ?: 'nothing'));
     }
     $uninstall = in_array('uninstall', $parts, true);
     $modules = in_array('modules', $parts, true);
