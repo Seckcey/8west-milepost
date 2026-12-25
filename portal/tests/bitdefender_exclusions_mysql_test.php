@@ -104,29 +104,47 @@ $same([hash('sha256', 'One') => 'One'], mp_bd_exclusion_alerts($threat([['One', 
 $agent = static fn(array $over = []): array => bd_test_incident_node(200, $over + ['name' => BD_TEST_AGENT, 'path' => strtolower(MP_BD_AGENT_PATH), 'parent' => 'services.exe']);
 $with_nodes = static function (array $details, array ...$more): array { array_push($details['nodes'], ...$more); return $details; };
 $one = $threat([['One', BD_TEST_AGENT]]);
-$listed = static fn(array $details): array => [array_values(mp_bd_exclusion_alerts($details)), mp_bd_exclusion_unsure($details)];
-$same([['One'], false], $listed($with_nodes($one, $agent())), 'the parent by its name, and our Agent is listed');
-$same([['One'], false], $listed($threat([['One', strtolower($path)]])), 'or the parent by its whole path');
-$same([['One'], true], $listed($one), 'our Agent is not listed: possible, but not sure');
-$same([['One'], true], $listed($with_nodes($one, $agent(['path' => '']))), 'nor when its folder is not said');
+$told = static fn(array $details): array => [array_values(mp_bd_exclusion_alerts($details)), match (mp_bd_exclusion_warning($details)) { '' => 'sure', MP_BD_EXCLUSION_UNSURE => 'unsure', MP_BD_EXCLUSION_ELSEWHERE => 'elsewhere' }];
+$same([['One'], 'sure'], $told($with_nodes($one, $agent())), 'the parent by its name, and our Agent is listed');
+$same([['One'], 'sure'], $told($threat([['One', strtolower($path)]])), 'or the parent by its whole path');
+$same([['One'], 'unsure'], $told($one), 'our Agent is not listed: possible, but not sure');
+$same([['One'], 'unsure'], $told($with_nodes($one, $agent(['path' => '']))), 'nor when its folder is not said');
 $full = $with_nodes($one, ...array_map(static fn(int $n): array => bd_test_incident_node($n, ['kind' => 'file', 'what' => 'file', 'parent' => 'powershell.exe']), range(2, 200))) + ['cut' => ['nodes', 'links']];
-$same([200, [['One'], true]], [count($full['nodes']), $listed($full)], '200 entries, and our Agent was cut off the list');
+$same([200, [['One'], 'unsure']], [count($full['nodes']), $told($full)], '200 entries, and our Agent was cut off the list');
+
 $stranger = $agent(['path' => 'c:\\users\\public\\eightwestagent.exe']);
-foreach ([[$stranger], [$agent(), ['id' => 'n201'] + $stranger], [['name' => 'renamed'] + $stranger]] as $nodes) {
-    $same([[], false], $listed($with_nodes($one, ...$nodes)), 'a program of that name in another folder: nothing');
-    $same(true, str_contains(mp_bd_exclusion_none($with_nodes($one, ...$nodes)), 'runs here from another folder. Treat this threat as a real one.'), 'and a warning');
+$child = ['id' => 'n201', 'name' => 'other.exe', 'path' => '', 'parent' => 'C:\Temp\EightWestAgent.exe'] + $stranger;   // its own entry was cut
+foreach ([[$stranger], [$agent(), ['id' => 'n201'] + $stranger], [['name' => 'renamed'] + $stranger], [$child], [$agent(), $child], [['kind' => 'file', 'what' => 'file'] + $child]] as $n => $nodes) {
+    $same([[], 'elsewhere'], $told($with_nodes($one, ...$nodes)), "a program of that name in another folder: a name alone proves nothing ($n)");
+    $same(true, str_starts_with(mp_bd_exclusion_none($with_nodes($one, ...$nodes)), MP_BD_EXCLUSION_ELSEWHERE), "and a warning ($n)");
 }
-$same([['One'], false], $listed($with_nodes($threat([['One', $path]]), $stranger)), 'the whole path is our Agent also beside another one');
-$same([['One'], true], $listed($with_nodes($one, ['kind' => 'file', 'what' => 'file'] + $stranger)), 'a file of that name runs nothing');
+$mixed = $with_nodes($threat([['By.Name', BD_TEST_AGENT], ['By.Path', $path]]), $stranger);
+$same([['By.Path'], 'elsewhere'], $told($mixed), 'the whole path is our Agent also beside another one, and the warning stays');
+$same([['One'], 'unsure'], $told($with_nodes($one, ['kind' => 'file', 'what' => 'file'] + $stranger)), 'a file of that name runs nothing');
 $same([], $alerts([['One', 'powershell.exe']]), 'another program by its name');
-foreach ([['kind' => 'file', 'what' => 'file'], ['name' => BD_TEST_AGENT]] as $own) {
-    $written = $one;
-    $written['nodes'][0] = $own + $written['nodes'][0];
-    $same([], mp_bd_exclusion_alerts($written), 'what the Agent did itself, as with a file it wrote: no rule fits it');
+$same([true, true], [str_contains(mp_bd_exclusion_none($threat([['Cut short…', BD_TEST_AGENT]])), 'may have set off'), str_starts_with(mp_bd_exclusion_none($threat([['Cut short…', $path]])), "Milepost's own Agent set off")], 'a name that no rule is made for: as sure as it is');
+
+/* Our Agent starts itself again for some work. An entry of what it did itself, as with a file it wrote, looks the same but for the link and the process number. */
+foreach ([BD_TEST_AGENT, $path] as $parent) {
+    $again = $with_nodes($threat([['One', $parent]]), $agent(['pid' => 10]));
+    $again['nodes'][0] = ['name' => BD_TEST_AGENT, 'pid' => 11] + $again['nodes'][0];
+    $again += ['links' => [['from' => 'n200', 'to' => 'n1', 'at' => null]], 'cut' => []];
+    $same([['One'], 'sure'], $told($again), 'a second program of our Agent, started by the first');
+    foreach (['the same process' => 10, 'a process number that is not known' => null] as $what => $pid) {
+        $self = $again;
+        $self['nodes'][0]['pid'] = $pid;
+        $same([[], true], [mp_bd_exclusion_alerts($self), str_contains(mp_bd_exclusion_none($self), "can't tell")], $what);
+    }
+    $same([[], true], [mp_bd_exclusion_alerts(['links' => []] + $again), str_contains(mp_bd_exclusion_none(['links' => []] + $again), "can't tell")], 'no link between them');
+    $written = $threat([['One', $parent]]) + ['cut' => []];
+    $written['nodes'][0] = ['kind' => 'file', 'what' => 'file'] + $written['nodes'][0];
+    $same([[], true], [mp_bd_exclusion_alerts($written), str_contains(mp_bd_exclusion_none($written), "can't tell")], 'a file it wrote: no rule fits it');
 }
+
 $cut = $threat([['One', 'explorer.exe']]);
 $same([true, false], [str_contains(mp_bd_exclusion_none($cut), 'did not start a program that set off an alert'), str_contains(mp_bd_exclusion_none($cut), "can't tell")], 'a complete answer without our Agent');
-foreach ([['cut' => ['nodes']] + $cut, ['cut' => ['detections']] + $cut, ['detections' => [['nodes' => []] + $cut['detections'][0]]] + $cut, ['detections' => [['nodes' => ['n9']] + $cut['detections'][0]]] + $cut] as $n => $part) {
+foreach ([['cut' => ['nodes']] + $cut, ['cut' => ['detections']] + $cut, ['detections' => [['nodes' => []] + $cut['detections'][0]]] + $cut, ['detections' => [['nodes' => ['n9']] + $cut['detections'][0]]] + $cut,
+    ['nodes' => [['name' => 'PowerShell.exe'] + $threat([['One', 'powershell.exe']])['nodes'][0]]] + $cut, $threat([['One', '']]), $threat([['One', 'explorer.exe'], ['Two', '']]), ['cut' => ['text']] + $threat([['One', 'C:\Program Files\8 West…']])] as $n => $part) {
     $same([true, false], [str_contains(mp_bd_exclusion_none($part), "can't tell"), str_contains(mp_bd_exclusion_none($part), 'did not')], "an answer with something missing never says that it was not our Agent ($n)");
 }
 
@@ -179,9 +197,11 @@ $nothing([], 'and Bitdefender was not asked');
 $same([200, true, ['GET incident 1']], [$status, str_starts_with($headers['cache-control'] ?? '', 'no-store'), $state()['asked']], 'the page reads the threat');
 $has($html, ['<strong>Sample.Script</strong>', 'name="clients[]" value="1" checked>', 'name="clients[]" value="3">', 'name="clients[]" value="6">', 'Birch &lt;img src=x&gt;', 'action="' . e($url) . '"'],
     ['<img src=x', 'Zeta', 'Cedar', 'Elm'], 'the alert, this client ticked, the others not');
-$has($html, ['only as EightWestAgent.exe, without its folder.'], [], 'our Agent is not listed: said before anything is excluded');
+$has($html, ['Bitdefender gives only the name EightWestAgent.exe here, not its folder.', 'for every client you choose'], [], 'our Agent is not listed: said before anything is excluded');
 $set($with_nodes($threat([['Sample.Script', BD_TEST_AGENT]]), $agent()));
-$has($send(1, $url)[1], ['<strong>Sample.Script</strong>'], ['without its folder'], 'it is listed: nothing to add');
+$has($send(1, $url)[1], ['<strong>Sample.Script</strong>'], ['not its folder', 'from another folder'], 'it is listed: nothing to add');
+$set($mixed);
+$has($send(1, $url)[1], ['<strong>By.Path</strong>', 'from another folder', 'Exclude this alert</button>'], ['By.Name'], 'one alert is offered, and another program of that name is still told');
 $set($with_nodes($threat([['Sample.Script', BD_TEST_AGENT]]), $stranger));
 $has($send(1, $url)[1], ['from another folder'], ['<form method="post" action="bitdefender_exclude'], 'another program of that name');
 $has($send(1, $url, $post)[1], ['Choose one of the alerts.'], [], 'also when the form was open before');
@@ -366,9 +386,12 @@ $same([], $open(), 'nor a settled one');
 $page = "bitdefender_threat.php?client_id=1&incident=$ref";
 $link = 'href="' . e($url) . '"';
 $set();
-$has($send(1, "$page&fragment=1")[1], [$link, 'set off an alert here.', 'without its folder.'], ['did not start'], 'an administrator can exclude our Agent\'s alert');
+$has($send(1, "$page&fragment=1")[1], [$link, 'own Agent may have set off an alert here.', 'not its folder.'], ['did not start'], 'an administrator can exclude our Agent\'s alert');
 $set($with_nodes($threat([['Sample.Script', BD_TEST_AGENT]]), $agent()));
-$has($send(1, "$page&fragment=1")[1], [$link], ['without its folder'], 'and it is listed');
+$has($send(1, "$page&fragment=1")[1], [$link, 'own Agent set off an alert here.'], ['not its folder', 'may have'], 'and it is listed');
+$set($mixed);
+$has($send(1, "$page&fragment=1")[1], [$link, 'from another folder'], ['may have'], 'another program of that name is told beside the alert that can be excluded');
+$set();
 $has($send(3, "$page&fragment=1")[1], ['Sample.Script'], ['bitdefender_exclude.php', 'False alarm from Milepost?'], 'a technician can not');
 $has($send(1, $page)[1], [], ['bitdefender_exclude.php'], 'nor anybody before Bitdefender answered');
 $set($threat([['Sample.Script', "$path.exe"]]));

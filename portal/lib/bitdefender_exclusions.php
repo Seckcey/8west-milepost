@@ -12,76 +12,108 @@ const MP_BD_EXCLUSION_KINDS = ['exclusion_add', 'exclusion_remove'];
 /** The Gateway takes this many clients for one rule. */
 const MP_BD_EXCLUSION_CLIENTS = 100;
 
-/** Whether our own Agent started the program of this entry. Bitdefender gives the parent's whole path or, as a rule, only its file name in small letters. */
-function mp_bd_exclusion_ours(array $node): bool
+/** Said beside whatever is offered: a name alone is no proof, and anyone can give a program this one. */
+const MP_BD_EXCLUSION_ELSEWHERE = "A program named EightWestAgent.exe, like Milepost's own Agent, runs here from another folder. Treat this threat as a real one.";
+const MP_BD_EXCLUSION_UNSURE = "Bitdefender gives only the name EightWestAgent.exe here, not its folder. It may be another program with that name. If it is, treat this threat as a real one: an exclusion would not stop that program's alerts, but it would hide this alert whenever Milepost's own Agent sets it off, for every client you choose.";
+
+/** Whether this name or path is of a program with our Agent's file name. */
+function mp_bd_exclusion_named(string $program): bool
 {
-    // What started a file or an address is not what a rule looks at. With its own name as its parent it is what the Agent did itself.
-    return $node['kind'] === 'process' && (strcasecmp($node['parent'], MP_BD_AGENT_PATH) === 0
-        || (strcasecmp($node['parent'], MP_BD_AGENT_FILE) === 0 && strcasecmp($node['name'], MP_BD_AGENT_FILE) !== 0));
+    return preg_match('~(?:^|[\\\\/])' . preg_quote(MP_BD_AGENT_FILE, '~') . '$~iD', $program) === 1;
 }
 
-/** Where the programs with our Agent's file name run from, as far as this threat lists them. @return array{here:bool,elsewhere:bool} here: one is our Agent */
+/** Where the programs with our Agent's file name run from, as far as this threat says. @return array{here:bool,elsewhere:bool} here: one is our Agent */
 function mp_bd_exclusion_agents(array $details): array
 {
     $out = ['here' => false, 'elsewhere' => false];
     foreach ($details['nodes'] as $node) {
-        if ($node['kind'] !== 'process' || $node['path'] === '') continue;
-        if (strcasecmp($node['path'], MP_BD_AGENT_PATH) === 0) $out['here'] = true;
-        elseif (strcasecmp($node['name'], MP_BD_AGENT_FILE) === 0 || preg_match('~[\\\\/]' . preg_quote(MP_BD_AGENT_FILE, '~') . '$~iD', $node['path']) === 1) $out['elsewhere'] = true;
+        $paths = $node['kind'] === 'process' && ($node['path'] !== '' && (mp_bd_exclusion_named($node['path']) || mp_bd_exclusion_named($node['name']))) ? [$node['path']] : [];
+        // The entry of the parent itself may be missing.
+        if (mp_bd_exclusion_named($node['parent']) && strcasecmp($node['parent'], MP_BD_AGENT_FILE) !== 0) $paths[] = $node['parent'];
+        foreach ($paths as $path) $out[strcasecmp($path, MP_BD_AGENT_PATH) === 0 ? 'here' : 'elsewhere'] = true;
     }
     return $out;
+}
+
+/** The file names an entry gives for its own program, in small letters. @return list<string> */
+function mp_bd_exclusion_names(array $node): array
+{
+    return array_values(array_filter(array_map(static fn(string $program): string => strtolower(preg_replace('~^.*[\\\\/]~s', '', $program)), [$node['name'], $node['path']])));
+}
+
+/**
+ * What started the program of this entry: "path", our Agent by its whole path; "name", one with our Agent's file name, which is all
+ * that Bitdefender gives as a rule; "other"; or "unknown".
+ */
+function mp_bd_exclusion_parent(array $node, array $details): string
+{
+    if ($node['kind'] !== 'process' || $node['parent'] === '' || str_ends_with($node['parent'], '…')) return 'unknown';
+    $parent = mp_bd_exclusion_names(['name' => $node['parent'], 'path' => '']);
+    if (array_intersect($parent, mp_bd_exclusion_names($node)) !== []) {
+        // An entry of what a program did itself, as with a file it wrote, has that program as its parent, and says nothing of what started
+        // it. But a program can start itself again, as our Agent does. A link from another process of that name tells them apart.
+        $nodes = array_column($details['nodes'], null, 'id');
+        $started = false;
+        foreach ($details['links'] ?? [] as $link) {
+            $from = $link['to'] === $node['id'] ? $nodes[$link['from']] ?? null : null;
+            if ($from !== null && $from['kind'] === 'process' && array_intersect($parent, mp_bd_exclusion_names($from)) !== []
+                && $from['pid'] !== null && $node['pid'] !== null && $from['pid'] !== $node['pid']) $started = true;
+        }
+        if (!$started) return 'unknown';
+    }
+    if (strcasecmp($node['parent'], MP_BD_AGENT_PATH) === 0) return 'path';
+    return strcasecmp($node['parent'], MP_BD_AGENT_FILE) === 0 ? 'name' : 'other';
 }
 
 /**
  * The alerts of one threat that a rule can be made for: found on a program that our Agent started. [hash => name]
  * The rule itself names our Agent's whole path, so a program that only has its name is never excluded by it. When this threat
- * lists one of that name in another folder, a parent without a folder proves nothing and counts for nothing.
+ * tells of one of that name in another folder, a parent without a folder counts for nothing.
  * $fit false: those that our Agent set off too, but whose name can't be used for a rule.
  */
 function mp_bd_exclusion_alerts(array $details, bool $fit = true): array
 {
     $nodes = array_column($details['nodes'], null, 'id');
-    $elsewhere = mp_bd_exclusion_agents($details)['elsewhere'];
+    $proof = mp_bd_exclusion_agents($details)['elsewhere'] ? ['path'] : ['path', 'name'];
     $alerts = [];
     foreach ($details['detections'] as $found) {
         if (mp_bd_exclusion_alert_valid($found['name']) !== $fit) continue;
         foreach ($found['nodes'] as $id) {
-            if (!isset($nodes[$id]) || !mp_bd_exclusion_ours($nodes[$id])) continue;
-            if (!$elsewhere || strcasecmp($nodes[$id]['parent'], MP_BD_AGENT_PATH) === 0) $alerts[hash('sha256', $found['name'])] = $found['name'];
+            if (isset($nodes[$id]) && in_array(mp_bd_exclusion_parent($nodes[$id], $details), $proof, true)) $alerts[hash('sha256', $found['name'])] = $found['name'];
         }
     }
     return $alerts;
 }
 
-/** Whether an alert is offered only because of our Agent's file name: its folder is nowhere in this threat, as when Bitdefender's list is too long. */
-function mp_bd_exclusion_unsure(array $details): bool
+/** What a person must know beside the alerts that are offered, or ''. */
+function mp_bd_exclusion_warning(array $details): string
 {
-    if (mp_bd_exclusion_alerts($details) === [] || mp_bd_exclusion_agents($details)['here']) return false;
-    foreach ($details['nodes'] as $node) if ($node['kind'] === 'process' && strcasecmp($node['parent'], MP_BD_AGENT_PATH) === 0) return false;
-    return true;
+    $agents = mp_bd_exclusion_agents($details);
+    return $agents['elsewhere'] ? MP_BD_EXCLUSION_ELSEWHERE : ($agents['here'] ? '' : MP_BD_EXCLUSION_UNSURE);
 }
 
-/** What to know before an alert is excluded that mp_bd_exclusion_unsure() is about. */
-const MP_BD_EXCLUSION_UNSURE = "Bitdefender names the program that started this only as EightWestAgent.exe, without its folder. If it was not Milepost's own Agent, an exclusion changes nothing, and you should treat this threat as a real one.";
+/** "set off", or "may have set off" while nothing tells our Agent's folder. */
+function mp_bd_exclusion_verb(array $details): string
+{
+    return mp_bd_exclusion_agents($details)['here'] ? 'set off' : 'may have set off';
+}
 
 /** Why nothing of a threat can be excluded here. */
 function mp_bd_exclusion_none(array $details): string
 {
+    if (mp_bd_exclusion_agents($details)['elsewhere']) return MP_BD_EXCLUSION_ELSEWHERE . ' Milepost excludes nothing here.';
     if (mp_bd_exclusion_alerts($details, false) !== []) {
-        return "Milepost's own Agent set off an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule can't have. Use GravityZone for it.";
+        return "Milepost's own Agent " . mp_bd_exclusion_verb($details) . " an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule can't have. Use GravityZone for it.";
     }
     $nodes = array_column($details['nodes'], null, 'id');
     $missing = array_intersect(['nodes', 'detections'], $details['cut'] ?? []) !== [];
     foreach ($details['detections'] as $found) {
-        $listed = array_intersect_key($nodes, array_flip($found['nodes']));
-        // One of our Agent's name that counted for nothing: see mp_bd_exclusion_alerts().
-        if (array_filter($listed, 'mp_bd_exclusion_ours') !== []) {
-            return "A program named EightWestAgent.exe, like Milepost's own Agent, runs here from another folder. Treat this threat as a real one. Milepost excludes nothing here.";
-        }
-        if ($listed === [] || count($listed) < count($found['nodes'])) $missing = true;
+        // What started each of its programs must be known, and there must be one.
+        $parents = array_map(static fn(string $id): string => isset($nodes[$id]) ? mp_bd_exclusion_parent($nodes[$id], $details) : 'unknown', $found['nodes']);
+        if ($parents === [] || in_array('unknown', $parents, true)) $missing = true;
     }
     return $missing
-        ? "Milepost can't tell whether its own Agent started a program that set off an alert here: Bitdefender's list for this threat has parts missing. Look in GravityZone."
+        ? "Milepost can't tell whether its own Agent started a program that set off an alert here: Bitdefender's answer about this threat doesn't say everything. Look in GravityZone."
         : "Milepost's own Agent did not start a program that set off an alert here, as far as Bitdefender says. Milepost can exclude only alerts from programs that its Agent started. For anything else, use GravityZone.";
 }
 
@@ -123,7 +155,7 @@ function mp_bd_exclude_url(int $clientId, string $incident): string
     return 'bitdefender_exclude.php?' . http_build_query(['client_id' => $clientId, 'incident' => $incident]);
 }
 
-/** The step before an exclusion is made. $m: alerts [hash => name], clients, clientId, incident, chosen ids, csrf, unsure */
+/** The step before an exclusion is made. $m: alerts [hash => name], clients, clientId, incident, chosen ids, csrf, warning */
 function mp_bd_exclude_render(array $m): void
 {
     ?>
@@ -145,7 +177,7 @@ function mp_bd_exclude_render(array $m): void
         <label class="check"><input type="checkbox" name="clients[]" value="<?= (int)$id ?>"<?= in_array($id, $m['chosen'], true) ? ' checked' : '' ?>> <span><?= e($client['name']) ?></span></label>
         <?php endforeach; ?>
       </fieldset>
-      <?php if ($m['unsure'] ?? false): ?><p class="bd-notice"><?= e(MP_BD_EXCLUSION_UNSURE) ?></p><?php endif; ?>
+      <?php if (($m['warning'] ?? '') !== ''): ?><p class="bd-notice"><?= e($m['warning']) ?></p><?php endif; ?>
       <h2>What changes</h2>
       <ul>
         <li>For all computers of the clients you tick, Bitdefender makes no new threat from this alert when Milepost's own Agent started the program. That covers scripts, tasks and commands you run through Milepost.</li>

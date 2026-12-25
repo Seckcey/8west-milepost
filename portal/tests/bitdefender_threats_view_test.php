@@ -172,7 +172,7 @@ tv_check(str_contains($html, 'To change its status or stop a program, open it th
     && str_contains($html, 'href="bitdefender_exclude.php?client_id=21&amp;incident=' . $incident['incident_ref'] . '"'), 'cut off, and exclude');
 tv_check(preg_match('/<[^>]*\s[a-z-]+=(?!")/', preg_replace('/&[a-z#0-9]+;/', '', $html)) === 0, 'every attribute still has its quotes');
 $html = $page(['details' => ['cut' => []] + $own + $details, 'actions' => $can()]);
-tv_check(str_contains($html, 'without its folder.'), 'and that the folder is not known');
+tv_check(str_contains($html, 'not its folder.'), 'and that the folder is not known');
 $html = $page(['details' => $details, 'actions' => $can()]);
 tv_check(!str_contains($html, 'bitdefender_exclude.php') && str_contains($html, 'tell whether its own Agent started a program'), 'a list that was cut does not prove that it was another program');
 $html = $page(['details' => ['cut' => [], 'detections' => [['nodes' => ['n2']] + $details['detections'][0]]] + $details, 'actions' => $can()]);
