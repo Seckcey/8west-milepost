@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.14",
+  "version": "0.5.15",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -3063,7 +3063,9 @@
         "approval",
         "2 hours",
         "alert email",
-        "Earlier diagnoses"
+        "Earlier diagnoses",
+        "blocked by the antivirus",
+        "maybe blocked"
       ],
       "ui_labels": [
         "Westy's diagnosis",
@@ -3085,7 +3087,7 @@
         "Needs a closer look",
         "Westy thinks it is harmless",
         "Set off by Milepost's own work",
-        "Westy thinks Milepost's own work set it off",
+        "Needs a closer look: may be Milepost's own work",
         "Westy can't tell",
         "In short",
         "Next step",
@@ -3106,7 +3108,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-24",
-        "commit": "8ff498786a3ede868aaf9fffdb49ee32ce48a6c0"
+        "commit": "35e8f5d45814eae18857edf574c59628597fe747"
       },
       "body": {
         "format": "blocks",
@@ -3130,15 +3132,19 @@
           },
           {
             "type": "paragraph",
-            "text": "**While Westy works.** Westy runs up to 8 checks over a few minutes. The card updates on its own and shows **Computer**, **Asked by**, **Checks**, and what Westy is doing now (starting, waiting, running a check, waiting for an OK, or saving). If no OK is needed, the card says **You can close this page.** Westy asks for an OK before each check if your permission is **Ask first**, the client's Westy settings are **Ask first**, or the computer has an older Agent (marked **(asks for your OK before each check)**). Then keep the page open or come back: when Westy waits, the card shows **Westy needs your OK for its next check.** and **Review and answer the check** to answer it (other technicians see who it is waiting for). Only the person who asked or an administrator sees **Review and answer the check**, **See the checks**, and **Stop**. **Stop** ends the run, though a check already running still finishes. If Westy cannot finish within 2 hours, waiting time included, it stops and says so."
+            "text": "**While Westy works.** Westy runs up to 8 checks over a few minutes. The card updates on its own and shows **Computer**, **Asked by**, **Checks**, and what Westy is doing now. If no OK is needed, the card says **You can close this page.** Westy asks for an OK before each check if your permission is **Ask first**, the client's Westy settings are **Ask first**, or the computer has an older Agent (marked **(asks for your OK before each check)**). Then keep the page open or come back: when Westy waits, the card shows **Westy needs your OK for its next check.** and **Review and answer the check** to answer it (other technicians see who it is waiting for). Only the person who asked or an administrator sees **Review and answer the check**, **See the checks**, and **Stop**. **Stop** ends the run, though a check already running still finishes. If Westy cannot finish within 2 hours, waiting time included, it stops and says so."
           },
           {
             "type": "paragraph",
-            "text": "**What each result means.** A finished run shows one of six results, **In short**, **Next step**, and **Everything Westy wrote** (or **Westy ended without a report.**). **Looks like a real attack** needs someone at once: the card says **Read the report now and act on it.** Then act on the computer and in GravityZone right away. **Needs a closer look** may be an attack: read the report and check the computer before closing. **Westy thinks it is harmless** is only an opinion, not proof: read why before closing. **Set off by Milepost's own work** means Milepost matched the command in its own jobs: read the report, then close in GravityZone. **Westy thinks Milepost's own work set it off** is not confirmed for everything in the threat: check before closing. **Westy can't tell** means the evidence is unclear: read what Westy found and check the computer yourself. If Milepost matched the command under another result, the card adds **Milepost ran the same command on this computer.** Up to five past runs stay under **Earlier diagnoses**, which flags any that said **Looks like a real attack**."
+            "text": "**If the antivirus blocks a check.** Antivirus can stop a check from running. **Checks** counts **blocked by the antivirus** and **maybe blocked** (Windows refused it; reason unknown). Westy goes on with other checks. Check that part yourself: a blocked check is not clean. A new threat from that time may be Westy's blocked check."
           },
           {
             "type": "paragraph",
-            "text": "**The email.** Milepost emails your team's alert address when Westy finishes or could not finish (**Westy did not finish** and why), but not when someone presses **Stop** or if the feature is turned off. It has the result, client, computer, incident number and severity when known, what to do next, and a link to the threat, never the threat's details or Westy's report. Open the link to read the report. **Email** shows the send time in UTC, retries, failures, **Milepost can't tell if it was sent.**, or **Not sent: no alert address is set.**"
+            "text": "**What each result means.** A finished run shows one of six results, **In short**, **Next step**, and **Everything Westy wrote** (or **Westy ended without a report.**). **Looks like a real attack** needs someone at once: the card says **Read the report now and act on it.** Then act on the computer and in GravityZone right away. **Needs a closer look** may be an attack: read the report and check the computer before closing. **Westy thinks it is harmless** is only an opinion, not proof: read why before closing. **Set off by Milepost's own work** means Milepost itself ran the command that Bitdefender flagged: read the report, then close the threat in GravityZone. **Needs a closer look: may be Milepost's own work** is not confirmed: check the report and computer before closing. **Westy can't tell** means the evidence is unclear: read what Westy found and check the computer yourself. Other results can add **Milepost itself ran the command that Bitdefender flagged.** Up to five past runs stay under **Earlier diagnoses**, which flags any that said **Looks like a real attack**."
+          },
+          {
+            "type": "paragraph",
+            "text": "**The email.** Milepost emails your team's alert address when Westy finishes or could not finish (**Westy did not finish** and why), but not when someone presses **Stop** or if the feature is turned off. It has the result, client, computer, incident number and severity when known, what to do next, and a link to the threat, never the threat's details or Westy's report. **Keep in mind:** warns of blocked checks. Open the link to read the report. **Email** shows the send time in UTC, retries, failures, **Milepost can't tell if it was sent.**, or **Not sent: no alert address is set.**"
           },
           {
             "type": "paragraph",
@@ -3150,13 +3156,13 @@
           },
           {
             "type": "paragraph",
-            "text": "**What Westy can't do here.** Westy can be wrong, because an attacker can control text in a threat, so always check the evidence yourself. Nothing is repaired, stopped, or removed. The threat stays open in GravityZone until someone closes it there. Westy cannot check Mac or Linux computers, offline computers, or an unsupported Agent."
+            "text": "**What Westy can't do here.** Westy can be wrong, because an attacker can control text in a threat, so always check the evidence yourself. Nothing is repaired, stopped, or removed. The threat stays open in GravityZone until someone closes it there. Westy cannot check Mac or Linux computers, offline computers, or an unsupported Agent. For now, it can't check startup entries, scheduled tasks, services, running programs, or the PowerShell log: check them yourself. For a threat on several computers, ask again for each one."
           }
         ]
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Every step, label, result, reason and email rule read against the Milepost code of the pull request that adds it."
+        "verdict": "Every changed sentence and label read against the Milepost code of the pull request that changes them."
       }
     },
     {
