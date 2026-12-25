@@ -16,6 +16,7 @@ remained unknown, so this UI acceptance does not establish new endpoint protecti
 | --- | --- | --- |
 | Browse clients, protection, packages and receipts | Tenant admin or tech | Scoped reads from saved status and Milepost records; each page shows when it was checked, older checks carry a notice, checks over a day old are not shown and failed tries appear separately |
 | Browse a client's threats and open one threat | Tenant admin or tech | **Threats** shows the saved list for all clients or one; opening one threat reads its details live from Bitdefender without saving, caching or logging them, changes nothing at Bitdefender, and records one audit line with the client and incident number |
+| Ask Westy to investigate a threat | Tenant admin or tech | When switched on (with **Threats** and Westy on), open **Westy's diagnosis** on a threat page, confirm or pick one online Windows computer, and press **Ask Westy to investigate**; Westy runs up to 8 Milepost-written read-only checks, shows its result on the page, emails the tenant's alert address once when done or unable to finish, and changes nothing on the computer or at Bitdefender |
 | Browse detections | Tenant admin or tech | Reads only; changes nothing at Bitdefender and never asks Bitdefender directly. **Detections** shows the saved list of malware, phishing and ransomware events from the Security Gateway's own records for all clients, one client or one computer |
 | Connect a Milepost client to a GravityZone company | Tenant admin | Exact verified company, stable suite customer identity, typed `CONNECT BITDEFENDER CLIENT` |
 | Create a GravityZone customer and connect it | Active tenant admin | Review monthly product, type `CREATE BITDEFENDER CLIENT`; durable result and verified automatic mapping |
@@ -1057,6 +1058,207 @@ No new threat alerts open, no open ones escalate, and the threat banners disappe
 attention**. Close any already-open threat alerts on the **Alerts** page, because nothing closes
 them automatically while the setting is empty.
 
+## Ask Westy to investigate a threat
+
+When `security_gateway.threat_diagnosis_enabled` is `true` (with **Threats** on and the
+`westy_threat_diagnoses` table installed), the page of one threat (`bitdefender_threat.php`) shows
+a **Westy's diagnosis** card above the threat details for connected clients. The card loads from
+Milepost's own tables without asking Bitdefender, and updates automatically when Bitdefender's live
+threat answer arrives.
+
+**Who can ask, and which computer.** Any active tenant administrator or technician can ask Westy to
+investigate a threat; other users receive HTTP 403 ("Unavailable"). One threat can have at most one
+open investigation at a time, and each run checks **one online Windows computer** of that client
+whose Milepost Agent can run PowerShell jobs (not an archived computer, Mac or Linux).
+
+- When Milepost already knows the threat's computer (from a proven link on a single-computer
+  threat), that computer is fixed on the card. If it cannot run PowerShell checks, the card says
+  "Westy can't look at …. It needs a Windows computer with a current Milepost Agent."; if it is
+  offline, it says "… is offline now. Westy needs it online. Open this page again when it is back."
+- When Milepost does not know which computer the threat is on — because the threat is not in the
+  saved list yet, spans several computers, names no computer, or does not match a linked computer —
+  the card explains why and lists only the client's online eligible Windows computers ("Only
+  computers that are online are listed."). Computers whose Milepost Agent requires approval before
+  each check are marked `(asks for your OK before each check)`.
+- Pressing **Ask Westy to investigate** saves the request (`westy_threat.php`, returning "Westy is
+  on it.") so the background minute job (`cron/westy_workflow.php`) can read the threat live from
+  Bitdefender and drive the investigation. If Bitdefender's live answer names a different linked
+  computer than the one chosen, the job stops and says "Bitdefender says this threat is on another
+  computer. Ask Westy again for that one."
+
+**What Westy may do, and who answers checks.** Westy only looks: it never changes, stops, removes or
+repairs anything on the computer or at Bitdefender. It may run at most **8 checks** per run (or
+none, if the evidence is already clear), chosen only from 11 read-only PowerShell checks that
+Milepost wrote itself:
+
+- `file` (one file or folder from an entry of this threat that Milepost marked checkable; Westy can
+  pick only an entry ID from this threat, never a path of its own),
+- `startup`, `tasks`, `services`, `programs`, `connections`, `new_files`, `powershell_log`,
+  `sign_ins`, `accounts` and `protection`.
+
+Everything else — any free-form script, any change or repair, and even Milepost's other diagnostic
+scripts — is refused on the server before any reviewer or person sees it, and re-checked at the
+autonomy gate, reservation and delivery. A person cannot approve anything else, whatever their Westy
+permission or client settings. A refused proposal never runs and still counts as one of the 8
+checks.
+
+When the requester's Westy permission and the client's Westy settings allow automatic read-only
+checks and the computer has a current Milepost Agent with independent review, checks run
+automatically. Westy waits for an OK before each check when:
+
+- the requester's Westy permission is **Ask first** ("Your Westy permission is Ask first, so Westy
+  waits for your OK before each check."),
+- the client's or tenant's Westy settings hold read-only checks to **Ask first** ("The Westy
+  settings of this client are Ask first, so Westy waits for your OK before each check."), or
+- the computer has an older Milepost Agent without independent review ("This computer has an older
+  Milepost Agent, so Westy waits for your OK before each check.").
+
+Only the person who started the investigation or a tenant administrator can open **Review and answer
+the check** (or **See the checks** on `westy_diag.php`), approve or deny a waiting check, or press
+**Stop**. Another technician sees "Westy is waiting for … to allow its next check." (or "Westy is
+waiting for an administrator to allow its next check.") and has no link to the checks or **Stop**
+button. Pressing **Stop** cancels any waiting check and closes the investigation without sending an
+email ("Westy stopped. A check that already runs on the computer still finishes.").
+
+**While Westy works, closing the page, and the 2-hour limit.** While an investigation is open, the
+card refreshes by itself (or via **Show how far it is** without JavaScript) and shows one status
+line:
+
+- "Westy is starting. This can take a minute."
+- "Westy is waiting for other work to finish first." (an alert queue is running for the tenant)
+- "… is offline. Westy starts when it is back online." / "… is offline. Westy goes on when it is
+  back online."
+- "Westy is choosing its first check."
+- "Westy is looking at …: check N of at most 8."
+- "Westy needs your OK for its next check." (with **Review and answer the check**) or "Westy is
+  waiting for … to allow its next check."
+- "Westy has finished. Milepost is saving the result." or "Westy was stopped. Milepost is saving
+  that."
+
+When checks run automatically, the card says "You can close this page. Westy emails the alert
+address when it is done. If it can't finish within 2 hours, it stops and says so." When **Ask
+first** or an older Milepost Agent requires approval before each check, the card tells the requester
+or administrator "Keep this page open or come back to it to give your OK." — the minute job still
+runs if you leave, but Westy waits until someone answers each check.
+
+Every investigation has **2 hours** from the click to finish, including time spent waiting for
+approvals, an offline computer or other Westy work. Once 2 hours pass, no further AI call or check
+can run; the minute job closes the investigation, deletes the threat copy, records why it timed out
+("Westy did not finish within 2 hours.", "A check waited 2 hours for approval.", "The computer was
+offline for too long.", "The computer was busy with other work for 2 hours.", or "Westy is turned
+off or can't work on this computer."), and emails the alert address.
+
+**Results, asking again, and earlier diagnoses.** A finished investigation shows one of five
+verdicts with Milepost's own fixed guidance, followed by **In short**, **Next step** and
+**Everything Westy wrote** (all shown as escaped plain text, never links; if all three are empty,
+"Westy ended without a report."):
+
+- **Looks like a real attack** (`attack`): "Read the report now and act on it."
+- **Needs a closer look** (`suspicious`): "Read the report and look at the computer before you close
+  the threat."
+- **Westy thinks it is harmless** (`harmless`): "Nothing proves this for certain. Read why Westy
+  thinks so before you close the threat."
+- **Set off by Milepost's own work** (`ours`, when Milepost itself matched the threat's full command
+  to one of its own jobs on that computer and that job explains every alarm in an uncut threat):
+  "Milepost ran the same command on this computer. Read the report, then close the threat in
+  GravityZone." This is the only verdict with a green tag.
+  - When Westy says Milepost set it off without that server-side confirmation, the card instead
+    shows **Westy thinks Milepost's own work set it off** with a warning notice: "Milepost can't
+    confirm this for everything in the threat. Check it before you close the threat."
+  - If Milepost did match its own command on the computer while Westy picked another verdict, the
+    card adds "Milepost ran the same command on this computer."
+- **Westy can't tell** (`unclear`, also used whenever Westy's report does not begin in the agreed
+  format): "Read what Westy found and look at the computer yourself."
+
+**Westy can be wrong.** Every finished diagnosis reminds you: "Westy can be wrong. The threat stays
+open in GravityZone until someone closes it there." Because Westy read text that an attacker may
+have written, reassuring verdicts without Milepost's own job match carry a warning box.
+
+Once an investigation ends (finished, failed or stopped), an **Ask again** section with **Ask Westy
+again** lets staff start a new run. Up to **5 earlier diagnoses** stay below the newest one under
+**Earlier diagnoses (N)** (6 total shown, newest first). If any earlier run gave the attack verdict,
+the summary shows `· M said: Looks like a real attack` so it is not hidden. Each earlier diagnosis
+opens in full, so links from older emails remain useful even after someone asks again.
+
+**The email.** When an investigation finishes — and also when it fails without finishing —
+`cron/westy_workflow.php` sends one plain-text email to the tenant's configured alert email
+recipients. No email is sent when a person presses **Stop**, when investigating threats is switched
+off while a run is open, or when the tenant has no alert email address configured.
+
+Milepost reserves the email before handing it to the mail transport. Clear pre-send failures retry
+up to 3 times (after 1 minute, then 2 minutes). If the job stops mid-send (marked unknown after 10
+minutes) or the mail server returns an uncertain failure, Milepost marks the email unknown and never
+sends it again, so the same diagnosis is never emailed twice.
+
+The email contains only Milepost's own words and IDs:
+
+- **Included:** subject `Threat on <computer>: <result>` (using the verdict wording above or `Westy
+  did not finish`), result, reason when it did not finish (`Why: …`), scrubbed client and computer
+  names, incident number and severity when known, Milepost's fixed next-step sentence (or "Open the
+  threat to see what is known, or to ask Westy again." when it did not finish), and a direct link to
+  `bitdefender_threat.php`.
+- **Not included:** nothing that Bitdefender, an attacker or Westy wrote — no incident title, attack
+  types, commands, file paths, addresses, user names, check output, **In short**, **Next step** or
+  report text.
+
+While an email is still on its way, the card keeps checking for up to 15 minutes after the
+investigation ends. The **Email** line on the card shows:
+
+- "Milepost is about to send it."
+- "Milepost is sending it."
+- "It could not be sent yet. Milepost will try again."
+- "Sent at … UTC."
+- "Not sent: no alert address is set."
+- "It could not be sent."
+- "Milepost can't tell if it was sent."
+
+**What goes to the AI, what does not, and what is kept.** Everything from Bitdefender and from the
+computer is sent to the AI inside an untrusted-data envelope, never as instructions.
+
+- **Sent to the AI:** basic computer details from Milepost; a bounded, scrubbed summary of the
+  Bitdefender threat (incident metadata, shortened plain-word summary/cause, detections, MITRE
+  ATT&CK techniques, and unfolding entries with plain file/program paths, account names, hostnames
+  or IP addresses, sizes, hashes and Bitdefender actions); Milepost's own jobs on that computer
+  around the threat (15 minutes before the first entry to 15 minutes after the last, up to 24 hours
+  and 40 jobs nearest the alarm, noting whether a command matched a Milepost job); and the
+  schema-checked JSON answers from the read-only checks Westy runs, which can hold account names
+  (unexpected fields or values are dropped and counted).
+- **Not sent to the AI:** raw command lines, raw scripts, raw scheduled-task/startup/service
+  commands and raw registry data — Milepost describes them in fixed general terms instead, and a
+  script that matches a Milepost job is only named as that job, never quoted or described. User
+  profile folder names in paths are replaced with `(user)`. Full web addresses are reduced to host
+  or IP only, and text that looks like a password, token or encoded secret is hidden. The map of
+  checkable file paths stays on the server. Recent Milepost alerts and prior Westy case history are
+  omitted. On computers with independent review, the reviewer sees only the session's Milepost-made
+  task line, the proposed check with Westy's reason for it, the checks already done and the results
+  of the last two — never the threat copy.
+- **Temporary copy of the threat:** while an investigation is working, Milepost keeps the scrubbed
+  threat copy and any buffered AI reply waiting for the next minute in the `threat` and `late`
+  columns of `westy_threat_diagnoses`. The exact database statement that closes the row (`done`,
+  `failed` or `stopped`) sets both columns to `NULL`, and a table check constraint refuses any
+  closed row that still holds either one. No Bitdefender threat text enters the session's task line
+  ("Investigate Bitdefender incident N on this computer." or "Investigate a Bitdefender threat on
+  this computer."), audit log, error log or email.
+- **What stays:** the diagnosis metadata row in `westy_threat_diagnoses` (without `threat` or
+  `late`) and the linked Westy diagnostic session (`westy_diag_sessions` and `westy_diag_probes`:
+  the task line, the checks proposed or run, their validated JSON excerpts and Westy's final
+  report).
+
+**Known limits.**
+
+- **Links and cloud placeholders are skipped:** the `file` check opens only files on fixed local
+  drives and refuses links, cloud placeholder files and files behind links without opening or
+  recalling them; it also skips version descriptions when a link sits in the same folder, skips
+  hashing files over 200 MB, and skips signature checks whose certificate names an issuer server
+  Milepost does not know. The `new_files` check skips links and cloud placeholders, and `startup`
+  skips Startup folders behind links and does not load registry hives of users who are not signed
+  in.
+- **One Westy session or alert queue per tenant:** while a threat investigation has an open Westy
+  session, Westy's automatic alert queue (and new staff-started alert queues) for that tenant waits
+  until the investigation closes and its checks finish. Likewise, while an alert queue is active for
+  the tenant, a threat investigation waits for it first ("Westy is waiting for other work to finish
+  first.").
+
 ## Switching threats and threat alerts on and off
 
 Prerequisites: `security_gateway.enabled` is on, `security_gateway.customer_companies_enabled` is
@@ -1091,6 +1293,62 @@ Switch off in the opposite order. Each switch can be taken away on its own:
 3. **Disable on the Security Gateway last:** turn off `GATEWAY_CUSTOMER_INCIDENTS_ENABLED` on the
    Security Gateway after Milepost has stopped asking, so Milepost does not log repeated failed
    incident checks.
+
+## Switching Westy's investigations on and off
+
+No Security Gateway or Milepost Agent change is needed. Threat investigations use the existing
+Security Gateway incident-read channel and the existing Windows PowerShell job channel (older
+Windows Agents without independent review also work, with approval before each check).
+
+Prerequisites:
+
+- **Threats** is on for the tenant (`security_gateway.enabled`,
+  `security_gateway.customer_companies_enabled`, `security_gateway.customer_tenant_slugs` and
+  `security_gateway.customer_incidents_enabled` set to boolean `true`, with
+  `GATEWAY_CUSTOMER_INCIDENTS_ENABLED` on at the Security Gateway).
+- **Westy** is on and allowed for the tenant and client: AI is enabled and approved in **Automation
+  Approvals**, computer checks are enabled in Westy settings, `ai_staff.enabled` is not `false`, and
+  the client is not stopped or set to Off for read-only checks.
+- The existing one-minute Westy workflow cron (`cron/westy_workflow.php`) is running. That job does
+  all background threat work — reading threats from Bitdefender, stepping through open
+  investigations in the remaining seconds of each minute after normal alert work, and sending the
+  finished or failed emails. For emails to be delivered, the tenant also needs alert email
+  recipients configured.
+
+Switch on in this order:
+
+1. **Apply the migration first:** apply `portal/db/migrations/2026-12-24_westy_threat_diagnoses.sql`
+   through the normal migration release. It adds `westy_threat_diagnoses` and changes no existing
+   table, column, trigger or switch.
+2. **Switch on in `config.php`:** set `security_gateway.threat_diagnosis_enabled` to boolean `true`
+   (default `false`; literal `true` only). The **Westy's diagnosis** card then appears on threat
+   pages for connected clients.
+
+**While the switch is off or the table is missing.** While
+`security_gateway.threat_diagnosis_enabled` is `false` (or `customer_incidents_enabled` is `false`),
+the **Westy's diagnosis** card is hidden and direct requests to `westy_threat.php` or
+`bitdefender_threat.php?…&fragment=diagnosis` return HTTP 404 ("Threat not found."). If portal code
+is deployed before the migration is applied, the card stays hidden and those routes return HTTP 404
+even if the switch is `true`, ordinary Westy sessions and alert queues are unaffected, and
+`cron/westy_workflow.php` skips threat work cleanly without error. **Threats**, live threat details,
+threat alerts, cutting computers off and exclusions all keep working normally either way.
+
+**Switch off, and what happens to open investigations.** Set
+`security_gateway.threat_diagnosis_enabled` to `false` in `config.php` (turning off
+`customer_incidents_enabled` also turns investigations off).
+
+- **Immediately:** the card disappears, new requests return HTTP 404, and no further AI call, check
+  or job delivery can start for any open investigation — even if a person still has a pending check
+  open on `westy_diag.php`.
+- **On the next run of `cron/westy_workflow.php`:** every investigation that is still open (waiting
+  to read the threat, or working with an open session) is closed as stopped with reason
+  `switched_off` ("Investigating threats was turned off."). Its pending check is cancelled, its
+  diagnostic session closes as aborted, its temporary threat copy (`threat` and `late`) is deleted,
+  and **no email is sent** for it. A check already running on a computer still finishes there and
+  its result is ignored.
+- **Already-finished investigations:** any investigation whose Westy session had already finished or
+  failed before that pass still settles with its result and sends its email, and any email already
+  queued for delivery is still sent by `cron/westy_workflow.php`.
 
 ## Switching detections and the one-minute job on and off
 
@@ -1729,6 +1987,13 @@ file name and byte size. These tables hold no installer links, keys, log file co
 provider error texts. The log file itself is only in Milepost's private transfer storage, for 24
 hours.
 
+Each Westy threat investigation writes one row to `westy_threat_diagnoses` recording the client,
+computer, requester, incident reference and number, severity, state, reason, linked session ID,
+matched Milepost job ID (if any), timestamps and email status. Its `threat` and `late` columns hold
+the scrubbed threat copy and any buffered AI reply only while the row is open, and are cleared when
+the row closes. The checks and final report stay in the linked Westy diagnostic session
+(`westy_diag_sessions` and `westy_diag_probes`).
+
 **Audit entries.** Changes and Agent work write these entries to the audit log:
 
 - **`bitdefender_change_asked`** (with the person): written before Milepost calls the Security
@@ -1758,6 +2023,25 @@ hours.
   transfer entries (`file_transfer_request`, `file_transfer_result`, `file_transfer_download`, and
   `file_transfer_refused` if refused) in the requesting administrator's name, with transfer ID,
   `direction=pull`, outcome, byte size, SHA-256 and remote path.
+- **`westy_threat_started`** (with the person): written when staff ask Westy to investigate a
+  threat, recording the requester's user ID, request address, computer ID, `diagnosis=<id>`,
+  `client=<id>` and `incident=<number|unknown>`.
+- **`westy_threat_stopped`** (with the person) and **`westy_threat_finished`** (without a person):
+  written once when an investigation closes. `westy_threat_stopped` records the person and request
+  address for a **Stop** click (`state=stopped reason=stopped`); `westy_threat_finished` is written
+  by `cron/westy_workflow.php` with no user ID or request address for `done`, `failed` or
+  background-stopped runs (including `reason=switched_off`). Both record the computer ID,
+  `diagnosis=<id>`, `session=<id>` (if started), `state=`, `reason=` (if any) and `checks=<count>`.
+- **`westy_threat_mail`** (without a person): written when an investigation's email settles to
+  `sent`, `failed`, `unknown` or `no_address`, with computer ID, `diagnosis=<id> mail=<state>
+  tries=<count>`.
+- **Westy diagnostic session entries:** `cron/westy_workflow.php` and the session endpoints also
+  write `assistant_diag_start` (with `diagnosis=<id>`), `assistant_diag` (each planner and
+  independent-reviewer AI call, counted toward the requester's assistant rate budget),
+  `assistant_diag_note` (refused or pending checks, errors and completion metadata),
+  `assistant_diag_exec` (each dispatched check job and its script SHA-256 prefix), and
+  `assistant_diag_abort` if stopped on `westy_diag.php`. None of these entries records Bitdefender
+  threat text, check output, Westy's report or echoed provider error text.
 
 **One email to the tenant's alert address.** The five-minute status refresh job sends at most one
 plain-text email per `bitdefender_actions` row to the tenant's configured alert email recipients
@@ -1780,6 +2064,16 @@ what was asked for, the client or clients (or "not known in Milepost"), who aske
 was asked for, the warning "If nobody on your team did this, check who can sign in to Milepost as an
 administrator.", and a link to `bitdefender_agent.php` (for module changes, uninstalls and log
 collections), `agent.php` (for cut-off and reconnect) or **Excluded alerts** (for exclusions).
+
+For a **Westy threat investigation**, `cron/westy_workflow.php` sends at most one plain-text email
+to the tenant's configured alert email recipients once the investigation finishes or fails (nothing
+is sent if no recipients are configured, if a person pressed **Stop**, or if investigating threats
+was switched off while it was open). Clear pre-send failures retry up to 3 times; an uncertain send
+outcome settles as `unknown` and is never resent. The subject is `Threat on <computer>: <result>`
+(using Milepost's verdict label or `Westy did not finish`). The body carries only Milepost's own
+fixed words and IDs — result, reason when unfinished, scrubbed client and computer names, incident
+number and severity when known, Milepost's next-step note and a link to `bitdefender_threat.php` —
+never Bitdefender's threat details, check output or Westy's report.
 
 **Which time each text shows.** Milepost keeps three clocks distinct in UTC and names which one it
 is showing:
@@ -1984,6 +2278,14 @@ HTTP 404). As long as the reader (`security_gateway.enabled`, `customer_companie
 | "This computer has the client's included protection, and it can't get it back after an uninstall. First record which computer takes its place: open the installation page of the new computer and press Record replacement. Then open this page again. If you can't record it there, ask 8 West." / "This computer has the client's included protection. Remove Bitdefender on the computer itself. The protection can move to another computer only while Bitdefender still has its record of this one, and an uninstall from here could delete that record. The installation page of the new computer shows the next steps." / "This computer has the client's included protection, but Bitdefender has not confirmed it yet. Without that, the protection could never move to another computer. Milepost checks by itself. Open this page again in an hour. If it still says this, ask 8 West." / "Milepost can't tell for certain whether this computer has the client's included protection. If someone asked for it in the last 15 minutes, wait and open this page again. Otherwise ask 8 West to check it before you remove anything." | **Administrator:** Follow the message: record the replacement computer first when uninstall moves are on, remove Bitdefender by hand on the old computer when `customer_uninstall_moves_enabled` is off, wait an hour for included-protection confirmation (or 15 minutes for a recent request), or ask 8 West if the message persists. If the page says "What Milepost knows about paid orders and included protection has changed since you opened this page. Read it again before you uninstall Bitdefender. Nothing was sent.", reload and review again before confirming. |
 | "Removal not confirmed" / "Neither Bitdefender nor Milepost's Agent could confirm that Bitdefender is gone." / "Not confirmed. It was not done within 7 days. Look on the computer itself." / "Milepost already asked Bitdefender to uninstall it, and never asks twice. Look in GravityZone." | **Administrator:** **Removal not confirmed** is final; Milepost is no longer checking, and sends no second uninstall after one that was sent or may have been sent. Look on the computer itself to see whether Bitdefender is still installed, check GravityZone, and remove it there or on the computer if needed. **Operator:** Check syslog tag `milepost-bitdefender-status-refresh` for `checks_begun=`, `checks_refused=`, `checks_failed=` and `work_*`, and confirm `bitdefender_agent_work` exists. |
 | "Was removed" / "Bitdefender has seen a computer with this name since. If Bitdefender was installed here again, link that record on the page of this computer." / "Milepost has no current list of this client's computers at Bitdefender, so it can't tell whether Bitdefender was installed again since." | **Administrator:** Milepost's Agent confirmed removal earlier, but either a computer with this name appeared in Bitdefender afterward (link that record on the computer's page if Bitdefender was reinstalled) or the client's saved computer list is not current right now (wait for the next status refresh or press **Check now** in **Protection → Computers**). |
+| "Westy isn't available for this client now. Check Westy settings." / "Westy isn't available now. Check Westy settings, then try again." / "Westy is turned off or can't work on this computer." / "Westy was asked a lot in a short time. Try again in a few minutes." | **Technician:** For the rate-limit notice, wait a few minutes and try again. Otherwise ask an administrator to check Westy settings. **Operator / Administrator:** Confirm AI is enabled and approved in **Automation Approvals**, computer checks are allowed in Westy settings, `ai_staff.enabled` is not `false`, and the client is not stopped or set to Off for read-only checks. |
+| "This client has no Windows computer that Westy can look at." / "None of this client's Windows computers is online now. Westy needs the computer online." / "That computer is offline now. Westy needs it online. Try again when it is back." / "Bitdefender says this threat is on another computer. Ask Westy again for that one." / "The computer was moved to another client or removed." | **Technician:** Westy investigates one online Windows computer whose Milepost Agent can run PowerShell jobs (not a computer cut off from the network, Mac, Linux or an archived entry). Wait until the computer is back online (or reconnect it if it is cut off), then reload and ask again. If Bitdefender named another computer, pick that one on the threat page; if the computer is not linked yet, link it in **Protection → Computers**. The same applies to "Westy can't look at that computer for this threat. Check the computer below and try again." |
+| "Westy did not finish within 2 hours." / "A check waited 2 hours for approval." / "The computer was offline for too long." / "The computer was busy with other work for 2 hours." | **Technician:** An investigation has 2 hours from start to finish, including waiting. Make sure the computer is online and no Westy alert queue is tying up the tenant, then press **Ask Westy again**. When **Ask first** applies or the computer has an older Milepost Agent, keep the threat page open (or come back to it) so the requester or an administrator can answer **Review and answer the check**. **Operator:** Confirm `cron/westy_workflow.php` is running every minute and check its output and heartbeat. |
+| "Bitdefender did not answer, so Westy could not read the threat." / "Bitdefender doesn't let Milepost read this client's threats. Check the client's plan and Milepost's access in GravityZone." / "Bitdefender no longer has this threat." / "This client is not connected to a Bitdefender company. Connect it, then ask Westy again." | **Technician:** If Bitdefender did not answer, wait a minute and press **Ask Westy again** (or open the incident in GravityZone). If Bitdefender no longer has the threat, return to **Threats** and press **Check now**. For a refused or unconnected client, check the client's plan in GravityZone and its company connection on **Client setup**. **Operator:** Check Security Gateway reachability, timeouts and Bitdefender API permissions for client incidents. |
+| "Westy needs your OK for its next check." / "Westy was not stopped. It may be done already, or someone else asked for it." / "This check is no longer allowed for the threat. No command was sent. Open the threat to see where it stands." | **Technician:** Open **Review and answer the check** to approve or deny the waiting check (only the requester or a tenant administrator can answer checks or press **Stop**). If the check is no longer allowed, return to the threat page to see whether the run timed out, stopped, was switched off, or its computer moved. To avoid answering every check, check your Westy permission, the client's Westy settings or whether the computer needs a newer Milepost Agent. |
+| "Westy could not finish its work." / "Something went wrong in Milepost." / "Investigating threats was turned off." / "The person who started it can no longer use Milepost." | **Technician:** Press **Ask Westy again** if offered (and open **See the checks** to read any checks already done), or investigate the threat directly using GravityZone and the computer's page. **Operator:** Check PHP error logs for `[milepost] Westy threat` entries, check `cron/westy_workflow.php` and AI provider or AI staff holds, and confirm `security_gateway.threat_diagnosis_enabled` and `customer_incidents_enabled` are both `true`. |
+| "Not sent: no alert address is set." / "It could not be sent." / "Milepost can't tell if it was sent." | **Technician:** The full report is already on the threat page under **Westy's diagnosis**. **Operator:** Check that alert email recipients are configured for the tenant and verify mail delivery settings. Milepost retries clear pre-send failures up to 3 times; when the outcome is unknown, Milepost never resends so the same diagnosis is not emailed twice. |
+| "Milepost can't check how far Westy is just now. Reload the page to see it." / "Milepost can't update this part just now. Reload the page before you ask Westy." | **Technician:** Reload the threat page; an open investigation keeps running in the background while live updates are unavailable. **Operator:** If reloads also fail, check portal availability, session health and PHP error logs. |
 
 Common states and reasons for interrupted or unclear installations:
 
