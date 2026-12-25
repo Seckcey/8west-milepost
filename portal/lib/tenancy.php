@@ -152,6 +152,7 @@ function tenant_scoped_tables(): array
         'automation_standing_policy',
         'automation_standing_policy_history',
         'automations',
+        'bitdefender_actions',
         'bitdefender_client_protection',
         'bitdefender_customer_deployments',
         'bitdefender_deployment_events',

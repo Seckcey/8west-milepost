@@ -503,6 +503,7 @@ $ddl = [
         PRIMARY KEY (tenant_id, review_key)) ENGINE=InnoDB",
     "CREATE TABLE bitdefender_saved_software (tenant_id INT NOT NULL DEFAULT 1, agent_id INT NOT NULL,
         PRIMARY KEY (tenant_id, agent_id)) ENGINE=InnoDB",
+    "CREATE TABLE bitdefender_actions (id BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE bitdefender_saved_status (tenant_id INT NOT NULL DEFAULT 1, scope_id INT NOT NULL, kind VARCHAR(20) NOT NULL,
         PRIMARY KEY (tenant_id, scope_id, kind)) ENGINE=InnoDB",
     "CREATE TABLE suite_managed_providers (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",

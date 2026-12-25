@@ -101,6 +101,62 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
     assert.match(await page.locator('#group-installation h3 + ul').textContent(), /The Milepost agent on this computer is too old to install Bitdefender\. It needs 1\.25\.2 or newer\. Update it first\.[\s\S]*Practice server/, 'the others are named with their reasons');
     assert.equal(await page.getByRole('button', { name: 'Install on the ticked computers', exact: true }).count(), 1);
   }
+  if (screen === 'bitdefender_threat.php' && state === 'set-off-by-our-agent') {
+    assert.equal(status, 200);
+    assert.equal(await page.locator('#bitdefender-network a[href^="bitdefender_isolate.php?id="]').count(), 1, 'its computer can be cut off');
+    assert.equal(await page.locator('#bd-threat a[href^="bitdefender_exclude.php?client_id=10&incident="]').count(), 1, 'and its alert excluded');
+  }
+  if (screen === 'agent.php' && state === 'bitdefender-network') {
+    const way = page.locator('#bitdefender-network a[href^="bitdefender_isolate.php?id="]');
+    assert.deepEqual(await way.allInnerTexts(), [role === 'admin' ? 'Cut off from the network…' : 'Check whether it is cut off']);
+  }
+  if (screen === 'bitdefender_isolate.php') {
+    assert.equal(status, 200);
+    const card = page.locator('#bd-isolation');
+    const words = await card.innerText();
+    const buttons = await card.locator('button').allInnerTexts();
+    if (state === 'no-js') {
+      assert.equal(await card.getByRole('link', { name: 'Show its state', exact: true }).count(), 1, 'without the script a person asks for it');
+    } else if (state === 'not-cut-off' || state === 'server' || state === 'no-js-state') {
+      assert.match(words, /Not cut off/);
+      assert.deepEqual(buttons, ['Cut off from the network']);
+      assert.equal(await card.locator('#bd-typed-name[required]').count(), state === 'server' ? 1 : 0, 'only a server asks for its name');
+    } else if (state === 'cut-off') {
+      assert.match(words, /Cut off from the network since .+, by Avery Quinn\./);
+      assert.deepEqual(buttons, role === 'admin' ? ['Reconnect'] : []);
+      if (role === 'tech') assert.match(words, /Only an administrator can cut a computer off or reconnect it\./);
+    } else if (state === 'on-its-way') {
+      assert.match(words, /Being cut off[\s\S]*on its way\. Bitdefender has not confirmed it yet\. The computer has not picked it up yet\. It may be turned off or offline\./);
+      assert.deepEqual(buttons, ['Reconnect']);
+      assert.equal(await card.getAttribute('data-bd-again'), '5');
+    } else {
+      assert.equal(state, 'not-linked');
+      assert.match(words, /Milepost does not know which record at Bitdefender is this computer\./);
+      assert.deepEqual(buttons, []);
+    }
+  }
+  if (['bitdefender_isolate.php', 'bitdefender_exclude.php', 'bitdefender_exclusions.php'].includes(screen)) {
+    const forms = await page.locator('main form[method="post"]').evaluateAll(all => all.map(form => form.querySelector('input[name="form"]')?.value ?? ''));
+    assert.ok(forms.every(form => /^[a-f0-9]{32}$/.test(form)) && new Set(forms).size === forms.length, 'every form has its own mark, so that it asks once');
+  }
+  if (screen === 'bitdefender_exclude.php') {
+    assert.equal(status, 200);
+    const boxes = await page.locator('input[name="clients[]"]').evaluateAll(all => all.map(box => [box.value, box.checked]));
+    assert.ok(boxes.length > 1, 'several clients to choose from');
+    assert.deepEqual(boxes.filter(([, ticked]) => ticked).map(([client]) => client), ['10'], 'the other clients are for the person to tick');
+    assert.equal(await page.locator('input[type="hidden"][name="alert"]').count(), 1, 'one alert needs no choice');
+  }
+  if (screen === 'bitdefender_exclusions.php') {
+    assert.equal(status, 200);
+    const words = await page.locator('#bd-exclusions').innerText();
+    const counts = [await page.locator('#bd-exclusions article').count(), await page.locator('#bd-exclusions form').count()];
+    if (state === 'none') assert.match(words, /Alerts from Milepost's own Agent \(0\)[\s\S]*Other exclusions in GravityZone \(0\)/);
+    else if (state === 'no-answer') assert.match(words, /This does not mean that there are none\./);
+    else if (state === 'no-js') assert.equal(await page.getByRole('link', { name: 'Show the exclusions', exact: true }).count(), 1, 'without the script a person asks for them');
+    else assert.match(words, /<b>text from a person stays text<\/b>/);
+    if (state === 'before-removing') assert.match(await page.locator('#bd-exclusions details').first().textContent(), /It stays, so the alert stays excluded for \S/);
+    assert.deepEqual(counts, ['none', 'no-answer', 'no-js'].includes(state) ? [0, 0] : [6, role === 'admin' ? 3 : 0], 'one of ours is also for a client that Milepost does not know');
+  }
   if (screen === 'clients.php' && role === 'admin') {
     if (state === 'add-client-more-options') {
       assert.equal(status, 200);

@@ -64,7 +64,7 @@ $schema = $base . '_alerts_' . bin2hex(random_bytes(3));
 $root = sys_get_temp_dir() . '/mp-alert-lifecycle-' . bin2hex(random_bytes(6));
 foreach (['lib', 'config', 'cron'] as $dir) mkdir($root . '/' . $dir, 0700, true);
 // Real writers and tenant locks; omit unrelated integration hooks. No network transport is loaded.
-foreach (['bootstrap.php', 'tenancy.php', 'policy.php', 'alerts.php', 'alert_ignore.php', 'alert_rule_keys.php', 'alert_dependency.php', 'alert_reminders.php',
+foreach (['bootstrap.php', 'tenancy.php', 'policy.php', 'alerts.php', 'alert_ignore.php', 'alert_rule_keys.php', 'alert_dependency.php', 'bitdefender_cut_off.php', 'alert_reminders.php',
     'baseline_repair.php','baseline_alerts.php','self_healing.php','script_runs.php'] as $file) {
     copy(__DIR__ . '/../lib/' . $file, $root . '/lib/' . $file);
 }

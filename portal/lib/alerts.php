@@ -697,29 +697,37 @@ function alerts_sweep_offline_locked(PDO $pdo, string $now): array
     $resolved = alerts_resolve_archived($pdo, $tid, $now);
     if (function_exists('alert_ignore_resolve_matching')) $resolved += alert_ignore_resolve_matching($pdo, $tid, $now);
 
-    $activeByAgent = [];
+    $activeByAgent = $messages = [];
     $actSt = $pdo->prepare(
-        "SELECT a.agent_id, a.id FROM alerts a JOIN agents ag ON ag.id = a.agent_id
+        "SELECT a.agent_id, a.id, a.message FROM alerts a JOIN agents ag ON ag.id = a.agent_id
           WHERE a.rule_key='offline' AND a.status IN('open','acked') AND ag.tenant_id = ?"
     );
     $actSt->execute([$tid]);
     foreach ($actSt as $r) {
         $activeByAgent[(int)$r['agent_id']] = (int)$r['id'];
+        $messages[(int)$r['agent_id']] = (string)$r['message'];
     }
     $rowsSt = $pdo->prepare('SELECT id, hostname, display_name, last_seen_at FROM agents WHERE is_archived=0 AND tenant_id = ?');
     $rowsSt->execute([$tid]);
     $rows = $rowsSt->fetchAll();
+    require_once __DIR__ . '/bitdefender_cut_off.php';
+    $cutOff = mp_bd_cut_off_computers($pdo);
     foreach ($rows as $r) {
         $aid = (int)$r['id'];
         if (maintenance_active_for_agent($aid, $nowTs)) continue;   // quiet hours pause offline alerts
         $isOffline = alert_agent_offline($aid, $r['last_seen_at'], $nowTs);
         $active    = $activeByAgent[$aid] ?? null;
-        if ($isOffline && !$active) {
+        $lastSeen = !empty($r['last_seen_at']) ? strtotime($r['last_seen_at'] . ' UTC') : null;
+        $mins = $lastSeen ? (int)floor(($nowTs - $lastSeen) / 60) : 0;
+        $plain = $lastSeen ? "Offline — last seen {$mins}m ago" : 'Offline — never checked in';
+        if ($isOffline && $active) {
+            // It was cut off, reconnected or confirmed after the alert opened: the same alert says so.
+            $msg = mp_bd_cut_off_message($messages[$aid], $cutOff[$aid] ?? null, $r['last_seen_at'], $plain);
+            if ($msg !== null) $pdo->prepare('UPDATE alerts SET message = ? WHERE id = ?')->execute([$msg, $active]);
+        } elseif ($isOffline) {
             $orule = alert_offline_rule($aid);
             $offMin = $orule['for_min'];
-            $lastSeen = !empty($r['last_seen_at']) ? strtotime($r['last_seen_at'] . ' UTC') : null;
-            $mins = $lastSeen ? (int)floor(($nowTs - $lastSeen) / 60) : 0;
-            $msg  = $lastSeen ? "Offline — last seen {$mins}m ago" : 'Offline — never checked in';
+            $msg  = mp_bd_cut_off_offline($cutOff[$aid] ?? null, $r['last_seen_at']) ?? $plain;
             if (function_exists('alert_ignore_blocks_open') && alert_ignore_blocks_open($pdo, $aid, 'offline', 'offline')) continue;
             $id   = alert_insert($pdo, $aid, 'offline', 'offline', '', $orule['severity'], 'gt', (float)$offMin, (float)$mins, $msg, $now);
             // Dependency suppression (Phase 2.3 slice 3): while this device's policy-declared
@@ -729,7 +737,7 @@ function alerts_sweep_offline_locked(PDO $pdo, string $now): array
             alert_enqueue($pdo, $id, 'open', [], alert_dependency_reason($pdo, $aid));
             svc_notify_alert_event($pdo, $id, 'opened');
             $opened++;
-        } elseif (!$isOffline && $active) {
+        } elseif ($active) {
             alert_resolve($pdo, $active, null, $now);
             alert_enqueue($pdo, $active, 'resolve', [], alert_dependency_reason($pdo, $aid));
             svc_notify_alert_event($pdo, $active, 'resolved');

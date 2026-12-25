@@ -31,7 +31,7 @@ function mp_bd_threat_alert_notes(PDO $p, array $raw): array { return [['text' =
 PHP);
 file_put_contents($root . '/lib/auth.php', "<?php require_once __DIR__ . '/render.php';");
 foreach(['westy_runbook_queue','westy_opportunities_render','westy_feedback','westy_feedback_render','westy_help_health','westy_help_health_render','native_management',
-    'agent_modules','jobs','job_dispatch','update_policy_view','winget','scripts','tools','isolation','rustdesk','lan','bitdefender_deploy_panel'] as $edge){
+    'agent_modules','jobs','job_dispatch','update_policy_view','winget','scripts','tools','isolation','rustdesk','lan','bitdefender_deploy_panel','bitdefender_isolation'] as $edge){
     $written[]='lib/'.$edge.'.php';
     file_put_contents($root.'/lib/'.$edge.'.php',"<?php\n");
 }

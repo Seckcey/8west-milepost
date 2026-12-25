@@ -12,6 +12,7 @@ require_once __DIR__ . '/../lib/bitdefender_saved_computers.php';
 require_once __DIR__ . '/../lib/bitdefender_threats.php';
 require_once __DIR__ . '/../lib/bitdefender_group_view.php';   // what came of an installation
 require_once __DIR__ . '/../lib/bitdefender_setup_actions.php';
+require_once __DIR__ . '/../lib/bitdefender_actions.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';   // client_dashboard_lead(), for one client's Protection
 
 enforce_https();
@@ -181,7 +182,8 @@ $csrf = csrf_token();
 // One client's Protection is a tab of that client: its crumb and row of tabs lead the page, with
 // Protection marked, above Protection's own head and row. All clients' Protection has no client row.
 $clientLead = $clientId > 0 && $client !== null ? client_dashboard_lead($user, $client, mp_bd_workspace_url('computers', $clientId)) : '';
-$model = compact('user', 'clientLead', 'provider', 'query', 'clientId', 'client', 'clients', 'clientNames', 'now', 'csrf', 'connected', 'threats') + $access + $data;
+$model = compact('user', 'clientLead', 'provider', 'query', 'clientId', 'client', 'clients', 'clientNames', 'now', 'csrf', 'connected', 'threats') + $access + $data
+    + ['isolation' => mp_bd_actions_config((string)$slug, $rawConfig, 'isolation') !== null, 'exclusions' => mp_bd_actions_config((string)$slug, $rawConfig, 'exclusions') !== null];
 
 // The page's script asks for the results alone after a check. A notice waits for the page itself.
 if (isset($query['fragment'])) {

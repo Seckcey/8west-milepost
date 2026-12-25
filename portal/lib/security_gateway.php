@@ -11,6 +11,8 @@
 declare(strict_types=1);
 
 const MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES = 1048576;
+// The one list that can be longer: up to 1,000 rules, each with the clients it is for.
+const MP_SECURITY_GATEWAY_MAX_EXCLUSIONS_BYTES = 8388608;
 const MP_SECURITY_GATEWAY_MAX_ENDPOINTS = 500;
 const MP_SECURITY_GATEWAY_MAX_SYNC_RUNS = 100;
 const MP_SECURITY_GATEWAY_MAX_ACTIONS = 100;
@@ -30,6 +32,12 @@ const MP_SECURITY_GATEWAY_CUSTOMER_REASONS = ['not_mapped', 'authorization_chang
     'connection_required', 'busy', 'conflict', 'provider_timeout', 'service_failure', 'incidents_refused', 'incident_not_listed'];
 const MP_SECURITY_GATEWAY_CUSTOMER_REASON_ROUTES = ['customer_packages', 'customer_endpoints', 'customer_status_computers', 'customer_installation_link',
     'customer_companies', 'customer_subscription', 'customer_binding', 'customer_incidents', 'customer_incident'];
+/** The same for a change of a client's computer and for exclusion rules (bitdefender_actions_wire.php). */
+const MP_SECURITY_GATEWAY_ACTION_REASONS = ['invalid_request', 'disabled', 'computer_not_listed', 'action_not_found', 'exclusion_not_listed', 'not_mapped', 'authorization_changed',
+    'connection_required', 'evidence_stale', 'computer_changed', 'already_so', 'in_progress', 'key_reused', 'state_unreadable', 'modules_unreadable', 'module_not_changeable',
+    'server_not_allowed', 'not_windows', 'computer_offline', 'exclusion_not_ours', 'refused_right', 'refused_by_bitdefender', 'busy', 'provider_timeout', 'service_failure'];
+const MP_SECURITY_GATEWAY_ACTION_ROUTES = ['customer_control', 'customer_action', 'customer_action_detail', 'customer_action_by_key',
+    'exclusions', 'exclusion_add', 'exclusion_remove'];
 
 /** Literal-true, default-off release gate. */
 function mp_security_gateway_enabled(?array $raw = null): bool
@@ -450,6 +458,28 @@ function mp_security_gateway_route(string $tenant, string $operation, ?string $r
         if (count($parts) !== 2 || !mp_security_gateway_reference_valid($parts[0], 'customer') || !mp_security_gateway_reference_valid($parts[1], 'incident')) return null;
         return ['method' => 'GET', 'path' => $root . '/customers/' . $parts[0] . '/incidents/' . $parts[1], 'success_statuses' => [200]];
     }
+    if (in_array($operation, ['customer_control', 'customer_action', 'customer_action_detail', 'customer_action_by_key'], true) && is_string($reference)) {
+        $parts = explode('/', $reference);
+        if (count($parts) !== 2 || !mp_security_gateway_reference_valid($parts[0], 'customer')) return null;
+        $base = $root . '/customers/' . $parts[0];
+        return match (true) {
+            $operation === 'customer_control' && mp_security_gateway_reference_valid($parts[1], 'endpoint')
+                => ['method' => 'GET', 'path' => $base . '/endpoints/' . $parts[1] . '/control', 'success_statuses' => [200]],
+            $operation === 'customer_action' && mp_security_gateway_reference_valid($parts[1], 'endpoint')
+                => ['method' => 'POST', 'path' => $base . '/endpoints/' . $parts[1] . '/client-actions', 'success_statuses' => [200, 202]],
+            $operation === 'customer_action_detail' && mp_security_gateway_reference_valid($parts[1], 'client_action')
+                => ['method' => 'GET', 'path' => $base . '/client-actions/' . $parts[1], 'success_statuses' => [200]],
+            $operation === 'customer_action_by_key' && preg_match('/^mpa_[a-f0-9]{32}$/D', $parts[1]) === 1
+                => ['method' => 'GET', 'path' => $base . '/client-actions/by-key/' . $parts[1], 'success_statuses' => [200]],
+            default => null,
+        };
+    }
+    if ($operation === 'exclusions' && $reference === null) return ['method' => 'GET', 'path' => $root . '/exclusions', 'success_statuses' => [200]];
+    if ($operation === 'exclusion_add' && $reference === null) return ['method' => 'POST', 'path' => $root . '/exclusions', 'success_statuses' => [200, 201, 202]];
+    if ($operation === 'exclusion_remove') {
+        return mp_security_gateway_reference_valid($reference, 'exclusion')
+            ? ['method' => 'POST', 'path' => $root . '/exclusions/' . $reference . '/remove', 'success_statuses' => [200, 202]] : null;
+    }
     $aboutCustomer = ['customer_packages' => '/packages', 'customer_endpoints' => '/endpoints', 'customer_status_computers' => '/status-computers',
         'customer_incidents' => '/incidents'];
     if (isset($aboutCustomer[$operation])) {
@@ -495,6 +525,8 @@ function mp_security_gateway_reference_valid(mixed $value, string $kind): bool
         'sync_run' => '/^sync_[a-f0-9]{32}$/D',
         'package' => '/^pkg_[a-f0-9]{32}$/D',
         'incident' => '/^inc_[a-f0-9]{32}$/D',
+        'client_action' => '/^cac_[a-f0-9]{32}$/D',
+        'exclusion' => '/^xr_[a-f0-9]{32}$/D',
         'company' => '/^cmp_[a-f0-9]{32}$/D',
         'customer' => '/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/D',
         default => null,
@@ -570,12 +602,13 @@ function mp_security_gateway_request(
     if ($route['method'] !== 'GET') $headers[] = 'Content-Type: application/json';
 
     $sender = $transport ?? 'mp_security_gateway_transport';
+    $limit = $resource === 'exclusions' ? MP_SECURITY_GATEWAY_MAX_EXCLUSIONS_BYTES : MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES;
     try {
         $response = $sender(
             (string)$config['base_url'] . $path,
             $headers,
             (int)$config['timeout_seconds'],
-            MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES,
+            $limit,
             $route['method'],
             $requestBody
         );
@@ -610,17 +643,18 @@ function mp_security_gateway_request(
         $known = match (true) {
             in_array($resource, ['customer_provision_review','customer_provision_adopt'], true) => array_keys(MP_SECURITY_GATEWAY_REVIEW_REFUSALS),
             in_array($resource, MP_SECURITY_GATEWAY_CUSTOMER_REASON_ROUTES, true) => MP_SECURITY_GATEWAY_CUSTOMER_REASONS,
+            in_array($resource, MP_SECURITY_GATEWAY_ACTION_ROUTES, true) => MP_SECURITY_GATEWAY_ACTION_REASONS,
             default => [],
         };
         if ($known !== [] && strlen($response['body']) <= MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES) {
             $reason = json_decode($response['body'], true, 8)['error']['reason'] ?? null;
             if (is_string($reason) && in_array($reason, $known, true)) $failure['reason'] = $reason;
             // A newer Gateway may give a reason this version does not know. For a client that is not the same as giving none.
-            elseif ($reason !== null && $known === MP_SECURITY_GATEWAY_CUSTOMER_REASONS) $failure['reason'] = 'unrecognized';
+            elseif ($reason !== null && in_array($known, [MP_SECURITY_GATEWAY_CUSTOMER_REASONS, MP_SECURITY_GATEWAY_ACTION_REASONS], true)) $failure['reason'] = 'unrecognized';
         }
         return $failure;
     }
-    if ($response['body'] === '' || strlen($response['body']) > MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES) {
+    if ($response['body'] === '' || strlen($response['body']) > $limit) {
         return ['ok' => false, 'error' => 'invalid_response'];
     }
     try {

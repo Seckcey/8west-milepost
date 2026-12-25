@@ -9,6 +9,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 require_once __DIR__ . '/../lib/bitdefender_threats.php';
+require_once __DIR__ . '/../lib/bitdefender_threat_actions.php';
 require_once __DIR__ . '/../lib/westy_threat_view.php';
 
 enforce_https();
@@ -77,7 +78,7 @@ if (!mp_bd_customer_uuid_valid($client['suite_customer_id'])) {
 $incident = $details['incident'] ?? $known;
 $agent = $computers[$incident['computer']['endpoint_ref'] ?? ''] ?? null;
 $model = ['clientId' => $clientId, 'clientName' => (string)$client['name'], 'ref' => $ref, 'incident' => $incident, 'checkedAt' => $known === null ? null : $saved['checked_at'],
-    'agent' => $agent, 'details' => $details, 'refusal' => $refusal, 'now' => $live ? time() : $now];
+    'agent' => $agent, 'actions' => mp_bd_threat_actions(db(), $slug, $raw, $user, $agent), 'details' => $details, 'refusal' => $refusal, 'now' => $live ? time() : $now];
 $westy = $fragment === '1' ? null : westy_threat_model(db(), $user, $client, $ref, $incident, $agent, $now, $closed);
 if ($fragment === 'diagnosis' && $westy === null) {
     http_response_code(404);

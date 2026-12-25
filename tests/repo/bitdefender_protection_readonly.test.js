@@ -34,7 +34,7 @@ const online = name => /\b(?:curl_exec|curl_multi_exec|fsockopen|stream_socket_c
 // What starts, repeats, links or recovers an installation, or changes a client's Bitdefender setup.
 const CHANGES = ['bd_deploy_handle_request', 'bd_deploy_create', 'bd_deploy_transition', 'bd_deploy_record_match', 'bd_deploy_recover_from_job',
   'bd_deploy_reconcile', 'bd_worker_run_tenant', 'mp_cprp_handle_post', 'mp_bd_customer_connect', 'mp_bd_provision_create', 'mp_bd_auto_enqueue',
-  'mp_bd_auto_setup', 'mp_bd_auto_retry', 'mp_bd_auto_run_tenant', 'mp_bd_edr_choice_save'];
+  'mp_bd_auto_setup', 'mp_bd_auto_retry', 'mp_bd_auto_run_tenant', 'mp_bd_edr_choice_save', 'mp_bd_action_ask', 'mp_bd_action_send'];
 const changes = name => CHANGES.includes(name);
 const gateway = name => name === 'mp_security_gateway_transport';
 
@@ -53,13 +53,18 @@ test('saved status is only for showing: installation, claim, link and recovery c
   const saved = /mp_bd_saved_|mp_bd_software_|MP_BD_SAVED_|bitdefender_saved_/;
   const files = ['lib', 'public', 'cron'].flatMap(folder => fs.readdirSync(path.join(PORTAL, folder), { recursive: true })
     .map(file => `${folder}/${String(file).replace(/\\/g, '/')}`)).filter(file => file.endsWith('.php') && saved.test(code(read(file))));
-  assert.deepEqual(files.sort(), ['cron/bitdefender_status_refresh.php', 'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_refresh.php',
+  // The two about changes only find a computer's record and the connected clients in it. The page reads again live, and the Gateway checks both.
+  assert.deepEqual(files.sort(), ['cron/bitdefender_status_refresh.php', 'lib/bitdefender_exclusions.php', 'lib/bitdefender_isolation.php', 'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_refresh.php',
     'lib/bitdefender_saved_software.php', 'lib/bitdefender_saved_status.php', 'lib/bitdefender_saved_view.php', 'lib/bitdefender_setup_actions.php',
     'lib/bitdefender_threat_alerts.php', 'lib/bitdefender_threats.php', 'lib/bitdefender_workspace_view.php', 'lib/tenancy.php', 'lib/westy_threat.php', 'public/bitdefender.php', 'public/bitdefender_provision.php',
     'public/bitdefender_refresh.php', 'public/bitdefender_threat.php', 'public/westy_threat.php']);
   assert.doesNotMatch(post, saved, 'nothing submitted is decided from it');
   // Asking Westy takes one thing from it: the number of the incident, to name it. Its job reads the threat itself.
   assert.deepEqual(code(read('public/westy_threat.php')).match(/\$(?:saved|incident)\b(?!\s*=(?!=))[^;?:]*/g), ["$saved) && $saved['state'] === 'ok' ", "$saved['payload']['items'], null, 'incident_ref')[$ref] ", "$incident['number']) ", "$incident['number'] "]);
+  for (const file of ['lib/bitdefender_exclusions.php', 'lib/bitdefender_isolation.php']) {
+    const used = new Set(read(file).match(/\bmp_bd_(?:saved|software)_\w+(?=\()/g));
+    assert.deepEqual([...used].filter(name => !['mp_bd_saved_source', 'mp_bd_saved_read', 'mp_bd_saved_usable'].includes(name)), [], file);
+  }
   // After a change these two only ask again, or forget the answers about a client that has a new company.
   for (const file of ['lib/bitdefender_setup_actions.php', 'public/bitdefender_provision.php']) {
     const used = new Set(read(file).match(/\bmp_bd_(?:saved|software)_\w+(?=\()/g));
@@ -157,18 +162,39 @@ test('the page of one threat asks once, writes one line without content, and kee
   assert.equal(way(card, changes), '');
   assert.equal(way(card, name => ['westy_threat_start', 'westy_threat_stop', 'westy_threat_tick', 'westy_threat_mail_tick'].includes(name)), '');
   assert.doesNotMatch(card, /\b(?:INSERT|UPDATE|DELETE|REPLACE)\b|\b(?:audit|error_log)\s*\(|\bjobs\b/);
-  // Only the page itself asks for the details, and the job of an investigation a person asked for.
+  // Only the page itself asks for the details, the one that excludes an alert of it, and the job of an investigation a person asked for.
   const readers = ['lib', 'public', 'cron'].flatMap(folder => fs.readdirSync(path.join(PORTAL, folder), { recursive: true })
     .map(file => `${folder}/${String(file).replace(/\\/g, '/')}`)).filter(file => file.endsWith('.php') && /\bmp_bd_incident_read\(/.test(code(read(file))));
-  assert.deepEqual(readers.sort(), ['lib/bitdefender_incidents.php', 'lib/westy_threat.php', 'public/bitdefender_threat.php']);
+  assert.deepEqual(readers.sort(), ['lib/bitdefender_incidents.php', 'lib/westy_threat.php', 'public/bitdefender_exclude.php', 'public/bitdefender_threat.php']);
   assert.deepEqual([...functions].filter(([name, body]) => name.startsWith('westy_threat_') && /\bmp_bd_incident_read\(/.test(body)).map(([name]) => name), ['westy_threat_tick']);
   assert.doesNotMatch(code(read('lib/bitdefender_threats.php')), /\b(?:INSERT|UPDATE|DELETE|REPLACE)\b|error_log|\$_SESSION/);
+});
+
+test('a computer is cut off, and an alert excluded, only when an administrator submits it', () => {
+  const asks = name => ['mp_bd_action_ask', 'mp_bd_action_send'].includes(name);
+  const files = ['public', 'cron'].flatMap(folder => fs.readdirSync(path.join(PORTAL, folder), { recursive: true })
+    .map(file => `${folder}/${String(file).replace(/\\/g, '/')}`)).filter(file => file.endsWith('.php') && way(code(read(file)), asks));
+  assert.deepEqual(files.sort(), ['public/bitdefender_exclude.php', 'public/bitdefender_exclusions.php', 'public/bitdefender_isolate.php']);
+  for (const file of files) {
+    const source = code(read(file));
+    const steps = ['enforce_https();', '$user = require_login();', "if ($method === 'POST') {", 'csrf_check();', 'tenant_bind($tenantId);', 'session_write_close();',
+      file.endsWith('exclude.php') ? 'mp_bd_incident_read(' : file.endsWith('isolate.php') ? 'mp_bd_control_read(' : 'mp_bd_exclusions_read(', 'mp_bd_action_ask(', "bd_session_reopen(db(), $user, ['admin']);"];
+    const places = steps.map(step => source.indexOf(step));
+    assert.ok(places.every(place => place >= 0), `${file} is missing: ${steps.filter((step, i) => places[i] < 0).join(', ')}`);
+    assert.deepEqual(places, [...places].sort((a, b) => a - b), `${file}: read live again before it is sent`);
+    assert.equal((source.match(/mp_bd_action_ask\(/g) ?? []).length, 1, file);
+    assert.match(source.slice(0, places[7]), file.endsWith('exclude.php') ? /\['role'\] \?\? ''\) !== 'admin'\) \{\s*http_response_code\(403\);/ : /if \(!\$admin\) \{\s*http_response_code\(403\);/, file);
+  }
+  // Whoever is allowed is read from the database again, in the same write as the request.
+  assert.match(functions.get('mp_bd_action_ask'), /mp_active_tenant_write\([\s\S]*bd_deploy_current_actor\([\s\S]*!== 'admin'\) return 0;[\s\S]*INSERT INTO bitdefender_actions/);
+  // What follows it, and the background check, only ask.
+  for (const name of ['mp_bd_action_check', 'mp_bd_actions_pass']) assert.equal(way(functions.get(name), asks), '', name);
 });
 
 test('after Bitdefender answered, a page takes its session back only for the person who asked', () => {
   const store = code(read('lib/bitdefender_deploy_store.php'));
   assert.match(store, /function bd_session_reopen\([^)]*\): void\s*\{\s*session_start_secure\(\);[^}]*if \(bd_request_still_allowed\(\$pdo, \$user, \$roles\)\) return;\s*http_response_code\(403\);\s*exit\('Unavailable'\);\s*\}/);
-  for (const page of ['bitdefender', 'bitdefender_group', 'bitdefender_review', 'bitdefender_provision', 'bitdefender_provision_review', 'bitdefender_threat']) {
+  for (const page of ['bitdefender', 'bitdefender_group', 'bitdefender_review', 'bitdefender_provision', 'bitdefender_provision_review', 'bitdefender_threat', 'bitdefender_isolate', 'bitdefender_exclude', 'bitdefender_exclusions']) {
     const [, closed] = code(read(`public/${page}.php`)).split(/session_write_close\(\);([\s\S]*)/);
     assert.match(closed ?? '', /bd_session_reopen\(db\(\),|bd_group_return\(db\(\),/, page);
     assert.doesNotMatch(closed, /session_start/, page);
@@ -196,17 +222,18 @@ test('asking Westy about a threat is a checked POST that leads back to that thre
 });
 
 test('the scripts show what the server drew, ask only this site, and never build markup from text', () => {
-  for (const [file, addresses] of [['bitdefender.js', []], ['bitdefender-saved.js', ["'bitdefender_refresh.php'", 'root.dataset.bdSrc']]]) {
+  for (const [file, addresses] of [['bitdefender.js', []], ['bitdefender-saved.js', ["'bitdefender_refresh.php'", 'root.dataset.bdSrc']], ['bitdefender-action.js', []]]) {
     const script = read(`public/assets/js/${file}`);
     assert.doesNotMatch(script, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|protection_state|signatures_outdated/, file);
     assert.deepEqual([...script.matchAll(/\brequest\(([^,()]+),/g)].map(([, address]) => address).filter(address => address !== 'address'), addresses, file);
-    assert.equal((script.match(/\bfetch\(/g) ?? []).length, addresses.length ? 1 : 0, file);
+    assert.equal((script.match(/\bfetch\(/g) ?? []).length, addresses.length || file === 'bitdefender-action.js' ? 1 : 0, file);
   }
   const westy = read('public/assets/js/westy-threat.js');
   assert.doesNotMatch(westy, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/);
   assert.equal((westy.match(/\bfetch\(/g) ?? []).length, 1);
   assert.match(westy, /fetch\(card\.dataset\.westySrc, \{\s*mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store'/);
   assert.ok(westy.indexOf("headers.get('X-Milepost-Fragment') !== 'westy-threat'") > 0 && westy.indexOf("headers.get('X-Milepost-Fragment')") < westy.indexOf('new DOMParser()'));
+  assert.match(read('public/assets/js/bitdefender-action.js'), /source = card\.dataset\.bdActionSrc \|\| source;[\s\S]*fetch\(source, \{\s*mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store'/);
   const saved = read('public/assets/js/bitdefender-saved.js');
   assert.match(saved, /fetch\(address, \{ credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store'/);
   const marker = saved.indexOf("headers.get('X-Milepost-Fragment') !== 'bitdefender-' + tab");

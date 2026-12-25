@@ -296,6 +296,9 @@ const SCREEN_STATES = {
       waitFor: 'input[value="bitdefender_not_installed"]', roles: ['tech'] },
     { state: 'bitdefender-same-name', query: 'id={agent.bd_other_av}&tab=actions#bitdefender-deploy', connected: true, own: true, bdSameName: '1003',
       waitFor: 'input[value="bitdefender_match_answer"]', roles: ['tech'] },
+    // An administrator can also cut the computer off the network from there.
+    { state: 'bitdefender-network', query: 'id={agent.online_windows}&tab=actions#bitdefender-network', connected: true, own: true,
+      waitFor: '[data-bd-protection] .tag-st-resolved' },
     { state: 'online', query: 'id={agent.online_windows}' },
     { state: 'offline', query: 'id={agent.offline_windows}', roles: ['admin'] },
     { state: 'server-disk-full', query: 'id={agent.server}', views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
@@ -405,7 +408,24 @@ const SCREEN_STATES = {
   // Made-up incidents of client 10 (mp_gallery_bitdefender_incidents() in screens_gallery_stubs.php), and one that is gone.
   'bitdefender_threat.php': [{ state: 'how-it-unfolded', query: 'client_id=10&incident=inc_00000000000000000000000000000001', connected: true, waitFor: '.bd-unfold', roles: ['tech'] },
     { state: 'several-computers', query: 'client_id=10&incident=inc_00000000000000000000000000000002', connected: true, waitFor: '.bd-unfold', roles: ['tech'] },
-    { state: 'gone', query: 'client_id=10&incident=inc_00000000000000000000000000000009', connected: true, waitFor: '#bd-threat [role="status"]', roles: ['tech'] }],
+    { state: 'gone', query: 'client_id=10&incident=inc_00000000000000000000000000000009', connected: true, waitFor: '#bd-threat [role="status"]', roles: ['tech'] },
+    { state: 'set-off-by-our-agent', query: 'client_id=10&incident=inc_00000000000000000000000000000006', connected: true, waitFor: 'a[href^="bitdefender_exclude.php"]', roles: ['admin'] }],
+  // What the seed asked Bitdefender for decides whether a computer is cut off (mp_gallery_bitdefender_control() in screens_gallery_stubs.php).
+  'bitdefender_isolate.php': [{ state: 'not-cut-off', query: 'id={agent.online_windows}', connected: true, waitFor: '#bd-do-isolate', roles: ['admin'] },
+    { state: 'server', query: 'id={agent.fs}', connected: true, waitFor: '#bd-typed-name', roles: ['admin'] },
+    { state: 'cut-off', query: 'id={agent.cut_off}', connected: true, waitFor: '#bd-isolation .bd-facts' },
+    { state: 'on-its-way', query: 'id={agent.being_cut_off}', connected: true, waitFor: '#bd-isolation .tag-running', roles: ['admin'] },
+    { state: 'not-linked', query: 'id={agent.not_linked}', connected: true, roles: ['admin'] },
+    { state: 'no-js', query: 'id={agent.online_windows}', connected: true, own: true, noJS: true, roles: ['admin'] },
+    { state: 'no-js-state', query: 'id={agent.online_windows}&live=1', connected: true, own: true, noJS: true, roles: ['admin'] }],
+  'bitdefender_exclude.php': [{ state: 'several-clients', query: 'client_id=10&incident=inc_00000000000000000000000000000006', connected: true, roles: ['admin'] },
+    { state: 'no-js', query: 'client_id=10&incident=inc_00000000000000000000000000000006', connected: true, own: true, noJS: true, roles: ['admin'] }],
+  'bitdefender_exclusions.php': [{ state: 'ours-and-others', connected: true, waitFor: '#bd-exclusions article' },
+    { state: 'before-removing', connected: true, waitFor: '#bd-exclusions details', click: '#bd-exclusions details > summary', roles: ['admin'] },
+    { state: 'none', connected: true, own: true, bdRules: 'none', waitFor: '#bd-exclusions .bd-empty', roles: ['admin'] },
+    { state: 'no-answer', connected: true, own: true, bdRules: 'fail', waitFor: '#bd-exclusions [role="alert"]', roles: ['admin'] },
+    { state: 'no-js', connected: true, own: true, noJS: true, roles: ['admin'] },
+    { state: 'no-js-list', query: 'live=1', connected: true, own: true, noJS: true, roles: ['admin'] }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
   // Get set up at every point of the first-run path, each a different new MSP.
@@ -599,6 +619,7 @@ async function prepareCopy() {
   await copyFile(path.join(PORTAL, 'config', 'config.sample.php'), path.join(root, 'config', 'config.sample.php'));
   await copyFile(path.join(PORTAL, 'tests', 'screens_gallery_db.php'), path.join(root, 'gallery', 'db.php'));
   await copyFile(path.join(PORTAL, 'tests', 'screens_gallery_stubs.php'), path.join(root, 'gallery', 'stubs.php'));
+  await copyFile(path.join(PORTAL, 'tests', 'bitdefender_action_fixture.php'), path.join(root, 'gallery', 'bitdefender_action_fixture.php'));
   await copyFile(path.join(PORTAL, 'tests', 'script_run_gallery_seed.php'), path.join(root, 'gallery', 'script_run_seed.php'));
   await writeFile(path.join(root, 'public', '__gallery_script_runs.php'), `<?php define('MP_SCRIPT_RUN_GALLERY_COPY',true); require __DIR__.'/../gallery/script_run_seed.php';`);
   // Each stubbed function is renamed in the COPY's lib file so the stand-in can take its name.
@@ -671,7 +692,8 @@ function db(): PDO
       deploy_enabled: true, deploy_key_id: 'gallery-packages', deploy_hmac_secret: randomKey(),
       customer_mapping_enabled: true, customer_mapping_key_id: 'gallery-companies', customer_mapping_hmac_secret: randomKey(),
       customer_provisioning_enabled: true, customer_provisioning_key_id: 'gallery-creations', customer_provisioning_hmac_secret: randomKey(),
-      customer_auto_provision_enabled: true, customer_incidents_enabled: true },
+      customer_auto_provision_enabled: true, customer_incidents_enabled: true,
+      customer_actions_key_id: 'gallery-changes', customer_actions_hmac_secret: randomKey(), customer_isolation_enabled: true, customer_exclusions_enabled: true },
   };
   await writeFile(path.join(root, 'config', 'gallery-overrides.json'), JSON.stringify(overrides, null, 2));
   await writeFile(path.join(root, 'config', 'config.php'), `<?php
@@ -845,7 +867,7 @@ function fill(query, seed) {
   });
 }
 
-async function signedInContext(role, view, dataset, { state, connected = false, sso = null, noJS = false, bdFail = null, bdSameName = null, reviewFlash, query } = {}) {
+async function signedInContext(role, view, dataset, { state, connected = false, sso = null, noJS = false, bdFail = null, bdSameName = null, bdRules = null, reviewFlash, query } = {}) {
   const context = await browser.newContext({
     javaScriptEnabled: !noJS,
     viewport: { width: view.width, height: view.height }, colorScheme: view.theme, reducedMotion: 'reduce',
@@ -856,6 +878,7 @@ async function signedInContext(role, view, dataset, { state, connected = false, 
   if (state === 'companies-off') cookies.push({ name: 'mp_gallery_companies_off', value: '1', url: BASE });
   if (bdFail) cookies.push({ name: 'mp_gallery_bd_fail', value: bdFail, url: BASE });
   if (bdSameName) cookies.push({ name: 'mp_gallery_bd_same_name', value: bdSameName, url: BASE });
+  if (bdRules) cookies.push({ name: 'mp_gallery_bd_rules', value: bdRules, url: BASE });
   if (sso) cookies.push({ name: 'ewid_token', value: suiteToken(sso), url: BASE });
   await context.addCookies(cookies);
   await context.addInitScript((theme) => { try { localStorage.setItem('mp-theme', theme); } catch {} }, view.theme);
