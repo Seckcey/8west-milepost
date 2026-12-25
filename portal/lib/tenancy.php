@@ -2005,7 +2005,7 @@ function mp_tenant_lifecycle_atomic(
                 foreach ([
                     ["UPDATE westy_diag_sessions SET status='aborted', closed_at=? WHERE tenant_id=? AND status IN ('active','awaiting_approval')
                         AND id IN (SELECT session_id FROM westy_threat_diagnoses WHERE tenant_id=? AND open_key IS NOT NULL)", [$endedAt, $tenantId, $tenantId]],
-                    ["UPDATE westy_threat_diagnoses SET state='stopped', reason='stopped', open_key=NULL, threat=NULL, next_at=NULL, finished_at=?
+                    ["UPDATE westy_threat_diagnoses SET state='stopped', reason='stopped', open_key=NULL, threat=NULL, late=NULL, next_at=NULL, finished_at=?
                       WHERE tenant_id=? AND open_key IS NOT NULL", [$endedAt, $tenantId]],
                     // One that is being sent now may still arrive. It is never sent again, also when the tenant comes back.
                     ["UPDATE westy_threat_diagnoses SET mail_state=CASE mail_state WHEN 'pending' THEN '' ELSE 'unknown' END

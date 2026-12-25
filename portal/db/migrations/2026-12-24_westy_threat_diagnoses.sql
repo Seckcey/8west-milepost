@@ -2,9 +2,10 @@
    on one computer. No existing row, column, trigger or feature switch changes.
 
    threat holds what Bitdefender and Milepost know about the threat. An attacker may have written it,
-   so it is the only column with such text and it exists only while the investigation is open: the
-   statement that closes the row (open_key becomes NULL) also deletes it, and
-   ck_westy_threat_copy refuses a closed row that still has it.
+   and late is an answer of the AI that came after its minute and waits for the next one. No other
+   column has such text, and both exist only while the investigation is open: the statement that
+   closes the row (open_key becomes NULL) also deletes them, and ck_westy_threat_copy refuses a
+   closed row that still has one.
 
    open_key is "<client>:<incident>" while the investigation is open, so one threat has at most one.
 
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS westy_threat_diagnoses (
  reason VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
  session_id INT UNSIGNED NULL,
  threat MEDIUMTEXT NULL,
+ late MEDIUMTEXT NULL,
  matched_job_id INT UNSIGNED NULL,
  tries TINYINT UNSIGNED NOT NULL DEFAULT 0,
  next_at DATETIME NULL,
@@ -50,6 +52,6 @@ CREATE TABLE IF NOT EXISTS westy_threat_diagnoses (
  CONSTRAINT fk_westy_threat_session FOREIGN KEY (session_id) REFERENCES westy_diag_sessions(id) ON DELETE SET NULL,
  CONSTRAINT ck_westy_threat_state CHECK (state IN ('waiting','working','done','stopped','failed')),
  CONSTRAINT ck_westy_threat_mail CHECK (mail_state IN ('','pending','sending','sent','failed','unknown','no_address')),
- CONSTRAINT ck_westy_threat_copy CHECK (threat IS NULL OR open_key IS NOT NULL),
+ CONSTRAINT ck_westy_threat_copy CHECK ((threat IS NULL AND late IS NULL) OR open_key IS NOT NULL),
  CONSTRAINT ck_westy_threat_open CHECK ((state IN ('waiting','working')) = (open_key IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

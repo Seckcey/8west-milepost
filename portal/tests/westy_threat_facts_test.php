@@ -37,8 +37,8 @@ $copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['name'
 wtf_check($order($copy) === ['n1'] && str_contains($copy['threat_steps'], 'user: a b c'), 'one line for each value');
 $secrets = westy_threat_copy($details(['nodes' => array_map(static fn(int $n, string $command): array => bd_test_incident_node($n, ['command' => $command]), range(1, 7),
     ['curl https://sam:hunter22@files.example.invalid/x', 'x -Passphrase hunter22', 'x -pass hunter22', 'curl -H "Authorization: Bearer hunter22"', 'x --credential=hunter22', 'x -AccessKey hunter22', 'x /private_key:hunter22'])]))['threat_steps'];
-wtf_check(!str_contains($secrets, 'hunter22') && str_contains($secrets, 'https://***@files.example.invalid/x') && substr_count($secrets, '***') === 7, 'other ways to write one');
-wtf_check(!preg_match('/hunter22|abcdef/', $copy['threat_steps']) && str_contains($copy['threat_steps'], 'tool.exe -Password ***'), 'what looks like a password is left out');
+wtf_check(!str_contains($secrets, 'hunter22') && str_contains($secrets, 'https://***@files.example.invalid/x') && substr_count($secrets, '***@') === 1 && substr_count($secrets, WESTY_THREAT_HIDDEN) === 6, 'other ways to write one');
+wtf_check(!preg_match('/hunter22|abcdef/', $copy['threat_steps']) && str_contains($copy['threat_steps'], 'tool.exe -Password ' . WESTY_THREAT_HIDDEN), 'what looks like a password is left out');
 $copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['command' => str_repeat('é', 900)])]]));
 wtf_check(str_contains($copy['threat_steps'], str_repeat('é', 500) . '...[cut]') && !str_contains($copy['threat_steps'], str_repeat('é', 501)), 'a long command is cut at 500 characters');
 $copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['command' => 'powershell.exe -nop -EncodedCommand ' . $encode('Write-Output "readable now"')])]]));
@@ -107,14 +107,17 @@ wtf_check($found['ours'] === [] && $found['matched_job_id'] === null && !str_con
 $cut = $details(['nodes' => [bd_test_incident_node(3, ['trigger' => true, 'command' => $agent . substr($encode($script), 0, 90) . '…'])]]);
 $found = westy_threat_activity_text([$job(12, ['payload' => $script]), $job(13, ['payload' => "$script\nmore"])], $cut);
 wtf_check($found['matched_job_id'] === null && substr_count($found['text'], 'SAME BEGINNING AS n3') === 2 && !str_contains(implode('', westy_threat_copy($cut, $found['ours'])), 'is the script of') && str_contains(implode('', westy_threat_copy($cut, $found['ours'])), 'likely but not certain'), 'two likely ones');
-// Passwords with spaces, quoted in every way, and what stands after them.
-foreach (['x -Token "Bearer hunter two" -Name keep' => 'x -Token *** -Name keep', "x -Password 'hunter ''two' -Name keep" => 'x -Password *** -Name keep', 'x --pass="hunter \\"two" -Name keep' => 'x --pass=*** -Name keep',
-    'x /token:\\"Bearer hunter\\" -Name keep' => 'x /token:*** -Name keep', 'curl -H "Authorization: Basic hunter" keep' => 'curl -H "Authorization: *** keep', '$secretValue = "hunter two"; keep' => '$secretValue = ***; keep',
-    'x -Token Bearer hunter keep' => 'x -Token *** keep', 'x -Password "hunter two' => 'x -Password ***', '{"client_secret":"hunter two","name":"keep"}' => '{"client_secret":***,"name":"keep"}',
-    'Start-Process a.exe "-Token `"Bearer hunter two`" -Name keep"' => 'Start-Process a.exe "-Token *** -Name keep"', 'a "-Password `\'hunter two`\' keep"' => 'a "-Password *** keep"', 'a "/p /pass ""hunter two"" keep"' => 'a "/p /pass *** keep"',
-    '{"a":"{\\\\\\"password\\\\\\":\\\\\\"hunter two\\\\\\",keep}"}' => '{"a":"{\\\\\\"password\\\\\\":***,keep}"}', 'x -Password "" -Name keep' => 'x -Password *** -Name keep',
+// Where a secret ends is not guessed: nothing after its name is shown. The rules themselves are tried in westy_threat_checks_test.php.
+$hidden = WESTY_THREAT_HIDDEN;
+foreach (['x -Token "Bearer hunter two" -Name gone' => "x -Token $hidden", "x -Password\n'hunter ''two' gone" => "x -Password $hidden", '{"client_secret":"hunter two","name":"gone"}' => "{\"client_secret\"$hidden", 'x -enc aHVudGVyMjIyMjIy keep' => 'x -enc [script] keep',
     'tool.exe -Path "C:\\Some Folder\\a.exe" -Name keep' => 'tool.exe -Path "C:\\Some Folder\\a.exe" -Name keep'] as $from => $to) wtf_check(westy_threat_line($from, 500) === $to, "$from: " . westy_threat_line($from, 500));
-wtf_check(westy_threat_line('x -Password "' . str_repeat('ab ', 40000), 500) === '[too long to look for passwords, so not shown]', 'what is too long to check is not shown, and that is said');
+$copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['registry_value' => 'DB_PASSWORD', 'registry_data' => 'hunter22'])]]));
+wtf_check(!str_contains($copy['threat_steps'], 'hunter22') && str_contains($copy['threat_steps'], $hidden), 'a registry value with the name of a secret');
+$copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['command' => 'cmd /c powershell -enc ' . $encode('$a="hunter22"; x -Password hunter22') . ' & powershell -e ' . $encode('hunter22 again and again')])]]));
+wtf_check(!str_contains($copy['threat_steps'], 'hunter22 again') && !str_contains($copy['threat_steps'], substr($encode('hunter22 again and again'), 0, 16)) && !str_contains($copy['threat_steps'], '-Password hunter'), 'the second encoded script is not shown, the first only by the same rules');
+wtf_check(westy_threat_line('x -Password "' . str_repeat('ab ', 40000), 500) === "x -Password $hidden", 'a long one too');
+$said = shell_exec(escapeshellarg(PHP_BINARY) . ' -d pcre.jit=0 -d pcre.backtrack_limit=20 -r ' . escapeshellarg('require ' . var_export(realpath(__DIR__ . '/../lib/westy_threat_checks.php'), true) . '; echo westy_threat_hide(str_repeat("net user a ", 200) . "x");'));
+wtf_check($said === '[too long to look for passwords, so not shown]', 'what cannot be checked is not shown, and that is said: ' . substr((string)$said, 0, 200));
 // Milepost's command counts only when it, or what it started, raised every alarm.
 $chain = static fn(array $alarms, array $links): ?int => westy_threat_activity_text([$job(12, ['payload' => $script])], $details(['links' => $links,
     'nodes' => array_map(static fn(int $n): array => bd_test_incident_node($n, ['trigger' => in_array($n, $alarms, true), 'command' => $n === 2 ? $agent . $encode($script) : '']), [1, 2, 3, 4])]))['matched_job_id'];

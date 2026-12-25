@@ -98,20 +98,84 @@ function westy_threat_check_build(string $check): string
         if (str_contains($body, $call)) $script .= "\n" . $function;
     }
     // A Windows checkout gives this file other line ends. The bytes are compared, so they must be the same everywhere.
-    return $built[$check] = str_replace(["\r", '@CHECK@', '@MAX@', '@SECRET@'], ['', $check, (string)WESTY_THREAT_CHECK_ANSWER, WESTY_THREAT_SECRET], "$script\n$body\nEmit");
+    $hide = '';
+    foreach (WESTY_THREAT_HIDE as [$what, $instead]) $hide .= " -creplace '$what','$instead'";
+    return $built[$check] = str_replace(["\r", '@CHECK@', '@MAX@', '@HIDE@'], ['', $check, (string)WESTY_THREAT_CHECK_ANSWER, $hide], "$script\n$body\nEmit");
+}
+
+/** Words that announce a secret. */
+const WESTY_THREAT_SECRET_WORD = '(?:passw(?:or)?ds?|(?<![a-z])pass(?!thru|ive|port)(?:phrases?|codes?|keys?)?|pwd|secrets?|tokens?|authorization|bearer|(?<![a-z])creds?|credentials?|securestring|cookies?|enrollkey|(?:api|access|account|shared|private|encryption|signing|client).?keys?)';
+
+const WESTY_THREAT_HIDDEN = '[hidden from here on: it may be a password]';
+
+/**
+ * What must never reach an AI, and what stands there instead. For PHP and for Windows PowerShell, so no quotation mark of
+ * either stands in it by itself. $1 is what stays.
+ *
+ * After a word that announces a secret nothing is shown any more, up to the end of that text. Where a secret ends is not
+ * guessed: every rule about quotation marks was wrong for one more way to write them.
+ */
+const WESTY_THREAT_HIDE = [
+    // user:password@ in an address.
+    ['(://)(?:[^\s/@:]*:(?!\d{1,5}(?:[/?#]|$))\S*|[^\s/]*)@', '$1***@'],
+    // An encoded script. What it says is only shown after the same rules ran on the readable text.
+    ['(?i)((?:[-/]|[^\x00-\x7f\w])e(?:c|n[codeman]*)?[\s:"\x27\x60\\\\]+)[a-z0-9+/]{8,}={0,2}', '$1[script]'],
+    // Any other long text in base64, but no checksum. And a signed token.
+    ['(?<![A-Za-z0-9+/=])(?![0-9a-fA-F]+(?![A-Za-z0-9+/=]))(?=[A-Z0-9+/]*[a-z])(?=[a-z0-9+/]*[A-Z])(?=[A-Za-z+/]*[0-9])[A-Za-z0-9+/]{40,}={0,2}|\beyJ[\w-]{8,}\.[\w-]+(?:\.[\w-]*)?', '[encoded text]'],
+    ['(?is)(' . WESTY_THREAT_SECRET_WORD . '(?:[\w-]*(?:\s*(?!\[hidden )[^\w\s.\\\\/)\]-]|\\\\+["\x27])|(?:[_-][\w-]*)?\s+(?=\S)(?!(?:access|dump(?:ing|ed|er)?|manipulation|theft|steal(?:ing|ers?)|harvest(?:ing|er)|guard|stores|spraying|guessing|cracking|polic(?:y|ies)|filters?|providers?|managers?|impersonation|the (?:hash|ticket|key))\b|(?<=credentials )(?:from|in|and|or|were|stored)\b))'
+        // The same word as an option: then everything after it is its value.
+        . '|(?<!\w)[-/]{1,2}[\w-]{0,40}?' . WESTY_THREAT_SECRET_WORD . '[\w-]*\s'
+        // Options and commands that take one without such a word.
+        . '|(?<!\w)[-/]{1,2}(?:pw?|rp|ntlm|rc4|aes\d*|hash(?:es)?)(?:\s*[:=]|\s(?!-s\s))|[?&](?:sig|key|code|auth|pw)=|(?<!\w)(?:-u|--(?:proxy-)?user)[\s=]*["\x27]?[^\s:"\x27]+:(?!//|\\\\)'
+        . '|\bnet1?(?:\.exe)?["\x27]?\s+(?:use\s|user\s+(?:/\S+\s+)*[^\s/]\S*\s+(?:/\S+\s+)*(?=[^\s/]))'
+        . '|\b(?:7z\w*|(?:un|win)?rar|mysql\w*|mariadb\w*|sqlcmd|osql|bcp|psexec\w*|plink|pscp|sshpass)(?:\.exe)?\b.*?\s[-/](?:hp|pw?))(?=.).*', '$1' . WESTY_THREAT_HIDDEN],
+];
+
+/** The one place where a text that may hold a secret is made fit for an AI. */
+function westy_threat_hide(string $text): string
+{
+    $text = mb_scrub($text, 'UTF-8');
+    foreach (WESTY_THREAT_HIDE as [$what, $instead]) {
+        $text = preg_replace('~' . $what . '~u', $instead, $text);
+        if ($text === null) return '[too long to look for passwords, so not shown]';
+    }
+    return $text;
+}
+
+function westy_threat_secret_name(string $name): bool
+{
+    return preg_match('~' . WESTY_THREAT_SECRET_WORD . '~iu', mb_scrub($name, 'UTF-8')) !== 0;
 }
 
 /**
- * What looks like a password and its value, which can be a whole quoted text or stand behind "Bearer". For PHP and for
- * Windows PowerShell, so no quotation mark of either stands in it by itself. A quotation mark inside a quoted text has \, ` or
- * another one before it. $1 is what stays.
+ * What a check or a built-in command answered, before it is stored and any AI reads it. In JSON every text is looked at by
+ * itself, together with its name. Anything else is one text.
  */
-const WESTY_THREAT_SECRET = <<<'RE'
-((?:passw(?:or)?d|(?<![a-z])pass(?:phrase)?|pwd|secret|token|authorization|bearer|credentials?|(?:api|access|account|shared|private).?key|enrollkey)(?:\w*[\\\x60]*["\x27]*\s*[:=]\s*|[\\\x60]*["\x27]*\s+))(?:(?:bearer|basic)\s+)?(?:((?:\\+|\x60+)["\x27])(?:(?!\2).)*(?:\2)?|""(?=[^\s;,\x29\x5d\x7d"])(?:(?!"").)*(?:"")?|"(?:\\.|\x60.|""|[^"])*"?|\x27(?:\x27\x27|[^\x27])*\x27?|[^\s;]+)
-RE;
+function westy_threat_answer(string $output): string
+{
+    $data = json_decode(trim($output), false, 32);
+    if (!is_array($data) && !is_object($data)) return westy_threat_hide($output);
+    return json_encode(westy_threat_answer_part($data, false), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+}
+
+function westy_threat_answer_part(mixed $value, bool $secret): mixed
+{
+    if (is_string($value)) return $secret && $value !== '' ? WESTY_THREAT_HIDDEN : westy_threat_hide($value);
+    if (is_int($value) || is_float($value)) return $secret ? WESTY_THREAT_HIDDEN : $value;
+    if (is_array($value)) return array_map(static fn(mixed $one): mixed => westy_threat_answer_part($one, $secret), $value);
+    if (!is_object($value)) return $value;
+    // {"name":"DB_PASSWORD","value":"..."}
+    $named = false;
+    foreach (get_object_vars($value) as $key => $one) if (is_string($one) && in_array(strtolower((string)$key), ['name', 'key', 'property'], true) && westy_threat_secret_name($one)) $named = true;
+    $out = new stdClass();
+    foreach (get_object_vars($value) as $key => $one) {
+        $out->{$key} = westy_threat_answer_part($one, $secret || westy_threat_secret_name((string)$key) || ($named && in_array(strtolower((string)$key), ['value', 'data'], true)));
+    }
+    return $out;
+}
 
 /**
- * Cut: one short line without what looks like a password. Put: a list and how many rows were dropped. Part: one part may fail.
+ * Cut: one short line without what may be a secret. Put: a list and how many rows were dropped. Part: one part may fail.
  * Emit: ASCII only, because the Agent reads the answer in the code page of the computer, and shorter until it fits.
  */
 const WESTY_THREAT_PS_START = <<<'PS'
@@ -120,7 +184,7 @@ $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$WarningPre
 $clock=[Diagnostics.Stopwatch]::StartNew();$notes=New-Object Collections.ArrayList
 $r=[ordered]@{check='@CHECK@';now_utc=[DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss');not_read=@();left_out=[ordered]@{}}
 function Left($s){$clock.Elapsed.TotalSeconds -lt $s}
-function Cut($v,$n=150){$t="$v" -replace '[\x00-\x1f\x7f]+',' ' -replace '(-ExecutionPolicy Bypass -EncodedCommand )\S{16,}','$1***' -replace '(://)[^\s/@]+@','$1***@' -replace '(?i)@SECRET@','$1***';if($t.Length -gt $n){$t.Substring(0,$n)+'...'}else{$t}}
+function Cut($v,$n=150){$t="$v" -replace '[\x00-\x1f\x7f]+',' '@HIDE@;if($t.Length -gt $n){$t.Substring(0,$n)+'...'}else{$t}}
 function Utc($d){if($d -is [DateTime] -and $d.Year -gt 1601){$d.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')}}
 function Put($name,$list,$n){$list=@($list|Where-Object{$null -ne $_});$r[$name]=@($list|Select-Object -First $n);if($list.Count -gt $n){$r.left_out[$name]=$list.Count-$n}}
 function Part($name,$do){try{$null=&$do}catch{[void]$notes.Add("${name}: "+(Cut $_.Exception.Message 90))}}
@@ -315,13 +379,14 @@ PS,
         // Windows gives a script block the level "warning" when it finds it suspicious itself, also while the log is not switched on.
         // Any script can hold a secret, whoever wrote it. So this names what a script uses, and never repeats its text. With broken
         // quotation marks a text can look like a command, so only what is shaped like a name counts.
+        // Each name stands alone: some have the name of a secret, and what follows one of those is hidden.
         'powershell_log' => <<<'PS'
-function Uses($t){$bad=$null;Cut (([Management.Automation.PSParser]::Tokenize(("$t" -replace '\\+"','"'),[ref]$bad)|ForEach-Object{$n=$_.Content;switch("$($_.Type)"){'Command'{if($n -match '^[a-z]{2,20}-[a-z]{2,40}$' -or (Test-Path -LiteralPath "Alias:$n")){$n}elseif($n -match '([\w.-]{1,60}\.(exe|com|dll|msi|bat|cmd|ps1|vbs|js))$'){$matches[1]}}
+function Uses($t){$bad=$null;@([Management.Automation.PSParser]::Tokenize(("$t" -replace '\\+"','"'),[ref]$bad)|ForEach-Object{$n=$_.Content;switch("$($_.Type)"){'Command'{if($n -match '^[a-z]{2,20}-[a-z]{2,40}$' -or (Test-Path -LiteralPath "Alias:$n")){$n}elseif($n -match '([\w.-]{1,60}\.(exe|com|dll|msi|bat|cmd|ps1|vbs|js))$'){$matches[1]}}
 'Member'{if($n -match '^[a-z]\w{1,60}$'){$n}}
-'Type'{if($n -match '^\[?[a-z][\w.]{1,80}(\[\])?\]?$'){$n}}}}|Select-Object -Unique) -join ' ') 260}
-function Hosts($t){Cut (([regex]::Matches("$t",'(?i)https?://(?:[^/\s\x27"@]*@)?([\w.-]+)')|ForEach-Object{$_.Groups[1].Value}|Select-Object -Unique) -join ' ') 120}
+'Type'{if($n -match '^\[?[a-z][\w.]{1,80}(\[\])?\]?$'){$n}}}}|Select-Object -Unique|Select-Object -First 25|ForEach-Object{Cut $_ 60})}
+function Hosts($t){@([regex]::Matches("$t",'(?i)https?://(?:[^/\s\x27"@]*@)?([\w.-]+)')|ForEach-Object{$_.Groups[1].Value}|Select-Object -Unique|Select-Object -First 6|ForEach-Object{Cut $_ 80})}
 function Started($c){
-$o=[pscustomobject]@{program='';options='';runs='nothing named';uses='';web=(Hosts $c)}
+$o=[pscustomobject]@{program='';options='';runs='nothing named';uses=@();web=@()}
 $all=[regex]::Match($c,'(?i)^\s*(?:"([^"]*)"|((?:[a-z]:|\\\\)(?:(?! -)[^"])*?\.exe)(?=\s|$)|(\S+))\s*(.*)$')
 $o.program=Cut ($all.Groups[1].Value+$all.Groups[2].Value+$all.Groups[3].Value) 110;$rest=$all.Groups[4].Value
 if($o.program -notmatch '(?i)(^|\\)(powershell(_ise)?|pwsh)(\.exe)?$'){if($rest){$o.runs='options that are not shown'};return $o}
@@ -331,9 +396,9 @@ if(!$rest){return $o}
 if($rest -match '(?i)^[-/]f[a-z]*\s+(?:"([^"]*)"|(\S+))'){$o.runs='the file '+(Cut "$($matches[1])$($matches[2])" 150);return $o}
 if($rest -match '(?i)^[-/](?:e|ec|en[a-z]*)\s'){$o.runs='an encoded script';return $o}
 $text=$rest -replace '(?i)^[-/]c[a-z]*\s+';if($text -match '^"(.*)"\s*$'){$text=$matches[1]}
-$o.runs='a script in the command itself';$o.uses=Uses $text;$o}
+$o.runs='a script in the command itself';$o.uses=@(Uses $text);$o.web=@(Hosts $text);$o}
 Part 'Suspicious text' {Put 'windows_found_suspicious' (Log 'Microsoft-Windows-PowerShell/Operational' 'EventID=4104 and Level=3' 7 150 15|Where-Object{$_.Properties[0].Value -eq 1}|ForEach-Object{$t="$($_.Properties[2].Value)"
-[pscustomobject]@{at=(Utc $_.TimeCreated);process=$_.ProcessId;file=(Cut $_.Properties[4].Value 110);length=$t.Length;uses=(Uses $t);web_addresses=(Hosts $t)}}) 12}
+[pscustomobject]@{at=(Utc $_.TimeCreated);process=$_.ProcessId;file=(Cut $_.Properties[4].Value 110);length=$t.Length;uses=@(Uses $t);web_addresses=@(Hosts $t)}}) 12}
 Part 'Commands' {
 $mine='^\S*powershell\.exe"? -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '
 $rows=@(Log 'Windows PowerShell' 'EventID=400' 7 1200 32|ForEach-Object{if("$($_.Properties[2].Value)" -match 'HostApplication=([^\r\n]*)'){[pscustomobject]@{at=$_.TimeCreated;command=$matches[1]}}})
@@ -356,14 +421,14 @@ PS,
 $dc=$false
 Part 'The role of this computer' {$dc=(Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 10).DomainRole -ge 4;$r.domain_controller=$dc}
 if($r.domain_controller){[void]$notes.Add('Local accounts: a domain controller has none')}else{
-Part 'Local accounts' {Put 'local_accounts' (Get-LocalUser|Sort-Object Enabled,PasswordLastSet -Descending|ForEach-Object{[pscustomobject]@{name=(Cut $_.Name 60);on=$_.Enabled;last_sign_in=(Utc $_.LastLogon);password_set=(Utc $_.PasswordLastSet)}}) 25}
+Part 'Local accounts' {Put 'local_accounts' (Get-LocalUser|Sort-Object Enabled,PasswordLastSet -Descending|ForEach-Object{[pscustomobject]@{name=(Cut $_.Name 60);on=$_.Enabled;last_sign_in=(Utc $_.LastLogon);pw_set=(Utc $_.PasswordLastSet)}}) 25}
 Part 'Administrators' {
 $who=try{Get-LocalGroupMember -SID 'S-1-5-32-544'|ForEach-Object{[pscustomobject]@{name=(Cut $_.Name 80);kind="$($_.ObjectClass), $($_.PrincipalSource)"}}}catch{
 $group=(Get-LocalGroup -SID 'S-1-5-32-544').Name
 ([ADSI]"WinNT://$env:COMPUTERNAME/$group,group").psbase.Invoke('Members')|ForEach-Object{[pscustomobject]@{name=(Cut ($_.GetType().InvokeMember('ADsPath','GetProperty',$null,$_,$null) -replace '^WinNT://') 80);kind='member'}}}
 Put 'administrators' $who 25}}
 Part 'Changes' {
-$words=@{4720='account made';4722='account switched on';4724='password reset';4726='account removed';4728='added to a domain group';4732='added to a local group';4756='added to a universal group'}
+$words=@{4720='account made';4722='account switched on';4724='pw reset';4726='account removed';4728='added to a domain group';4732='added to a local group';4756='added to a universal group'}
 Put 'changes_last_30_days' (Log 'Security' 'EventID=4720 or EventID=4722 or EventID=4724 or EventID=4726 or EventID=4728 or EventID=4732 or EventID=4756' 30 200 35|ForEach-Object{
 $p=$_.Properties;$in=$_.Id -in 4728,4732,4756
 [pscustomobject]@{at=(Utc $_.TimeCreated);what=$words[[int]$_.Id];account=(Cut $(if($in){"$($p[0].Value) $($p[1].Value)"}else{$p[0].Value}) 90);group=$(if($in){Cut $p[2].Value 60});by=(Cut $p[$(if($in){6}else{4})].Value 60)}}) 20}

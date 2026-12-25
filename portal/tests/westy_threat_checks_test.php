@@ -73,6 +73,38 @@ wtc_check((0x1000 | 0x400 | 0x40000 | 0x400000) === 0x441400, 'offline, link, re
 // A script in the log can hold a secret, whoever wrote it: the names of its commands and the hosts it speaks to, never its text.
 wtc_check(!str_contains($scripts['powershell_log'], ';text=') && !preg_match('/=\$t[;}]|command=\$_\.command/', $scripts['powershell_log']), 'no text of a script from the log');
 
+/* ── What may be a secret: every word, however it is quoted or written, and everything after it ── */
+$hidden = WESTY_THREAT_HIDDEN;
+$samples = [];
+foreach (['password', 'passwd', 'pass', 'passphrase', 'pwd', 'secret', 'client_secret', 'token', 'AccessToken', 'authorization', 'bearer', 'cred', 'credential', 'credentials', 'api_key', 'apikey', 'access-key', 'AccountKey', 'SharedAccessKey', 'private_key', 'secret-key', 'enrollkey', 'DB_PASSWORD_2'] as $word) {
+    foreach ([$word, strtoupper($word), ucfirst($word)] as $as) foreach (["=never one", ": never one", " = 'never ''one' never", '="never ""one" never', '=\\"never \\\\\\"one\\" never', '=`"never `"one`" never', "=''never one'' never", '":"never one","x":"never"', "\u{201D}:\u{201C}never\u{201D} never",
+        '=never;Other=never', "=never\r\nnever one", '%3Dnever%20one', '>never one</x>never', "\u{A0}never"] as $rest) $samples["x keep $as$rest"] = 'x keep ' . $as;
+}
+foreach (['password', 'token', 'secret', 'credential', 'apikey'] as $word) foreach (['-', '--', '/', '-My', '--db-'] as $dash) foreach (["never one", "'never ''one' never", '"never ""one" never', '\\"never one\\" never', '`"never one`" never', "''never one'' never", "\u{2018}never one\u{2019} never", 'access never', 'policy never'] as $value) {
+    $samples["x keep $dash$word $value"] = "x keep $dash$word ";
+}
+$samples += array_fill_keys(['Bearer never one', 'Password never one', "The token never\nnever", 'curl -u keep:never one', 'curl.exe --user "keep:never one" never', 'secret key=never one', 'x -p never one', 'ConvertTo-SecureString "never one" -AsPlainText -Force', '$c.Password(never)', 'x -Password(never)', 'curl -H "Cookie: a=never"', 'setx KEEP_PASSWORD_2 never', 'x /ntlm:never', 'x -hashes never:never', '{\"password\":\"never\"}', 'x -pw never', 'x /p:never never', 'schtasks /create /ru keep /rp never one', 'net user keep never one /add', 'net.exe user keep "never one" /add', 'net1 user /add keep never',
+    'net use Z: \\\\server\\share never /user:never', 'mysqldump -u root -pnever keep', '7z a -hpnever keep', 'psexec \\\\pc -u x -p never cmd', 'https://keep.example.invalid/x?sig=never&never', 'https://keep.example.invalid/x?a=1&key=never', 'https://keep.example.invalid/x?a=1&code=never',
+    'https://keep:never@files.example.invalid/x', 'https://keep:ne/ver@never@files.example.invalid/x', 'ftp://never@files.example.invalid', 'keep eyJhbGciOiJI.bmV2ZXI.never'], '');
+$encoded = rtrim(base64_encode(mb_convert_encoding('Write-Output never one and never two', 'UTF-16LE')), '=');
+foreach (['-EncodedCommand ', '-encodedcommand ', '-enc ', '-e ', '-ec ', '/enc ', '-en:', '-enco "', "-enc '", "\u{2013}enc ", '-enc `"', '-ENC   '] as $how) $samples["x keep $how$encoded"] = 'x keep';
+$samples["x keep \$s='$encoded'; [Convert]::From(\$s)"] = 'x keep';
+$samples["x keep $encoded $encoded"] = 'x keep';
+foreach ($samples as $from => $keep) {
+    $to = westy_threat_hide((string)preg_replace('/[\x00-\x1f\x7f]+/', ' ', (string)$from));
+    wtc_check(!preg_match('/never|' . substr($encoded, 0, 12) . '/i', $to) && str_starts_with($to, $keep) && $to !== $from, "nothing after the word, and it says so: $from -> $to");
+    wtc_check(westy_threat_hide($to) === $to, "doing it twice changes nothing: $to");
+}
+$plain = ['T1003 OS Credential Dumping', 'Credential Access', 'Access Token Manipulation', 'Pass the Hash', 'Credentials from Password Stores', 'Steal or Forge Tickets', 'Credential Manager', 'OS Credential Dumping: LSASS Memory', 'C:\\Windows\\System32\\svchost.exe -k netsvcs -p -s Schedule', 'x -ExecutionPolicy Bypass -File a.ps1', 'C:\\Users\\sample\\passwords.txt', 'C:\\Program Files\\Passport\\a.exe -PassThru x', 'https://files.example.invalid:8443/a@b/c',
+    str_repeat('0123456789abcdef', 4)];
+foreach ($plain as $text) wtc_check(westy_threat_hide($text) === $text, "nothing to hide: $text -> " . westy_threat_hide($text));
+// The answer of a check: each text by itself, and what has the name of a secret.
+$said = json_decode(westy_threat_answer(json_encode(['check' => 'tasks', 'none' => new stdClass(), 'list' => [['name' => 'keep', 'does' => "a.exe -Token ''never one'' x", 'times' => 3, 'on' => true], ['name' => 'keep too', 'does' => 'b.exe -x keep']],
+    'db' => 'Server=keep;Password=\'\'NEVER VALUE\'\';x', 'api_key' => 'never', 'pin' => ['secret' => 12345], 'env' => ['name' => 'DB_PASSWORD', 'value' => 'never'], 'size' => 1.5])), false, 32, JSON_THROW_ON_ERROR);
+wtc_check(!preg_match('/never|12345/i', json_encode($said)) && $said->list[0]->does === "a.exe -Token $hidden" && $said->list[0]->times === 3 && $said->list[0]->on === true && $said->list[1]->does === 'b.exe -x keep' && $said->db === "Server=keep;Password=$hidden"
+    && $said->api_key === $hidden && $said->pin->secret === $hidden && $said->env->value === $hidden && $said->env->name === 'DB_PASSWORD' && $said->none == new stdClass() && $said->size === 1.5, 'an answer in JSON stays JSON');
+wtc_check(westy_threat_answer("C:\\a.exe\nPassword: never\nnever") === "C:\\a.exe\nPassword:$hidden" && westy_threat_answer('') === '' && westy_threat_answer('{"cut":"x -Token never') === '{"cut":"x -Token ' . $hidden, 'any other answer is one text');
+
 /* ── What two checks answer, in a real PowerShell where there is one (Windows' own, or the one of the CI) ── */
 $shell = PHP_OS_FAMILY === 'Windows' ? 'powershell.exe' : trim((string)shell_exec('command -v pwsh 2>/dev/null'));
 if ($shell === '') echo "NOTE no PowerShell here: what the checks answer was not tried\n";
@@ -84,6 +116,13 @@ else {
         unlink($file);
         return json_decode(trim($said), true, 32, JSON_THROW_ON_ERROR);
     };
+    // The same rules on the computer, so a secret never leaves it. A line of base64, because this test is no place for quoting rules.
+    $lines = array_map(strval(...), [...array_keys($samples), ...$plain]);
+    $said = $answer(substr($scripts['startup'], 0, (int)strpos($scripts['startup'], 'function Utc')) . "\n" . '$all=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\'' . base64_encode(json_encode($lines)) . "'))\n"
+        . 'ConvertTo-Json -Compress @((ConvertFrom-Json $all)|ForEach-Object{[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Cut $_ 5000)))})');
+    wtc_check(count($said) === count($lines), 'every sample came back');
+    foreach ($lines as $n => $line) wtc_check(base64_decode($said[$n]) === westy_threat_hide((string)preg_replace('/[\x00-\x1f\x7f]+/', ' ', $line)), "PowerShell hides the same: $line -> " . base64_decode($said[$n]));
+
     $event = static fn(array $values): string => "[pscustomobject]@{TimeCreated=[DateTime]'2026-12-24T10:00:00Z';ProcessId=42;Properties=@(" . implode(',', array_map(static fn(string $v): string => "[pscustomobject]@{Value='" . str_replace("'", "''", $v) . "'}", $values)) . ')}';
     $body = '$x = ConvertTo-SecureString never-one -AsPlainText -Force; [IO.File]::ReadAllText("C:\\never\\two"); $y.Append("https://user:never-three@bad.example.invalid/never?k=never")';
     $ps = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';
@@ -94,7 +133,7 @@ else {
         'powershell -c "$p = \\\\\\"never seven!\\\\\\"; never8; iex $p; & ""C:\\never nine\\never.txt""; (never:ten) | C:\\never\\tool.exe"',
         'powershell.exe -nop -enc ' . str_repeat('bmV2ZXI', 12),
         $ps . ' -ExecutionPolicy Bypass -File "C:\Some Folder\a.ps1" never-five -Password never-six',
-        'C:\Program Files\Some Host\host.exe never-seven',
+        'C:\Program Files\Some Host\host.exe never-seven https://never.example.invalid/x',
         $ps,
     ];
     $stub = "function Log(\$log,\$ids){if(\$ids -match '4104'){" . $event(['1', '1', $body, 'id', 'C:\Temp\a.ps1']) . '}else{' . implode(';', array_map(static fn(string $c): string => $event(['a', 'b', "x\n\tHostApplication=$c\n\ty"]), $commands)) . "}}\nPart 'Suspicious text'";
@@ -102,14 +141,15 @@ else {
     $text = json_encode($said, JSON_UNESCAPED_SLASHES);
     wtc_check(!str_contains($text, 'never') && !str_contains($text, 'bmV2') && $said['not_read'] === [], "no text of a script and no argument: $text");
     $log = $said['windows_found_suspicious'][0];
-    wtc_check(str_contains($log['uses'], 'ConvertTo-SecureString') && str_contains($log['uses'], 'ReadAllText') && $log['web_addresses'] === 'bad.example.invalid' && $log['length'] === strlen($body), 'but what it uses');
+    wtc_check(in_array('ConvertTo-SecureString', $log['uses'], true) && in_array('ReadAllText', $log['uses'], true) && $log['web_addresses'] === ['bad.example.invalid'] && $log['length'] === strlen($body), 'but what it uses');
+    wtc_check(json_decode(westy_threat_answer($text), true) === $said, 'and nothing of that is hidden once more on the way to the AI');
     $rows = array_column($said['commands'], null, 'length');
     $row = static fn(int $n): array => $rows[strlen($commands[$n])];
-    wtc_check(count($rows) === 8 && str_contains($row(0)['uses'], 'ConvertTo-SecureString') && $row(0)['options'] === '-NoProfile -ExecutionPolicy Bypass' && $row(0)['web_addresses'] === 'bad.example.invalid', 'a script in the command');
-    wtc_check($row(1)['program'] === $ps && $row(1)['options'] === '-w hidden' && str_contains($row(1)['uses'], 'ConvertTo-SecureString'), 'quoted');
-    wtc_check($row(2)['uses'] === 'ConvertTo-SecureString' && $row(4)['runs'] === 'an encoded script' && $row(5)['runs'] === 'the file C:\Some Folder\a.ps1' && $row(7)['runs'] === 'nothing named', 'the other ways: ' . $text);
-    wtc_check($row(3)['uses'] === 'iex tool.exe', 'what broken quotation marks leave outside is no command: ' . $row(3)['uses']);
-    wtc_check(str_ends_with($row(6)['program'], 'host.exe') && $row(6)['runs'] === 'options that are not shown', 'another program');
+    wtc_check(count($rows) === 8 && in_array('ConvertTo-SecureString', $row(0)['uses'], true) && $row(0)['options'] === '-NoProfile -ExecutionPolicy Bypass' && $row(0)['web_addresses'] === ['bad.example.invalid'], 'a script in the command');
+    wtc_check($row(1)['program'] === $ps && $row(1)['options'] === '-w hidden' && in_array('ConvertTo-SecureString', $row(1)['uses'], true), 'quoted');
+    wtc_check($row(2)['uses'] === ['ConvertTo-SecureString'] && $row(4)['runs'] === 'an encoded script' && $row(5)['runs'] === 'the file C:\Some Folder\a.ps1' && $row(7)['runs'] === 'nothing named', 'the other ways: ' . $text);
+    wtc_check($row(3)['uses'] === ['iex', 'tool.exe'], 'what broken quotation marks leave outside is no command: ' . json_encode($row(3)['uses']));
+    wtc_check(str_ends_with($row(6)['program'], 'host.exe') && $row(6)['runs'] === 'options that are not shown' && $row(6)['web_addresses'] === [], 'another program: not even the hosts');
 
     $task = static fn(string $path, string $name, array $do): string => "[pscustomobject]@{TaskPath='$path';TaskName='$name';State='Ready';Date='2026-01-01T00:00:00';Principal=[pscustomobject]@{UserId='SYSTEM';GroupId=''};Actions=@(" . implode(',', array_map(static fn(string $a): string => str_starts_with($a, '{') ? "[pscustomobject]@{ClassId='$a'}" : "[pscustomobject]@{Execute='$a';Arguments='x'}", $do)) . ')}';
     $windows = 'C:\Windows\System32\sc.exe';

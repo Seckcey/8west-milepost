@@ -386,6 +386,8 @@ $forget();
 core_test_put("$app/incidents.json", json_encode([1 => $other, 3 => $other]));
 ft_check(str_contains($send(3, $card)[1], 'action="westy_threat.php"') && str_contains($send(3, "$threat&fragment=1")[1], 'no longer lists this threat'), 'saved as there, but gone when the page asks');
 foreach ([$card, $card, $threat] as $n => $page) ft_check(str_contains($html = $send(3, $page)[1], 'no longer has this threat') && !str_contains($html, 'action="westy_threat.php"'), "then the card offers nothing, now and later: $n");
+ft_same([303, 0], [$send(3, 'westy_threat.php', $ask)[0], (int)$pdo->query('SELECT COUNT(*) FROM westy_threat_diagnoses')->fetchColumn()], 'and a button drawn before that starts nothing');
+ft_check(str_contains($send(3, $threat)[1], '<p class="alert" role="alert">Bitdefender no longer has this threat.</p>'), 'which is said');
 $asked();
 core_test_put("$app/incidents.json", json_encode([1 => $incident, 3 => $other]));
 $forget();

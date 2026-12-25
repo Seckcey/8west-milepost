@@ -120,7 +120,8 @@ try {
   for (let i = 0; i < 100 && !t.asked.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
   await new Promise(resolve => setTimeout(resolve, 60));
   assert.equal(await t.page.locator('#westy-threat-computer').count(), 1, 'the list stays while it has the focus');
-  await t.page.locator('#westy-threat-start').focus();
+  assert.equal(await t.page.locator('#westy-threat-start').isDisabled(), true, 'but its button does nothing any more');
+  await t.page.locator('#westy-threat-computer').blur();
   await t.page.clock.runFor(10);
   await t.card.getByText('check 2 of at most 8').waitFor();
   assert.equal(t.asked.length, 2, 'and then it asks again');
@@ -131,6 +132,30 @@ try {
   await t.page.evaluate(() => document.dispatchEvent(new Event('bd-panel-shown')));
   await t.card.getByText('check 2 of at most 8').waitFor();
   assert.equal(t.asked.length, 1, 'the card asks again after the live answer');
+  await t.close();
+
+  // The card can't hear of it at first: it asks again by itself, says so, and the button that was drawn before goes at last.
+  t = await open('none', [500, 500, 500, 'check2']);
+  await t.page.evaluate(() => document.dispatchEvent(new Event('bd-panel-shown')));
+  for (let i = 0; i < 100 && !t.asked.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  await new Promise(resolve => setTimeout(resolve, 60));
+  await t.turn();
+  await t.turn();
+  await t.card.getByText("Milepost can't update this part just now. Reload the page before you ask Westy.").waitFor();
+  await t.turn(10000);
+  await t.card.getByText('check 2 of at most 8').waitFor();
+  assert.equal(t.asked.length, 4, 'and it asks until it knows');
+  await t.close();
+
+  // An answer that changes nothing leaves the button as it is, also under a hand.
+  t = await open('choose', ['choose']);
+  await t.page.locator('#westy-threat-computer').focus();
+  await t.page.evaluate(() => document.dispatchEvent(new Event('bd-panel-shown')));
+  for (let i = 0; i < 100 && !t.asked.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(await t.page.locator('#westy-threat-start').isDisabled(), false);
+  await t.page.clock.runFor(60000);
+  assert.equal(t.asked.length, 1, 'and nothing more is asked');
   await t.close();
 
   // A tab in the background asks less often.

@@ -56,9 +56,11 @@ if ($action === 'stop') {
     // The incident's number is Milepost's own knowledge, never the form's. Unknown is fine: the job reads the threat itself.
     $saved = mp_bd_saved_read(db(), mp_bd_saved_source($slug, $raw), [$clientId], ['incidents'], time())[$clientId]['incidents'] ?? null;
     $incident = mp_bd_saved_usable($saved) && $saved['state'] === 'ok' ? array_column($saved['payload']['items'], null, 'incident_ref')[$ref] ?? null : null;
-    $code = $chosen === 0 ? 'computer' : westy_threat_start(db(), $clientId, $ref, isset($incident['number']) ? (int)$incident['number'] : null, $chosen, (int)$user['id']);
+    // Bitdefender may have refused this threat since the button was drawn.
+    $closed = westy_threat_live($clientId, $ref, time()) ?? '';
+    $code = $closed !== '' ? $closed : ($chosen === 0 ? 'computer' : westy_threat_start(db(), $clientId, $ref, isset($incident['number']) ? (int)$incident['number'] : null, $chosen, (int)$user['id']));
     $ok = $code === '';
-    $said = westy_threat_start_words($code);
+    $said = $closed !== '' ? westy_threat_reason_words($closed) : westy_threat_start_words($code);
 }
 westy_threat_notice_save($clientId, $ref, $ok, $said);
 header('Location: ' . westy_threat_url($clientId, $ref) . '#westy-threat', true, 303);

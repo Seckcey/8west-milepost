@@ -23,6 +23,7 @@ function westy_threat_instructions(): array
         'To run a check, set probe_script to exactly one of these as text: [{"check":"startup"}] or, only for file, [{"check":"file","path":"C:\\\\Folder\\\\name.exe"}]. The path is the full path of one file or folder on a local drive.',
         'The checks are: ' . implode(' ', $checks),
         'You may also use the built-in command pipelines you already know. The server refuses every other script, and a refused one still counts as one of your 8 probes. "denied" can mean that the server refused it, not a person. Do not ask for it again.',
+        'Milepost removes what may be a secret before you see it. Where a text says "[hidden from here on: it may be a password]", "[script]" or "[encoded text]", the original goes on and you do not know how. Never take what is left for the whole command, and say so in the report when it matters.',
         'A check answers in JSON. not_read says what could not be read, and left_out how many rows were dropped. Something you could not read is not proof that nothing is there.',
         'When you finish, the report must begin with exactly these three lines, without any formatting:',
         'Verdict: attack, suspicious, harmless, ours or unclear (one word)',

@@ -18,13 +18,11 @@ const WESTY_THREAT_SCRIPT_MAX = 9000;
 /** The Agent's way to start a script (JobRunner.cs). Anyone can copy it, so it hides the text and proves nothing. */
 const WESTY_THREAT_OWN_WAY = '/-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand\s/i';
 
-/** One line, without what looks like a password and without a script started the Agent's way, of at most $max characters. */
+/** One line, without what may be a secret (westy_threat_hide), of at most $max characters. */
 function westy_threat_line(string $text, int $max): string
 {
     $text = trim(preg_replace('/[\s\p{C}]+/u', ' ', mb_scrub($text, 'UTF-8')) ?? '');
-    $text = preg_replace('~(://)[^\s/@]+@~', '$1***@', $text) ?? '';
-    $text = preg_replace('~(-ExecutionPolicy Bypass -EncodedCommand )["\x27]?[a-z0-9+/=]{16,}~i', '$1[script]', $text) ?? '';
-    $text = preg_replace('~' . WESTY_THREAT_SECRET . '~iu', '$1***', $text) ?? '[too long to look for passwords, so not shown]';
+    $text = westy_threat_hide($text);
     return mb_strlen($text) > $max ? mb_substr($text, 0, $max) . '...[cut]' : $text;
 }
 
@@ -97,7 +95,7 @@ function westy_threat_entries(array $details, array $ours = []): array
         if ($node['at'] !== null) $facts[] = 'at: ' . gmdate('Y-m-d H:i:s', (int)strtotime($node['at']));
         foreach (['path' => 260, 'parent' => 260, 'command' => 500, 'user' => 80, 'address' => 200, 'registry_path' => 260, 'registry_value' => 100, 'registry_data' => 200] as $key => $max) {
             if ($node[$key] === '') continue;
-            $value = $node[$key];
+            $value = $key === 'registry_data' && westy_threat_secret_name($node['registry_value']) ? WESTY_THREAT_HIDDEN : $node[$key];
             if ($key === 'command' && ($encoded = westy_threat_encoded($value)) !== null) {
                 // The model can't read base64, and it would fill the field.
                 $value = str_replace($encoded['payload'], '[' . strlen($encoded['payload']) . ' characters]', $value);

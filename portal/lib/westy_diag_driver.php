@@ -119,6 +119,8 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
             return diag_advance_scoped($pdo,$tid,$uid,$session,$agent,null,$probe);
         }
         $body = (string)($job['output'] ?? '');
+        // Stored as every AI and person may read it: the planner, the reviewer and the page all take it from there.
+        if (westy_threat_for_session($pdo,$sid)!==null) { require_once __DIR__.'/westy_threat_checks.php'; $body=westy_threat_answer($body); }
         if ($job['status'] !== 'done' || $job['exit_code'] === null || (int)$job['exit_code'] !== 0) {
             $body = '[job status: ' . $job['status'] . ', exit code: ' . ($job['exit_code'] ?? 'unknown') . "]\n" . $body;
         }
@@ -435,6 +437,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         foreach(westy_threat_instructions() as $line)$instructions[]=$line;
     }
     $aiSelection = ai_resolve_selection([]);
+    // An answer that came after the minute was kept for this one (westy_threat_keep).
+    $asked=false;$late=$threat!==null&&$retry===null&&$note===null?false:null;
     for ($attempt = 0; $attempt < 2; $attempt++) {
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
             return 'This diagnostic session stopped or changed. No new command was sent.';
@@ -445,11 +449,18 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
         }
         // Between two turns someone can stop Westy or his time can run out. Then the threat goes to no provider.
-        if (($attempt>0||$corrected) && microtime(true)>=($session['ai_until']??INF)) return 'The next turn waits for the next minute. Nothing was sent.';
+        if ($threat!==null && $asked && microtime(true)>=($session['ai_until']??INF)) {
+            westy_threat_keep($pdo,$sid,['attempt'=>$attempt,'corrected'=>$corrected,'note'=>$note,'turn'=>null]);
+            return 'The next turn waits for the next minute. Nothing was sent.';
+        }
         if ($threat!==null && !westy_threat_may_ask($pdo,$sid,$uid)) return 'Westy may not work on this threat at the moment. Nothing was sent.';
+        if ($late===false && ($late=westy_threat_take($pdo,$sid))!==null) [$attempt,$corrected,$note]=[$late['attempt'],$late['corrected'],$late['note']];
 
         if($attempt===0&&isset($adaptive['turn'])){
             $r=['ok'=>true,'data'=>$adaptive['turn']];
+        }elseif(isset($late['turn'])){
+            $r=['ok'=>true,'data'=>$late['turn']];
+            $late=null;
         }else{
             $cases = [];
             $recall = static function (int $bytes) use ($pdo,$session,&$cases): string {
@@ -476,6 +487,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             if ($guideBlock !== '') audit($uid,$agentId,'assistant_diag_guides','session='.$sid
                 .' guides='.implode(',',westy_alert_guide_ids($guideBlock)).' catalog='.help_catalog_index('staff')['version']);
             $r = ai_staff_complete($pdo,'planner',$prompt,$turn,westy_diag_schema(),$aiSelection);
+            $asked=true;
         }
         if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The queue stopped or changed while Westy was responding. No command was sent.';
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
@@ -593,7 +605,14 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         if(!westy_policy_allows($pdo,'diagnostics'))return 'Computer checks were disabled while Westy was responding. No new command was sent.';
         $terminalReview=null;$retryProof=null;
         if($terminal){
-            if(!diag_rate_ok($uid))return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
+            $rated=diag_rate_ok($uid);
+            if($threat!==null&&$asked&&(!$rated||microtime(true)>=($session['ai_until']??INF))){
+                // The planner was paid for this answer. It counts, and the next minute goes on from it.
+                westy_threat_keep($pdo,$sid,['attempt'=>$attempt,'corrected'=>$corrected,'note'=>$note,'turn'=>$t]);
+                audit($uid,$agentId,'assistant_diag','session='.$sid.' answer kept for the next minute');
+                return 'The review waits for the next minute. No command was sent.';
+            }
+            if(!$rated)return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
             $history=westy_diag_probes_for($pdo,$sid);
             $evidence=array_slice($history,-2);
             $earlier=[];
@@ -607,9 +626,9 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             if($retryAt!==null&&($wait=westy_diag_infra_retry_wait($pdo,$session,$retryAt))!==null)return $wait;
             // The reviewer is an AI too, and the planner may have taken a minute.
             if($threat!==null&&!westy_threat_may_ask($pdo,$sid,$uid))return 'Westy may not work on this threat at the moment. No command was sent.';
-            if(microtime(true)>=($session['ai_until']??INF))return 'The next turn waits for the next minute. No command was sent.';
             $terminalReview=endpoint_terminal_alert_review($pdo,$session,(string)$t['probe_script'],(string)$t['explanation'],
                 array_map(static fn(array $p):array=>['script_sha256'=>$p['script_sha256'],'result'=>mb_strcut($p['result_excerpt']??'',0,6000,'UTF-8')],$evidence),null,$stage,$reviewerAudit,$earlier);
+            $asked=true;
             // A role Stop at spend reservation means the reviewer was never called. A real verdict still applies.
             if($retryAt!==null&&($terminalReview['review']['review_available']??null)===false&&$terminalReview['review']['reason']==='role_stopped')
                 return westy_diag_infra_retry_wait($pdo,$session,$retryAt);

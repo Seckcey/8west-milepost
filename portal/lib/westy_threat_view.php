@@ -81,13 +81,14 @@ function westy_threat_model(PDO $pdo, array $user, array $client, string $ref, ?
     $rows = westy_threat_rows($pdo, $clientId, $ref);
     // Only the button to ask needs to know whether Westy is allowed, and that can take a question to 8 West ID. An open one has no such button.
     $open = in_array($rows[0]['state'] ?? '', ['waiting', 'working'], true);
-    if ($open) $rows[0]['asks'] = westy_permission_level($pdo, (int)$rows[0]['user_id']) === 'ask';
+    if ($open) $rows[0]['asks'] = westy_threat_asks($pdo, $clientId, (int)$rows[0]['user_id'],
+        (int)$rows[0]['session_id'] > 0 ? westy_diag_session_get($pdo, tenant_require(), (int)$rows[0]['session_id']) : null);
     return westy_threat_card($clientId, $ref, $user, $rows, westy_threat_computers($pdo, $clientId), $incident, $agent,
-        westy_permission_level($pdo, (int)$user['id']) === 'ask', csrf_token(), $now, $open || westy_threat_allowed($pdo, $clientId, (int)$user['id']), $closed);
+        $open ? '' : westy_threat_asks($pdo, $clientId, (int)$user['id']), csrf_token(), $now, $open || westy_threat_allowed($pdo, $clientId, (int)$user['id']), $closed);
 }
 
 /** PURE. The same from what the tables said. */
-function westy_threat_card(int $clientId, string $ref, array $user, array $rows, array $computers, ?array $incident, ?array $agent, bool $asks, string $csrf, int $now, bool $allowed = true, string $closed = ''): array
+function westy_threat_card(int $clientId, string $ref, array $user, array $rows, array $computers, ?array $incident, ?array $agent, string $asks, string $csrf, int $now, bool $allowed = true, string $closed = ''): array
 {
     $computers = array_column($computers, null, 'id');
     $known = $agent === null ? null : ['id' => (int)$agent['id'], 'name' => (string)(($agent['display_name'] ?? '') ?: ($agent['hostname'] ?? ''))];
@@ -151,8 +152,10 @@ function westy_threat_doing(array $row): string
 /** Whether the person who asked is needed before it is done. */
 function westy_threat_stay(array $row): string
 {
-    if ($row['ended'] || ($row['reviewed'] && empty($row['asks']))) return 'You can close this page.';
-    return ($row['reviewed'] ? 'The Westy permission is Ask first' : 'This computer has an older Milepost Agent') . ', so Westy waits for an OK before each check.'
+    if ($row['ended']) return 'You can close this page.';
+    if (!empty($row['pending'])) return '';
+    if ($row['reviewed'] && ($row['asks'] ?? '') === '') return 'You can close this page.';
+    return (!$row['reviewed'] ? 'This computer has an older Milepost Agent' : ($row['asks'] === 'person' ? 'The Westy permission is Ask first' : 'The Westy settings of this client are Ask first')) . ', so Westy waits for an OK before each check.'
         . ($row['mine'] ? ' Come back to this page to give it.' : '');
 }
 
@@ -259,7 +262,7 @@ function westy_threat_render_form(array $m): void
       </select>
       <p class="bd-help" id="westy-threat-why"><?= e($m['why']) ?> Only computers that are online are listed.</p>
       <?php endif; ?>
-      <?php if ($m['asks']): ?><p class="bd-help">Your Westy permission is Ask first, so Westy waits for your OK before each check. Come back to this page to give it.</p>
+      <?php if ($m['asks'] !== ''): ?><p class="bd-help"><?= $m['asks'] === 'person' ? 'Your Westy permission is' : 'The Westy settings of this client are' ?> Ask first, so Westy waits for your OK before each check. Come back to this page to give it.</p>
       <?php elseif (!$m['reviewed']): ?><p class="bd-help">This computer has an older Milepost Agent, so Westy waits for your OK before each check. Come back to this page to give it.</p><?php endif; ?>
       <button id="westy-threat-start" class="<?= $again ? 'btn-ghost' : 'btn-primary' ?>" type="submit"><?= $again ? 'Ask again' : 'Ask Westy to investigate' ?></button>
     </form>
@@ -305,7 +308,7 @@ function westy_threat_render_inner(array $m): void
     } else {
         if ($row === null) {
             echo '<p>Westy looks at the computer and says if this threat is real and what to do next. It changes nothing. It makes up to ', WESTY_THREAT_CHECKS_MAX,
-                ' checks, which takes a few minutes, and sends an email to the alert address when it is done.', $m['asks'] || !$m['reviewed'] || in_array(false, array_column($m['choices'], 'reviewed'), true) ? '' : ' You can close this page.', "</p>\n";
+                ' checks, which takes a few minutes, and sends an email to the alert address when it is done.', $m['asks'] !== '' || !$m['reviewed'] || in_array(false, array_column($m['choices'], 'reviewed'), true) ? '' : ' You can close this page.', "</p>\n";
         } else {
             $mail = westy_threat_mail_words($row, $m['now']);
             // Heard, not seen: the tag or the reason below it says the same.

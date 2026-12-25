@@ -15,7 +15,8 @@
     let asking = false;
     let leaving = false;
     let later = false;
-    let news = false;
+    let news = false;      // Bitdefender said something, and the card has not heard of it yet
+    let again = false;
 
     const moving = () => 'westyPoll' in card.dataset;
     const now = panel => {
@@ -25,7 +26,7 @@
 
     function plan() {
       clearTimeout(timer);
-      if (leaving || !moving()) return;
+      if (leaving || !(moving() || news)) return;
       const wait = document.hidden ? 15000 : 5000;
       timer = setTimeout(ask, Math.min(wait * 2 ** Math.max(0, failures - 2), 60000));
     }
@@ -57,6 +58,7 @@
     async function ask() {
       if (asking || leaving) return;
       asking = true;
+      again = false;
       const controller = new AbortController();
       const limit = setTimeout(() => controller.abort(), 20000);
       try {
@@ -69,26 +71,30 @@
         if (!panel || panel.id !== card.id || panel.nextElementSibling) throw new Error('Missing card');
         const lost = failures >= 3;
         failures = 0;
+        if (!again) news = false;
         // Someone is choosing a computer: the list must not close under their hand.
         const choosing = document.activeElement && document.activeElement.matches('#westy-threat select');
         const changed = lost || panel.dataset.westyMark !== card.dataset.westyMark;
         later = changed && Boolean(choosing);
         if (!leaving && !choosing && changed) show(panel);
+        // It stays until the hand is off the list, but a button that is gone in the new card does nothing any more.
+        const start = card.querySelector('#westy-threat-start');
+        if (start) start.disabled = !panel.querySelector('#westy-threat-start') && card !== panel;
       } catch {
-        if (moving()) failures++;
+        if (moving() || news) failures++;
         if (failures === 3 && !leaving) {
           const line = document.createElement('p');
           line.className = 'alert alert-warning';
-          line.textContent = "Milepost can't check how far Westy is just now. Reload the page to see it.";
+          line.textContent = moving() ? "Milepost can't check how far Westy is just now. Reload the page to see it."
+            : "Milepost can't update this part just now. Reload the page before you ask Westy.";
           card.querySelector('h2').after(line);
           said.textContent = line.textContent;
         }
       } finally {
         clearTimeout(limit);
         asking = false;
-        if (news && !leaving) setTimeout(ask);
-        news = false;
-        plan();
+        if (again && !leaving) setTimeout(ask);
+        else plan();
       }
     }
 
@@ -104,7 +110,8 @@
     });
     // Bitdefender has answered the page. What it said can change what Westy can do.
     document.addEventListener('bd-panel-shown', () => {
-      if (asking) news = true;
+      news = true;
+      if (asking) again = true;
       else ask();
     });
     // Back from the browser's memory, the click is long over.
