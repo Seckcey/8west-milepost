@@ -2006,7 +2006,9 @@ function mp_tenant_lifecycle_atomic(
                         AND id IN (SELECT session_id FROM westy_threat_diagnoses WHERE tenant_id=? AND open_key IS NOT NULL)", [$endedAt, $tenantId, $tenantId]],
                     ["UPDATE westy_threat_diagnoses SET state='stopped', reason='stopped', open_key=NULL, threat=NULL, next_at=NULL, finished_at=?
                       WHERE tenant_id=? AND open_key IS NOT NULL", [$endedAt, $tenantId]],
-                    ["UPDATE westy_threat_diagnoses SET mail_state='' WHERE tenant_id=? AND mail_state='pending'", [$tenantId]],
+                    // One that is being sent now may still arrive. It is never sent again, also when the tenant comes back.
+                    ["UPDATE westy_threat_diagnoses SET mail_state=CASE mail_state WHEN 'pending' THEN '' ELSE 'unknown' END
+                      WHERE tenant_id=? AND mail_state IN ('pending','sending')", [$tenantId]],
                 ] as $which => [$sql, $values]) {
                     $threats = $pdo->prepare($sql);
                     if (!$threats instanceof PDOStatement || $threats->execute($values) !== true) {

@@ -28,9 +28,9 @@ $row = static fn(array $change = []): array => $change + ['id' => 41, 'agent_id'
 $working = static fn(array $change = []): array => $row($change + ['state' => 'working', 'session_id' => 77, 'started_at' => '2026-12-24 14:21:00', 'probe_count' => 3]);
 $done = static fn(string $verdict, array $change = []): array => $working($change + ['state' => 'done', 'finished_at' => '2026-12-24 14:30:00', 'report' => $report($verdict), 'mail_state' => 'sent', 'mail_at' => '2026-12-24 14:31:00', 'probe_count' => 7, 'checks_done' => 5]);
 $draw = static function (array $rows = [], ?array $agent = null, array $o = []) use ($ref, $tech, $computers, $incident, $now): string {
-    $o += ['allowed' => true, 'user' => $tech, 'computers' => $computers, 'incident' => $incident, 'asks' => false, 'notice' => null, 'now' => $now];
+    $o += ['closed' => '', 'allowed' => true, 'user' => $tech, 'computers' => $computers, 'incident' => $incident, 'asks' => false, 'notice' => null, 'now' => $now];
     ob_start();
-    westy_threat_render(['notice' => $o['notice']] + westy_threat_card(21, $ref, $o['user'], $rows, $o['computers'], $o['incident'], $agent, $o['asks'], 'token"x', $o['now'], $o['allowed']));
+    westy_threat_render(['notice' => $o['notice']] + westy_threat_card(21, $ref, $o['user'], $rows, $o['computers'], $o['incident'], $agent, $o['asks'], 'token"x', $o['now'], $o['allowed'], $o['closed']));
     return (string)ob_get_clean();
 };
 
@@ -59,6 +59,13 @@ wt_check(str_contains($html, 'Computer: <strong>PC-5</strong>') && str_contains(
 wt_check(str_contains($html, 'method="post" action="westy_threat.php"') && str_contains($html, 'name="csrf" value="token&quot;x"') && str_contains($html, 'name="action" value="start"') && str_contains($html, '>Ask Westy to investigate</button>'), 'one button that asks');
 wt_check(!str_contains($html, 'data-westy-poll') && !str_contains($html, 'Ask first'), 'nothing to wait for, no OK needed');
 wt_check(str_contains($draw([], $pc(5), ['asks' => true]), 'Your Westy permission is Ask first, so Westy waits for your OK before each check.'), 'the permission says what it means');
+foreach (['threat_refused' => 'Bitdefender doesn&#039;t let Milepost read', 'not_connected' => 'not connected to a Bitdefender company', 'threat_gone' => 'no longer has this threat'] as $closed => $said) {
+    wt_check(str_contains($html = $draw([], $pc(5), ['closed' => $closed]), $said) && !str_contains($html, '<form'), "no button for a threat that can't be read: $closed");
+}
+$old = [['reviewed' => false] + $computers[0], ['reviewed' => true] + $computers[1]];
+wt_check(str_contains($html = $draw([], $pc(5), ['computers' => $old]), 'This computer has an older Milepost Agent, so Westy waits for your OK before each check. Come back to this page') && !str_contains($html, 'You can close this page.'), 'an older Agent: said before it starts');
+wt_check(str_contains($html = $draw([], null, ['computers' => $old, 'incident' => $unnamed]), '<option value="5">PC-5 (asks for your OK before each check)</option>') && str_contains($html, '<option value="6">PC &lt;6&gt;</option>'), 'and in the list');
+wt_check(str_contains($html = $draw([$working()], $pc(5), ['computers' => $old]), 'Westy waits for an OK before each check. Come back to this page to give it.') && !str_contains($html, 'You can close this page.'), 'and while it works');
 wt_check(str_contains($html = $draw([], $pc(5), ['allowed' => false]), 'Westy isn&#039;t available for this client now.') && !str_contains($html, '<form'), 'where Westy may not work there is no button that always fails');
 $html = $draw([], $pc(7));
 wt_check(str_contains($html, 'PC-7 is offline now. Westy needs it online.') && !str_contains($html, '<form'), 'an offline computer has no button');
@@ -89,16 +96,18 @@ $html = $draw([$working(['user_id' => 1])], $pc(5), ['user' => ['id' => 9, 'role
 wt_check(str_contains($html, 'value="stop"') && str_contains($html, 'westy_diag.php?session=77'), 'an administrator can do both');
 wt_check(!str_contains($draw([$working(['user_id' => null, 'user_name' => null])], $pc(5), ['user' => ['id' => 0, 'role' => 'tech']]), '<form'), 'one without a person belongs to nobody');
 
+foreach (['done', 'error', 'aborted'] as $status) wt_check(str_contains($html = $draw([$working(['session_status' => $status])], $pc(5)), 'Westy has finished. Milepost is saving the result.') && !str_contains($html, 'value="stop"') && str_contains($html, 'data-westy-poll'), "over, but not saved yet: $status");
+
 /* ── Done ── */
 foreach (['attack' => 'tag-sev-critical', 'suspicious' => 'tag-sev-warning', 'harmless' => 'tag', 'ours' => 'tag-sev-warning', 'unclear' => 'tag'] as $verdict => $class) {
     wt_check(preg_match('~<strong class="(?:tag )?' . $class . '">' . preg_quote(e(westy_threat_verdict_words($verdict, false)), '~') . '</strong>~', $draw([$done($verdict)], $pc(5))) === 1, "the verdict in the server's words: $verdict");
 }
 $html = $draw([$done('ours')], $pc(5));
 wt_check(str_contains($html, 'A script of your own ran.') && str_contains($html, 'Close it in GravityZone.') && str_contains($html, "First line.\n  Second line.") && str_contains($html, '<details class="bd-install-details" id="westy-threat-report-41"><summary>'), 'in short, the next step and the rest folded');
-wt_check(str_contains($html, 'Milepost found no matching command of its own. Check this before you close the threat.') && !str_contains($html, 'tag-st-resolved'), 'Westy says it was Milepost and Milepost found nothing: a warning');
+wt_check(str_contains($html, 'Milepost can&#039;t confirm this for everything in the threat. Check it before you close the threat.') && !str_contains($html, 'tag-st-resolved'), 'Westy says it was Milepost and Milepost found nothing: a warning');
 $html = $draw([$done('ours', ['matched_job_id' => 9])], $pc(5));
-wt_check(str_contains($html, 'Milepost ran the same command on this computer.') && !str_contains($html, 'no matching command') && str_contains($html, 'tag-st-resolved'), 'and when it did find it');
-wt_check(str_contains($draw([$done('attack', ['matched_job_id' => 9])], $pc(5)), 'Milepost ran the same command on this computer.') && !str_contains($draw([$done('harmless')], $pc(5)), 'matching command'), 'a match is said with every verdict');
+wt_check(str_contains($html, 'Milepost ran the same command on this computer.') && !str_contains($html, 'confirm this') && str_contains($html, 'tag-st-resolved'), 'and when it did find it');
+wt_check(str_contains($draw([$done('attack', ['matched_job_id' => 9])], $pc(5)), 'Milepost ran the same command on this computer.') && !str_contains($draw([$done('harmless')], $pc(5)), 'confirm this'), 'a match is said with every verdict');
 wt_check(str_contains($html = $draw([$done('harmless')], $pc(5)), '<p class="alert alert-warning">Nothing proves this for certain.') && str_contains($html, 'Westy is done: Westy thinks it is harmless. Nothing proves this'), 'harmless is an opinion, seen and heard');
 wt_check(str_contains($html, 'Westy can be wrong. The threat stays open in GravityZone until someone closes it there.'), 'who closes the threat');
 wt_check(str_contains($html, '<dd>Pat, 14:20 UTC</dd>') && str_contains($html, '<dd>5 done · <a href="westy_diag.php?session=77">See the checks</a></dd>') && str_contains($html, 'href="agent.php?id=5">PC-5</a>'), 'who asked, how much was checked, and where');
@@ -109,6 +118,7 @@ foreach (['pending' => 'Milepost is about to send it.', 'sending' => 'Milepost i
 }
 wt_check(str_contains($html = $draw([$done('attack', ['mail_state' => 'pending', 'mail_tries' => 1])], $pc(5)), '<dd>It could not be sent yet. Milepost will try again.</dd>') && str_contains($html, 'Email: It could not be sent yet.'), 'one that failed once, also read out');
 wt_check(!str_contains($draw([$done('attack', ['mail_state' => 'pending'])], $pc(5), ['now' => $now + 3600]), 'data-westy-poll'), 'an email that never goes out does not keep the page asking');
+wt_check(str_contains($draw([$working(['state' => 'stopped', 'finished_at' => '2026-12-24 14:31:00']), $done('attack', ['id' => 40, 'mail_state' => 'pending'])], $pc(5)), 'data-westy-poll'), 'the email of an earlier one is followed too');
 wt_check(str_contains($draw([$done('attack')], $pc(5), ['now' => $now + 86400]), 'Sent at Dec 24, 2026 14:31 UTC.'), 'another day has its date');
 wt_check(str_contains($draw([$done('unclear', ['report' => null])], $pc(5)), 'Westy ended without a report.') && str_contains($draw([$done('unclear', ['report' => 'Only words.'])], $pc(5)), 'Only words.'), 'no report, and one without its head');
 

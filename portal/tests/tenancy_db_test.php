@@ -1472,7 +1472,7 @@ $pdo->exec("INSERT INTO svc_outbox
 $pdo->exec("INSERT INTO westy_diag_sessions (id,tenant_id,status) VALUES (3101,3,'awaiting_approval'),(3102,3,'active'),(3103,1,'active')");
 $pdo->exec("INSERT INTO westy_threat_diagnoses (id,tenant_id,state,session_id,open_key,threat,mail_state) VALUES
     (3101,3,'working',3101,'3:a','what an attacker wrote',''),(3102,3,'waiting',NULL,'3:b',NULL,''),(3103,1,'working',3103,'1:a','of another tenant',''),
-    (3104,3,'done',NULL,NULL,NULL,'pending'),(3105,3,'done',NULL,NULL,NULL,'sent'),(3106,1,'done',NULL,NULL,NULL,'pending')");
+    (3104,3,'done',NULL,NULL,NULL,'pending'),(3105,3,'done',NULL,NULL,NULL,'sent'),(3106,1,'done',NULL,NULL,NULL,'pending'),(3107,3,'done',NULL,NULL,NULL,'sending')");
 $pdo->exec("INSERT INTO westy_provider_health
     (tenant_id,provider,model,surface,health_state,consecutive_failures,first_failure_at,
      last_failure_at,last_occurred_at,last_failure_event_id) VALUES
@@ -1735,9 +1735,9 @@ t('lifecycle suspend: only this tenant\'s unsent Westy failures are dead-lettere
     && (int)$westy33['attempts'] === 0 && $westy33['last_error'] === ''
     && (int)$westy34['attempts'] === 0 && $westy34['dead_lettered_at'] === null
     && $westy34['last_error'] === '');
-$threats = $pdo->query("SELECT CONCAT_WS('|',id,state,reason,IFNULL(open_key,'-'),IFNULL(threat,'-'),mail_state,finished_at IS NOT NULL) FROM westy_threat_diagnoses WHERE id BETWEEN 3101 AND 3106 ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$threats = $pdo->query("SELECT CONCAT_WS('|',id,state,reason,IFNULL(open_key,'-'),IFNULL(threat,'-'),mail_state,finished_at IS NOT NULL) FROM westy_threat_diagnoses WHERE id BETWEEN 3101 AND 3107 ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
 t('lifecycle suspend: open investigations of threats end, their copy is deleted and no late email goes out, for this tenant only',
-    $threats === ['3101|stopped|stopped|-|-||1', '3102|stopped|stopped|-|-||1', '3103|working||1:a|of another tenant||0', '3104|done||-|-||0', '3105|done||-|-|sent|0', '3106|done||-|-|pending|0']
+    $threats === ['3101|stopped|stopped|-|-||1', '3102|stopped|stopped|-|-||1', '3103|working||1:a|of another tenant||0', '3104|done||-|-||0', '3105|done||-|-|sent|0', '3106|done||-|-|pending|0', '3107|done||-|-|unknown|0']
     && $pdo->query('SELECT GROUP_CONCAT(status ORDER BY id) FROM westy_diag_sessions WHERE id BETWEEN 3101 AND 3103')->fetchColumn() === 'aborted,active,active');
 t('lifecycle suspend: status and audit committed with the reclaim',
     $pdo->query("SELECT status FROM tenants WHERE id=3")->fetchColumn() === 'suspended'

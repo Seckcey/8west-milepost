@@ -54,19 +54,23 @@ function westy_threat_start_words(string $code): string
  * not connected to Bitdefender.
  *
  * @param ?array $incident what Milepost knows about the threat, and $agent the computer that belongs to it
+ * @param string $closed threat_gone, threat_refused or not_connected when Milepost knows that Westy could not read the threat now, else ''
  */
-function westy_threat_model(PDO $pdo, array $user, array $client, string $ref, ?array $incident, ?array $agent, int $now): ?array
+function westy_threat_model(PDO $pdo, array $user, array $client, string $ref, ?array $incident, ?array $agent, int $now, string $closed = ''): ?array
 {
     $raw = cfg('security_gateway', []);
     if (!westy_threat_enabled((string)bd_deploy_tenant_slug($pdo, tenant_require()), is_array($raw) ? $raw : [])
         || !mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null) || !westy_threat_installed($pdo)) return null;
     $clientId = (int)$client['id'];
-    return westy_threat_card($clientId, $ref, $user, westy_threat_rows($pdo, $clientId, $ref), westy_threat_computers($pdo, $clientId), $incident, $agent,
-        westy_permission_level($pdo, (int)$user['id']) === 'ask', csrf_token(), $now, westy_threat_allowed($pdo, $clientId, (int)$user['id']));
+    $rows = westy_threat_rows($pdo, $clientId, $ref);
+    // Only the button to ask needs to know whether Westy is allowed, and that can take a question to 8 West ID. An open one has no such button.
+    $open = in_array($rows[0]['state'] ?? '', ['waiting', 'working'], true);
+    return westy_threat_card($clientId, $ref, $user, $rows, westy_threat_computers($pdo, $clientId), $incident, $agent,
+        westy_permission_level($pdo, (int)$user['id']) === 'ask', csrf_token(), $now, $open || westy_threat_allowed($pdo, $clientId, (int)$user['id']), $closed);
 }
 
 /** PURE. The same from what the tables said. */
-function westy_threat_card(int $clientId, string $ref, array $user, array $rows, array $computers, ?array $incident, ?array $agent, bool $asks, string $csrf, int $now, bool $allowed = true): array
+function westy_threat_card(int $clientId, string $ref, array $user, array $rows, array $computers, ?array $incident, ?array $agent, bool $asks, string $csrf, int $now, bool $allowed = true, string $closed = ''): array
 {
     $computers = array_column($computers, null, 'id');
     $known = $agent === null ? null : ['id' => (int)$agent['id'], 'name' => (string)(($agent['display_name'] ?? '') ?: ($agent['hostname'] ?? ''))];
@@ -76,10 +80,12 @@ function westy_threat_card(int $clientId, string $ref, array $user, array $rows,
         // Only these two can open the checks of a session and answer them.
         $row['mine'] = ($user['role'] ?? '') === 'admin' || ((int)($row['user_id'] ?? 0) !== 0 && (int)$row['user_id'] === (int)$user['id']);
         $row['online'] = ($computers[(int)$row['agent_id']]['online'] ?? true) === true;
+        $row['reviewed'] = ($computers[(int)$row['agent_id']]['reviewed'] ?? true) === true;
+        $row['ended'] = in_array($row['session_status'] ?? '', ['done', 'error', 'aborted'], true);
     }
     unset($row);
-    return ['clientId' => $clientId, 'ref' => $ref, 'row' => $rows[0] ?? null, 'older' => array_slice($rows, 1, 5), 'asks' => $asks, 'allowed' => $allowed, 'csrf' => $csrf, 'now' => $now, 'notice' => null,
-        'agent' => $known, 'agent_state' => match (true) {
+    return ['clientId' => $clientId, 'ref' => $ref, 'row' => $rows[0] ?? null, 'older' => array_slice($rows, 1, 5), 'asks' => $asks, 'allowed' => $allowed, 'closed' => $closed, 'csrf' => $csrf, 'now' => $now, 'notice' => null,
+        'reviewed' => $known === null || ($computers[$known['id']]['reviewed'] ?? true) === true, 'agent' => $known, 'agent_state' => match (true) {
             $known === null => '',
             !isset($computers[$known['id']]) => 'unsupported',
             default => $computers[$known['id']]['online'] ? 'online' : 'offline',
@@ -113,6 +119,7 @@ function westy_threat_doing(array $row): string
     $started = $row['state'] === 'working';
     $check = min((int)($row['probe_count'] ?? 0), WESTY_THREAT_CHECKS_MAX);
     return match (true) {
+        $row['ended'] => 'Westy has finished. Milepost is saving the result.',
         $started && !empty($row['pending']) => $row['mine'] ? 'Westy is waiting for your OK for its next check.'
             : 'Westy is waiting for ' . ((string)($row['user_name'] ?? '') ?: 'an administrator') . ' to allow its next check.',
         !$row['online'] => $name . ' is offline. Westy ' . ($started ? 'goes on' : 'starts') . ' when it is back online.',
@@ -200,6 +207,7 @@ function westy_threat_render_form(array $m): void
     $again = $m['row'] !== null;
     $name = $m['agent']['name'] ?? '';
     $no = match (true) {
+        $m['closed'] !== '' => westy_threat_reason_words($m['closed']),
         !$m['allowed'] => "Westy isn't available for this client now. Check Westy settings.",
         $m['agent_state'] === 'unsupported' => "Westy can't look at $name. It needs a Windows computer with a current Milepost Agent.",
         $m['agent_state'] === 'offline' => "$name is offline now. Westy needs it online. Open this page again when it is back.",
@@ -221,11 +229,12 @@ function westy_threat_render_form(array $m): void
       <label for="westy-threat-computer">Computer</label>
       <select id="westy-threat-computer" name="agent_id" required aria-describedby="westy-threat-why">
         <option value="">Choose a computer</option>
-        <?php foreach ($m['choices'] as $one): ?><option value="<?= (int)$one['id'] ?>"><?= e((string)$one['name']) ?></option><?php endforeach; ?>
+        <?php foreach ($m['choices'] as $one): ?><option value="<?= (int)$one['id'] ?>"><?= e((string)$one['name'] . (($one['reviewed'] ?? true) ? '' : ' (asks for your OK before each check)')) ?></option><?php endforeach; ?>
       </select>
       <p class="bd-help" id="westy-threat-why"><?= e($m['why']) ?> Only computers that are online are listed.</p>
       <?php endif; ?>
-      <?php if ($m['asks']): ?><p class="bd-help">Your Westy permission is Ask first, so Westy waits for your OK before each check.</p><?php endif; ?>
+      <?php if ($m['asks']): ?><p class="bd-help">Your Westy permission is Ask first, so Westy waits for your OK before each check. Come back to this page to give it.</p>
+      <?php elseif (!$m['reviewed']): ?><p class="bd-help">This computer has an older Milepost Agent, so Westy waits for your OK before each check. Come back to this page to give it.</p><?php endif; ?>
       <button id="westy-threat-start" class="<?= $again ? 'btn-ghost' : 'btn-primary' ?>" type="submit"><?= $again ? 'Ask again' : 'Ask Westy to investigate' ?></button>
     </form>
 <?php
@@ -262,15 +271,15 @@ function westy_threat_render_inner(array $m): void
     if ($row !== null && $row['open']) {
         ?>
     <p data-westy-now<?= empty($row['pending']) ? '' : ' class="alert alert-warning"' ?>><strong><?= e(westy_threat_doing($row)) ?></strong> <?= empty($row['pending']) ? '' : westy_threat_checks_link($row, 'Review the check') ?></p>
-    <p class="bd-help">You can close this page. Westy sends an email to the alert address when it is done, after 2 hours at the latest.</p>
+    <p class="bd-help"><?= $row['reviewed'] || $row['ended'] ? 'You can close this page.' : 'This computer has an older Milepost Agent, so Westy waits for an OK before each check. Come back to this page to give it.' ?> Westy sends an email to the alert address when it is done, after 2 hours at the latest.</p>
     <?php westy_threat_render_facts($row, $m['now']); ?>
-    <?php if ($row['mine']): ?><form method="post" action="westy_threat.php"><?= westy_threat_fields($m, 'stop') ?><input type="hidden" name="id" value="<?= (int)$row['id'] ?>"><button id="westy-threat-stop" class="btn-ghost" type="submit">Stop</button></form><?php endif; ?>
+    <?php if ($row['mine'] && !$row['ended']): ?><form method="post" action="westy_threat.php"><?= westy_threat_fields($m, 'stop') ?><input type="hidden" name="id" value="<?= (int)$row['id'] ?>"><button id="westy-threat-stop" class="btn-ghost" type="submit">Stop</button></form><?php endif; ?>
     <noscript><p><a href="<?= e(westy_threat_url($m['clientId'], $m['ref'])) ?>">Show how far it is</a></p></noscript>
 <?php
     } else {
         if ($row === null) {
             echo '<p>Westy looks at the computer and says if this threat is real and what to do next. It changes nothing. It makes up to ', WESTY_THREAT_CHECKS_MAX,
-                ' checks, which takes a few minutes, and sends an email to the alert address when it is done. You can close this page.</p>', "\n";
+                ' checks, which takes a few minutes, and sends an email to the alert address when it is done.', $m['asks'] || !$m['reviewed'] ? '' : ' You can close this page.', "</p>\n";
         } else {
             $mail = westy_threat_mail_words($row, $m['now']);
             // Heard, not seen: the tag or the reason below it says the same.
@@ -299,7 +308,7 @@ function westy_threat_render(array $m): void
     ob_start();
     westy_threat_render_inner($m);
     $inner = (string)ob_get_clean();
-    $poll = ' data-westy-src="' . e(westy_threat_url($m['clientId'], $m['ref']) . '&fragment=diagnosis') . '"' . (westy_threat_moving($m['row'], $m['now']) ? ' data-westy-poll' : '');
+    $poll = ' data-westy-src="' . e(westy_threat_url($m['clientId'], $m['ref']) . '&fragment=diagnosis') . '"' . (array_filter([$m['row'], ...$m['older']], static fn(?array $row): bool => westy_threat_moving($row, $m['now'])) === [] ? '' : ' data-westy-poll');
     echo '<section id="westy-threat" class="bd-package" aria-labelledby="westy-threat-title" data-westy-mark="', substr(hash('sha256', $inner . $poll), 0, 16), '"', $poll, '>',
         '<h2 id="westy-threat-title">Westy&#039;s diagnosis</h2>', "\n";
     if ($m['notice'] !== null) {

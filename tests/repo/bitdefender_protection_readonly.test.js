@@ -151,6 +151,9 @@ test('the page of one threat asks once, writes one line without content, and kee
   const card = code(read('lib/westy_threat_view.php'));
   assert.equal(way(card, gateway), '');
   assert.equal(way(card, name => online(name) && name !== 'rt_call'), '', 'it asks the real-time server who is online, and nobody else');
+  // Of the real-time server it may ask one thing only. The same call can start a command.
+  const beyondPresence = source => /\brt_call\(/.test(source) || way(source, name => name !== 'rt_presence' && name !== 'rt_call' && /\brt_call\(/.test(functions.get(name)));
+  assert.ok(!beyondPresence(card) && beyondPresence('rt_dispatch_command(1);') && beyondPresence("rt_call('POST', '/internal/dispatch');"), 'who is online, never a command');
   assert.equal(way(card, changes), '');
   assert.equal(way(card, name => ['westy_threat_start', 'westy_threat_stop', 'westy_threat_tick', 'westy_threat_mail_tick'].includes(name)), '');
   assert.doesNotMatch(card, /\b(?:INSERT|UPDATE|DELETE|REPLACE)\b|\b(?:audit|error_log)\s*\(|\bjobs\b/);

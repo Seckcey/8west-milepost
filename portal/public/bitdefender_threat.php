@@ -48,6 +48,7 @@ $saved = $answers[$clientId]['incidents'] ?? null;
 $known = mp_bd_saved_usable($saved) && $saved['state'] === 'ok' ? array_column($saved['payload']['items'], null, 'incident_ref')[$ref] ?? null : null;
 $computers = mp_bd_threat_computers(db(), $answers, $clientId)[$clientId] ?? [];
 $details = $refusal = null;
+$closed = ['refused' => 'threat_refused', 'not_connected' => 'not_connected'][mp_bd_saved_usable($saved) ? $saved['state'] : ''] ?? '';
 if (!mp_bd_customer_uuid_valid($client['suite_customer_id'])) {
     $refusal = 'This client is not connected to a Bitdefender company.';
 } elseif ($live) {
@@ -56,6 +57,7 @@ if (!mp_bd_customer_uuid_valid($client['suite_customer_id'])) {
     session_write_close();
     $read = mp_bd_incident_read($slug, (string)$client['suite_customer_id'], $ref, $raw);
     bd_session_reopen(db(), $user);
+    $closed = $read['ok'] ? '' : (['incident_not_listed' => 'threat_gone', 'incidents_refused' => 'threat_refused', 'not_mapped' => 'not_connected'][$read['reason'] ?? ''] ?? $closed);
     if ($read['ok']) {
         $details = $read['data'];
         audit((int)$user['id'], null, 'bitdefender_threat_viewed', "client=$clientId incident=" . $details['incident']['number']);
@@ -76,7 +78,7 @@ $incident = $details['incident'] ?? $known;
 $agent = $computers[$incident['computer']['endpoint_ref'] ?? ''] ?? null;
 $model = ['clientId' => $clientId, 'clientName' => (string)$client['name'], 'ref' => $ref, 'incident' => $incident, 'checkedAt' => $known === null ? null : $saved['checked_at'],
     'agent' => $agent, 'details' => $details, 'refusal' => $refusal, 'now' => $live ? time() : $now];
-$westy = $fragment === '1' ? null : westy_threat_model(db(), $user, $client, $ref, $incident, $agent, $now);
+$westy = $fragment === '1' ? null : westy_threat_model(db(), $user, $client, $ref, $incident, $agent, $now, $closed);
 if ($fragment === 'diagnosis' && $westy === null) {
     http_response_code(404);
     exit('Threat not found.');

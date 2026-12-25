@@ -70,9 +70,12 @@ foreach (['GetAttributes($path)', 'IO.FileInfo $path', '[IO.File]::Open(', 'Get-
 wtc_check(strpos($scripts['file'], '-band 0x441400') < strpos($scripts['file'], '[IO.File]::Open(') && strpos($scripts['file'], '!$safe') < strpos($scripts['file'], 'Get-AuthenticodeSignature'), 'cloud files and unknown certificate servers are refused before anything is read');
 wtc_check((0x1000 | 0x400 | 0x40000 | 0x400000) === 0x441400, 'offline, link, recall on open, recall on read');
 
+// A script in the log can hold a secret, whoever wrote it: the names of its commands and the hosts it speaks to, never its text.
+wtc_check(!str_contains($scripts['powershell_log'], 'text=') && str_contains($scripts['powershell_log'], "'Command','Member','Type' -contains"), 'no text of a script from the log');
+
 // Where a file came from can name a person or carry a key. Tasks without a plain program are not counted as Windows' own.
 wtc_check(str_contains($scripts['file'], "-TotalCount 1000)) -replace '[?#]\S*','?***') 400"), 'an address without what stands behind its question mark');
-wtc_check(str_contains($scripts['tasks'], 'COM handler $($_.ClassId)') && str_contains($scripts['tasks'], 'com_handlers_in_the_microsoft_folder_not_listed') && str_contains($scripts['tasks'], '$rank=1+[int]$own'), 'tasks that start no program by its path');
+wtc_check(str_contains($scripts['tasks'], 'COM handler $($_.ClassId)') && str_contains($scripts['tasks'], 'com_handlers_in_the_microsoft_folder_not_listed') && str_contains($scripts['tasks'], '$one=1+[int]$own') && str_contains($scripts['tasks'], 'foreach($a in $do){$one=Rank $a'), 'tasks that start no program by its path');
 
 /* ── How the model asks ── */
 wtc_check(westy_threat_check_compile('[{"check":"startup"}]') === $scripts['startup'] && westy_threat_check_compile(" [ {\"check\" : \"tasks\"} ]\n") === $scripts['tasks'], 'a check by its name');

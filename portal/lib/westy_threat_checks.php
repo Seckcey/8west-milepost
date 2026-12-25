@@ -26,7 +26,7 @@ function westy_threat_checks(): array
         'programs' => 'Programs that run now, with their command and what started them, unusual places first.',
         'connections' => 'Open network connections and listening ports, with the program that has them.',
         'new_files' => 'Programs and scripts that were made or changed in the last 7 days in places where a user or malware can write.',
-        'powershell_log' => 'PowerShell of the last 7 days: script text that Windows itself found suspicious, and the commands PowerShell was started with.',
+        'powershell_log' => 'PowerShell of the last 7 days: which commands and web addresses are in the scripts that Windows itself found suspicious (checks of Milepost can be among them), and the commands PowerShell was started with.',
         'sign_ins' => 'Sign-ins of the last 7 days at the screen and by Remote Desktop, and failed sign-ins by account and address.',
         'accounts' => 'Local accounts, members of Administrators, and accounts that were made, removed or changed in the last 30 days.',
         'protection' => 'Whether Bitdefender, Microsoft Defender, the firewall and the logs are on, what Defender found, and whether a log was cleared.',
@@ -98,8 +98,16 @@ function westy_threat_check_build(string $check): string
         if (str_contains($body, $call)) $script .= "\n" . $function;
     }
     // A Windows checkout gives this file other line ends. The bytes are compared, so they must be the same everywhere.
-    return $built[$check] = str_replace(["\r", '@CHECK@', '@MAX@'], ['', $check, (string)WESTY_THREAT_CHECK_ANSWER], "$script\n$body\nEmit");
+    return $built[$check] = str_replace(["\r", '@CHECK@', '@MAX@', '@SECRET@'], ['', $check, (string)WESTY_THREAT_CHECK_ANSWER, WESTY_THREAT_SECRET], "$script\n$body\nEmit");
 }
+
+/**
+ * What looks like a password and its value, which can be a whole quoted text or stand behind "Bearer". For PHP and for
+ * Windows PowerShell, so no quotation mark of either stands in it by itself. $1 is what stays.
+ */
+const WESTY_THREAT_SECRET = <<<'RE'
+((?:passw(?:or)?d|(?<![a-z])pass(?:phrase)?|pwd|secret|token|authorization|bearer|credentials?|(?:api|access|account|shared|private).?key|enrollkey)(?:\w*\\?["\x27]?\s*[:=]\s*|\\?["\x27]?\s+))(?:(?:bearer|basic)\s+)?(?:\\"(?:(?!\\").)*(?:\\")?|"(?:\\.|\x60.|""|[^"])*"?|\x27(?:\x27\x27|[^\x27])*\x27?|[^\s;]+)
+RE;
 
 /**
  * Cut: one short line without what looks like a password. Put: a list and how many rows were dropped. Part: one part may fail.
@@ -111,7 +119,7 @@ $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$WarningPre
 $clock=[Diagnostics.Stopwatch]::StartNew();$notes=New-Object Collections.ArrayList
 $r=[ordered]@{check='@CHECK@';now_utc=[DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss');not_read=@();left_out=[ordered]@{}}
 function Left($s){$clock.Elapsed.TotalSeconds -lt $s}
-function Cut($v,$n=150){$t="$v" -replace '[\x00-\x1f\x7f]+',' ' -replace '(://)[^\s/@]+@','$1***@' -replace '(?i)((?:passw(?:or)?d|(?<![a-z])pass(?:phrase)?|pwd|secret|token|bearer|credentials?|(?:api|access|account|shared|private).?key|enrollkey)["'']?(?:\s*[:=]\s*|\s+))[^\s;]+','$1***';if($t.Length -gt $n){$t.Substring(0,$n)+'...'}else{$t}}
+function Cut($v,$n=150){$t="$v" -replace '[\x00-\x1f\x7f]+',' ' -replace '(-ExecutionPolicy Bypass -EncodedCommand )\S{16,}','$1***' -replace '(://)[^\s/@]+@','$1***@' -replace '(?i)@SECRET@','$1***';if($t.Length -gt $n){$t.Substring(0,$n)+'...'}else{$t}}
 function Utc($d){if($d -is [DateTime] -and $d.Year -gt 1601){$d.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')}}
 function Put($name,$list,$n){$list=@($list|Where-Object{$null -ne $_});$r[$name]=@($list|Select-Object -First $n);if($list.Count -gt $n){$r.left_out[$name]=$list.Count-$n}}
 function Part($name,$do){try{$null=&$do}catch{[void]$notes.Add("${name}: "+(Cut $_.Exception.Message 90))}}
@@ -240,10 +248,13 @@ Part 'Tasks' {
 $all=@(Get-ScheduledTask);$r.tasks=$all.Count;$com=0
 $rows=foreach($t in $all){
 if(!(Left 30)){[void]$notes.Add('Tasks: only partly read, it took too long');break}
-$do=@($t.Actions|ForEach-Object{if($_.Execute){"$($_.Execute) $($_.Arguments)".Trim()}elseif($_.ClassId){"COM handler $($_.ClassId)"}}) -join ' | '
-$own="$($t.TaskPath)" -like '\Microsoft\*';$rank=Rank $do
-if($do -match '^COM handler \S+$'){if($own){$com++;continue}}elseif($rank -eq 3 -and $do -notmatch '\\'){$rank=1+[int]$own}
-[pscustomobject]@{name=(Cut "$($t.TaskPath)$($t.TaskName)" 110);runs=(Cut $do);as=(Cut "$($t.Principal.UserId)$($t.Principal.GroupId)" 50);state="$($t.State)";made=(Cut $t.Date 19);rank=$rank;own=$own}}
+$do=@($t.Actions|ForEach-Object{if($_.Execute){"$($_.Execute) $($_.Arguments)".Trim()}elseif($_.ClassId){"COM handler $($_.ClassId)"}})
+$own="$($t.TaskPath)" -like '\Microsoft\*';$rank=4;$plain=0
+foreach($a in $do){$one=Rank $a
+if($own -and $a -match '^COM handler \S+$'){$plain++;$one=4}elseif($one -eq 3 -and $a -notmatch '\\'){$one=1+[int]$own}
+if($one -lt $rank){$rank=$one}}
+if($plain -and $plain -eq $do.Count){$com++;continue}
+[pscustomobject]@{name=(Cut "$($t.TaskPath)$($t.TaskName)" 110);runs=(Cut ($do -join ' | '));as=(Cut "$($t.Principal.UserId)$($t.Principal.GroupId)" 50);state="$($t.State)";made=(Cut $t.Date 19);rank=$rank;own=$own}}
 Put 'unusual_first' ($rows|Where-Object{$_.rank -lt 3}|Sort-Object rank,own,@{Expression='made';Descending=$true}|Select-Object name,runs,as,state,made) 25
 $r.run_only_windows_programs=@($rows|Where-Object{$_.rank -ge 3}).Count;$r.com_handlers_in_the_microsoft_folder_not_listed=$com}
 Part 'Added tasks' {Put 'added_last_30_days' (Log 'Microsoft-Windows-TaskScheduler/Operational' 'EventID=106' 30 100 40|ForEach-Object{[pscustomobject]@{at=(Utc $_.TimeCreated);name=(Cut $_.Properties[0].Value 110);by=(Cut $_.Properties[1].Value 50)}}) 10}
@@ -301,7 +312,10 @@ if($per[$d] -le 3){[pscustomobject]@{path=(Cut $_.FullName 190);made=(Utc $_.Cre
 PS,
         // Windows gives a script block the level "warning" when it finds it suspicious itself, also while the log is not switched on.
         'powershell_log' => <<<'PS'
-Part 'Suspicious text' {Put 'windows_found_suspicious' (Log 'Microsoft-Windows-PowerShell/Operational' 'EventID=4104 and Level=3' 7 150 15|Where-Object{$_.Properties[0].Value -eq 1}|ForEach-Object{[pscustomobject]@{at=(Utc $_.TimeCreated);process=$_.ProcessId;file=(Cut $_.Properties[4].Value 110);length="$($_.Properties[2].Value)".Length;text=(Cut $_.Properties[2].Value 220)}}) 12}
+Part 'Suspicious text' {Put 'windows_found_suspicious' (Log 'Microsoft-Windows-PowerShell/Operational' 'EventID=4104 and Level=3' 7 150 15|Where-Object{$_.Properties[0].Value -eq 1}|ForEach-Object{$t="$($_.Properties[2].Value)";$bad=$null
+$uses=[Management.Automation.PSParser]::Tokenize($t,[ref]$bad)|Where-Object{'Command','Member','Type' -contains $_.Type}|ForEach-Object{$_.Content}|Select-Object -Unique
+$hosts=[regex]::Matches($t,'(?i)https?://(?:[^/\s\x27"@]*@)?([\w.-]+)')|ForEach-Object{$_.Groups[1].Value}|Select-Object -Unique
+[pscustomobject]@{at=(Utc $_.TimeCreated);process=$_.ProcessId;file=(Cut $_.Properties[4].Value 110);length=$t.Length;uses=(Cut ($uses -join ' ') 260);web_addresses=(Cut ($hosts -join ' ') 120)}}) 12}
 Part 'Commands' {
 $mine='^\S*powershell\.exe"? -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand '
 $rows=@(Log 'Windows PowerShell' 'EventID=400' 7 1200 32|ForEach-Object{if("$($_.Properties[2].Value)" -match 'HostApplication=([^\r\n]*)'){[pscustomobject]@{at=$_.TimeCreated;command=$matches[1]}}})

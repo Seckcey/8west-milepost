@@ -87,6 +87,9 @@ $actionLock = $readOnlySnapshot ? null : diag_lock($pdo, (($_POST['action'] ?? '
     : 'session:' . (int)($_POST['session_id'] ?? 0));
 if (!$readOnlySnapshot && $actionLock === null) json_err('Westy is already updating this session. Refresh in a moment.', 409);
 register_shutdown_function(static function () use ($pdo, $actionLock): void { diag_unlock($pdo, $actionLock); });
+// The minute job drives the investigation of a threat. Here an AI never answers while the queue lock keeps the alert work waiting.
+$threatSession = in_array($_POST['action'] ?? '', ['poll', 'deny', 'followup'], true) && westy_threat_for_session($pdo, (int)($_POST['session_id'] ?? 0)) !== null;
+if ($threatSession) diag_unlock($pdo, $queueLock);
 
 /* ── Shared helpers ──────────────────────────────────────────────────────────────────────────── */
 
@@ -262,7 +265,7 @@ case 'start':
 
 case 'poll':
     $session = diag_owned_session($pdo, $tid, (int)($_POST['session_id'] ?? 0), $uid, $role);
-    $err = diag_poll_step($pdo, $tid, $uid, $session);
+    $err = $threatSession ? null : diag_poll_step($pdo, $tid, $uid, $session);
     diag_snapshot($pdo, $tid, $uid, (int)$session['id'], $err);
     break;
 
@@ -349,8 +352,10 @@ case 'deny':
     }
     westy_diag_session_set_open($pdo, $tid, $sid, 'active');
     // The probes table is the durable decision record (spec §1); the loop continues with the
-    // denial narrated, so the model proposes something else or concludes. The provider turn is
+    // denial narrated, so the model proposes something else or concludes. For a threat the minute job goes on, and the
+    // saved decision tells the model. The provider turn is
     // the rate-counted row — deny itself never consumes budget before it.
+    if ($threatSession) diag_snapshot($pdo, $tid, $uid, $sid, null);
     $agent = diag_load_agent($pdo, $tid, $agentId) ?: ['id' => $agentId];
     $err   = diag_advance($pdo, $tid, $uid, $session, $agent,
         'The technician DENIED that probe script — do not propose it again. Propose a different probe (read-only preferred), or finish with done=true and your report.');

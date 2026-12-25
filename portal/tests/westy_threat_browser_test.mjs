@@ -113,6 +113,19 @@ try {
   assert.deepEqual([t.posted[0][1].action, t.posted[0][1].agent_id, t.posted[0][1].csrf], ['start', '6', 'token"x'], 'a card that came later still asks');
   await t.close();
 
+  // A list that is open keeps the news back until it lets go, also when nothing else would ask again.
+  t = await open('choose', ['check2']);
+  await t.page.locator('#westy-threat-computer').focus();
+  await t.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  for (let i = 0; i < 100 && !t.asked.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(await t.page.locator('#westy-threat-computer').count(), 1, 'the list stays while it has the focus');
+  await t.page.locator('#westy-threat-start').focus();
+  await t.page.clock.runFor(10);
+  await t.card.getByText('check 2 of at most 8').waitFor();
+  assert.equal(t.asked.length, 2, 'and then it asks again');
+  await t.close();
+
   // A tab in the background asks less often.
   t = await open('check2', ['check3']);
   await t.page.evaluate(() => {

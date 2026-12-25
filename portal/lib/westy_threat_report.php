@@ -70,7 +70,7 @@ function westy_threat_verdict_note(string $verdict, bool $matched): string
         'suspicious' => 'Read the report and look at the computer before you close the threat.',
         'harmless' => 'Nothing proves this for certain. Read why Westy thinks so before you close the threat.',
         'ours' => $matched ? 'Milepost ran the same command on this computer. Read the report, then close the threat in GravityZone.'
-            : 'Milepost found no matching command of its own. Check this before you close the threat.',
+            : "Milepost can't confirm this for everything in the threat. Check it before you close the threat.",
         default => 'Read what Westy found and look at the computer yourself.',
     };
 }
@@ -82,6 +82,8 @@ function westy_threat_reason_words(string $reason): string
         '' => '',
         'threat_gone' => 'Bitdefender no longer has this threat.',
         'threat_unread' => 'Bitdefender did not answer, so Westy could not read the threat.',
+        'threat_refused' => "Bitdefender doesn't let Milepost read this client's threats. Check the client's plan and Milepost's access in GravityZone.",
+        'not_connected' => 'This client is not connected to a Bitdefender company. Connect it, then ask Westy again.',
         'person_gone' => 'The person who started it can no longer use Milepost.',
         'westy_off' => 'Westy is turned off or can\'t work on this computer.',
         'computer_moved' => 'The computer was moved to another client or removed.',

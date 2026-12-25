@@ -14,6 +14,7 @@
     let failures = 0;
     let asking = false;
     let leaving = false;
+    let later = false;
 
     const moving = () => 'westyPoll' in card.dataset;
     const now = panel => {
@@ -69,7 +70,9 @@
         failures = 0;
         // Someone is choosing a computer: the list must not close under their hand.
         const choosing = document.activeElement && document.activeElement.matches('#westy-threat select');
-        if (!leaving && !choosing && (lost || panel.dataset.westyMark !== card.dataset.westyMark)) show(panel);
+        const changed = lost || panel.dataset.westyMark !== card.dataset.westyMark;
+        later = changed && Boolean(choosing);
+        if (!leaving && !choosing && changed) show(panel);
       } catch {
         if (moving()) failures++;
         if (failures === 3 && !leaving) {
@@ -91,6 +94,10 @@
       if (event.defaultPrevented || !card.contains(event.target)) return;
       leaving = true;
       clearTimeout(timer);
+    });
+    // The list has let go, and there was news meanwhile.
+    document.addEventListener('focusout', event => {
+      if (later && event.target.matches('#westy-threat select')) setTimeout(ask);
     });
     // Back from the browser's memory, the click is long over.
     window.addEventListener('pageshow', event => {

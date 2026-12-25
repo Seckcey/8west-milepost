@@ -709,4 +709,27 @@ foreach(['moved','here'] as $where){
     else check($response->status===200&&$saved['decision']==='approved'&&$saved['job_id']!==null,'and allowed where it still is '.json_encode($response->body));
     $p->exec('UPDATE agents SET client_id=1 WHERE id=3');
 }
+// Only the minute job talks to the AI about a threat, so the page never holds the alert work's lock that long.
+$resetS4();$p->exec('DELETE FROM westy_threat_diagnoses');
+$sid=westy_diag_session_create($p,1,1,3,'Synthetic threat','ask');$session=westy_diag_session_get($p,1,$sid);
+$p->exec("INSERT INTO westy_threat_diagnoses(tenant_id,client_id,agent_id,user_id,incident_ref,open_key,state,session_id,threat,created_at) VALUES(1,1,3,1,'inc_".str_repeat('0',32)."','1:x','working',$sid,'{}',UTC_TIMESTAMP())");
+$GLOBALS['queue_provider_requests']=[];
+$response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>$sid]);
+check($response->status===200&&$GLOBALS['queue_provider_requests']===[]&&westy_diag_probe_count($p,$sid)===0,'looking at a threat session asks no AI');
+$probe=westy_diag_probe_add($p,$sid,1,'Synthetic','Synthetic',$body,'read_only','pending',endpoint_terminal_alert_review($p,$session,$body,'Synthetic',[],$ordinary));
+westy_diag_session_set_open($p,1,$sid,'awaiting_approval');
+$response=s4m_diag_post($p,$root,['action'=>'deny','session_id'=>$sid,'probe_id'=>$probe['id']]);
+check($response->status===200&&$GLOBALS['queue_provider_requests']===[]&&s4m_probe($p,$session,(int)$probe['id'])['decision']==='denied'&&westy_diag_session_get($p,1,$sid)['status']==='active','a no is saved, and the job goes on with it');
+// A question about the finished report waits for the AI, but the alert work does not wait with it.
+if(!westy_diag_followups_available($p))mp_test_execute_sql_file($p,mp_test_migration(basename(glob(__DIR__.'/../db/migrations/*westy_diag_followups*.sql')[0])));
+westy_diag_session_close($p,1,$sid,'done',json_encode(['summary'=>'Synthetic','findings'=>[],'confidence'=>0.5]));
+$locks=null;
+$GLOBALS['queue_provider_hook']=static function()use($p,&$locks):void{$locks=$p->query("SELECT IS_USED_LOCK('westy:1:queue') IS NULL,IS_USED_LOCK('westy:1:session:".(int)$p->query('SELECT MAX(session_id) FROM westy_threat_diagnoses')->fetchColumn()."') IS NULL")->fetch(PDO::FETCH_NUM);};
+$response=s4m_diag_post($p,$root,['action'=>'followup','session_id'=>$sid,'question'=>'Why?']);
+unset($GLOBALS['queue_provider_hook']);
+check($response->status===200&&array_map('intval',$locks??[])===[1,0],'a follow-up holds only its own session '.json_encode([$locks,$response->body['error']??null]));
+// An old session of a computer that belongs to someone else now.
+$own=count(diag_agent_alerts($p,3));$p->exec('UPDATE agents SET tenant_id=2 WHERE id=3');
+check($own>0&&diag_agent_alerts($p,3)===[],'its alerts stay with its new owner');
+$p->exec('UPDATE agents SET tenant_id=1 WHERE id=3');
 echo "S4 MySQL scenarios passed.\n";

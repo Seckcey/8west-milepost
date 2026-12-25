@@ -205,15 +205,15 @@ function diag_load_agent(PDO $pdo, int $tid, int $agentId): ?array
     return is_array($row) ? $row : null;
 }
 
-/** Bounded recent-alert grounding. alerts inherits tenancy through the tenant-validated agent; a failure degrades to none, never to another tenant's rows. */
+/** Bounded recent-alert grounding, only while the computer belongs to this tenant: an old session can outlive that. A failure degrades to none, never to another tenant's rows. */
 function diag_agent_alerts(PDO $pdo, int $agentId): array
 {
     try {
         $st = $pdo->prepare(
-            'SELECT severity, status, rule_key, message, opened_at
-               FROM alerts WHERE agent_id = ? ORDER BY opened_at DESC LIMIT 10'
+            'SELECT l.severity, l.status, l.rule_key, l.message, l.opened_at
+               FROM alerts l JOIN agents a ON a.id = l.agent_id WHERE l.agent_id = ? AND a.tenant_id = ? ORDER BY l.opened_at DESC LIMIT 10'
         );
-        $st->execute([$agentId]);
+        $st->execute([$agentId, tenant_require()]);
         return $st->fetchAll();
     } catch (Throwable $e) {
         return [];   // grounding degrades to the problem statement alone — the model never invents device facts
@@ -444,8 +444,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         if (!diag_rate_ok($uid)) {
             return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
         }
-        // Between two turns an administrator can switch Westy off or take back his approval. Then the threat goes to no provider.
-        if ($threat!==null && !westy_threat_allowed($pdo,(int)$threat['client_id'],$uid)) return 'Westy may not work on this threat at the moment. Nothing was sent.';
+        // Between two turns someone can stop Westy or his time can run out. Then the threat goes to no provider.
+        if ($threat!==null && !westy_threat_may_ask($pdo,$sid,$uid)) return 'Westy may not work on this threat at the moment. Nothing was sent.';
 
         if($attempt===0&&isset($adaptive['turn'])){
             $r=['ok'=>true,'data'=>$adaptive['turn']];
@@ -604,6 +604,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             if($check===null&&$retry===null&&$adaptive!==null&&$stage===null)$stage=westy_adaptive_stage($class==='read_only'?'diagnose':'repair',60,
                 json_encode(array_map(static fn(array $p):array=>['id'=>$p['id'],'result'=>$p['result_excerpt']],$evidence),JSON_THROW_ON_ERROR));
             if($retryAt!==null&&($wait=westy_diag_infra_retry_wait($pdo,$session,$retryAt))!==null)return $wait;
+            // The reviewer is an AI too, and the planner may have taken a minute.
+            if($threat!==null&&!westy_threat_may_ask($pdo,$sid,$uid))return 'Westy may not work on this threat at the moment. No command was sent.';
             $terminalReview=endpoint_terminal_alert_review($pdo,$session,(string)$t['probe_script'],(string)$t['explanation'],
                 array_map(static fn(array $p):array=>['script_sha256'=>$p['script_sha256'],'result'=>mb_strcut($p['result_excerpt']??'',0,6000,'UTF-8')],$evidence),null,$stage,$reviewerAudit,$earlier);
             // A role Stop at spend reservation means the reviewer was never called. A real verdict still applies.
@@ -658,7 +660,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                     ||(int)$latest['job_id']!==(int)$retry['job_id']||!hash_equals($latest['script_sha256'],hash('sha256',$t['probe_script']))
                     ||$latest['decision']!==$retry['decision']||$latest['terminal_review_json']!==$retry['terminal_review_json']
                     ||!repair_execution_not_started($pdo,$agentId,(int)$latest['job_id']))return null;
-                if(!westy_diag_probe_store_result($pdo,(int)$latest['id'],'Not started. The computer never acknowledged this command.'))return null;
+                if(!westy_diag_probe_store_result($pdo,(int)$latest['id'],WESTY_DIAG_NOT_STARTED))return null;
             }
             $p=westy_diag_probe_add($pdo,$sid,$seq,(string)$t['hypothesis'],(string)$t['explanation'],(string)$t['probe_script'],$class,$gate==='prompt'?'pending':'auto',$terminalReview);
             if ($check!==null) mp_audit_write($pdo,$tid,$uid,$agentId,'westy_case_check','session='.$sid.' probe='.$p['id'].' check='.$check,null,true);

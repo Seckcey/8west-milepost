@@ -69,6 +69,9 @@ const WESTY_DIAG_EXCERPT_BYTES = 8192;
 /** Follow-up Q&A cap per closed session — bounded provider spend per session, the same discipline as the 8-probe cap. */
 const WESTY_DIAG_MAX_FOLLOWUPS = 20;
 
+/** The saved result of a command that never began on the computer. */
+const WESTY_DIAG_NOT_STARTED = 'Not started. The computer never acknowledged this command.';
+
 /** The technician's follow-up question bound — the same 2000 characters as the problem statement. */
 const WESTY_DIAG_FOLLOWUP_QUESTION_CHARS = 2000;
 

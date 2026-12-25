@@ -368,6 +368,21 @@ $GLOBALS['queue_provider_requests'] = [];
 $GLOBALS['queue_provider_hook'] = static function () use ($p): void { $p->exec('UPDATE users SET is_active=0 WHERE id=1'); };
 $tick();
 check(count($GLOBALS['queue_provider_requests']) === 1, 'the corrected turn asks again whether the threat may go to the AI');
+// The planner thinks for a minute, and meanwhile the client is stopped, the time runs out or the switch goes. The reviewer is an AI too.
+foreach (['the client is stopped' => static function () use ($p): void { $p->exec("CREATE TABLE client_autonomy_policies(tenant_id INT UNSIGNED,client_id INT UNSIGNED,level_c0 VARCHAR(12),level_c1 VARCHAR(12),level_c2_updates VARCHAR(12),level_c2 VARCHAR(12),level_c3 VARCHAR(12),level_c4 VARCHAR(12),
+        revision BIGINT,stopped_at DATETIME,stopped_by INT,updates_paused_at DATETIME,updates_paused_until DATETIME,updates_paused_by INT,updates_stopped_at DATETIME,updates_stopped_by INT,updated_by INT,reason VARCHAR(255),updated_at DATETIME)");
+    $p->exec("INSERT INTO client_autonomy_policies(tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,revision,stopped_at,stopped_by,reason,updated_at) VALUES(1,1,'auto','auto','auto','auto','auto','auto',1,UTC_TIMESTAMP(),1,'Synthetic',UTC_TIMESTAMP())"); }]
+    + array_diff_key($ends, ['an ended row' => 0]) as $why => $end) foreach (['a check' => $check, 'an unusable answer' => '[{"check":"nothing"}]'] as $what => $said) {
+    [$id, $sid] = $investigation(24);
+    $say(['probe_script' => $said]);
+    $GLOBALS['queue_provider_requests'] = [];
+    $GLOBALS['queue_provider_hook'] = $end;
+    diag_poll_step($p, 1, 1, westy_diag_session_get($p, 1, $sid));
+    check(count($GLOBALS['queue_provider_requests']) === 1 && westy_diag_probe_count($p, $sid) === 1, "$why while the AI writes $what: nobody else hears of the threat, and nothing is sent");
+    $GLOBALS['CONFIG']['security_gateway'] = $raw;
+    $p->exec('UPDATE agents SET client_id=1 WHERE id=3');
+    $p->exec('DROP TABLE IF EXISTS client_autonomy_policies');
+}
 // An older Agent has no independent review. There a person decides, also with Auto.
 $reset();
 $p->exec("UPDATE agents SET agent_version='1.24.0' WHERE id=3");
@@ -375,6 +390,9 @@ $id = $ask(25);
 $propose($check, 'ordinary');
 $tick();
 check(westy_diag_session_get($p, 1, (int)$row($id)['session_id'])['status'] === 'awaiting_approval' && (int)$one('SELECT COUNT(*) FROM jobs') === 0, 'without a review a check waits for a person');
+check(array_column(westy_threat_computers($p, 1), 'reviewed', 'id')[3] === false, 'and the page can say so before');
+$p->exec("UPDATE agents SET agent_version='1.26.6' WHERE id=3");
+check(array_column(westy_threat_computers($p, 1), 'reviewed', 'id')[3] === true, 'a newer one has it');
 
 /* ---- Turns: who waits for a person takes none, and near the end of the minute only one begins. ------------------------ */
 [$id, $sid] = $investigation(26);
@@ -442,6 +460,27 @@ westy_diag_session_close($p, 1, $sid, 'done', "Verdict: attack\nIn short: Found 
 check(!westy_threat_stop($p, $id, $admin), 'a Stop that comes after the report stops nothing');
 $tick();
 check($row($id)['state'] === 'done' && $row($id)['threat'] === null && count($mails) === 1 && str_contains($mails[0][1], 'Looks like a real attack') && !str_contains($mails[0][2], 'Found it'), 'the report stays and its email goes out');
+[$id, $sid] = $investigation(37);
+require_once $root . '/lib/westy_threat_view.php';
+if (!function_exists('csrf_token')) { function csrf_token(): string { return 'synthetic'; } }
+$p->exec('UPDATE users SET is_active=0 WHERE id=1');
+$model = westy_threat_model($p, ['id' => 1, 'role' => 'admin'], ['id' => 1, 'suite_customer_id' => '11111111-1111-4111-8111-111111111111'], $ref(37), null, null, time());
+check(($model['allowed'] ?? null) === true && westy_threat_allowed($p, 1, 1) === false, 'following an open one asks nobody whether Westy may begin');
+$p->exec('UPDATE users SET is_active=1 WHERE id=1');
+westy_diag_session_close($p, 1, $sid, 'aborted', null);
+$tick();
+$mails = [];
+[$id, $sid] = $investigation(38);
+westy_diag_session_close($p, 1, $sid, 'error', null);
+check(!westy_threat_stop($p, $id, $admin), 'nor one that comes after a failure');
+$tick();
+check([$row($id)['state'], $row($id)['reason'], $row($id)['mail_state']] === ['failed', 'westy_failed', 'sent'] && count($mails) === 1, 'so the email about the failure goes out, once');
+[$id, $sid] = $investigation(39);
+foreach ([WESTY_DIAG_NOT_STARTED, 'Synthetic result'] as $n => $result) {
+    $probe = westy_diag_probe_add($p, $sid, 10 + $n, 'Synthetic', 'Synthetic', $checkBytes, 'read_only', 'auto');
+    check(westy_diag_probe_store_result($p, (int)$probe['id'], $result), 'a saved result');
+}
+check((int)westy_threat_rows($p, 1, $ref(39))[0]['checks_done'] === 1, 'a command that never began is no check that was done');
 [$id, $sid] = $investigation(35);
 westy_diag_session_close($p, 1, $sid, 'error', null);
 $tick();
@@ -451,7 +490,8 @@ check($tick(0, ['threat_diagnosis_enabled' => false] + $raw) === false && [$row(
     && westy_diag_session_get($p, 1, $sid)['status'] === 'aborted', 'switching it off ends what is open');
 
 /* ---- Bitdefender's answers. ------------------------------------------------------------------------------------------ */
-foreach ([['threat_gone', ['ok' => false, 'error' => 'not_found', 'reason' => 'incident_not_listed'], 1], ['threat_unread', ['ok' => false, 'error' => 'conflict', 'reason' => 'incidents_refused'], 1],
+foreach ([['threat_gone', ['ok' => false, 'error' => 'not_found', 'reason' => 'incident_not_listed'], 1], ['threat_refused', ['ok' => false, 'error' => 'conflict', 'reason' => 'incidents_refused'], 1],
+    ['not_connected', ['ok' => false, 'error' => 'conflict', 'reason' => 'not_mapped'], 1],
     ['threat_unread', ['ok' => false, 'error' => 'unavailable'], 3]] as [$reason, $reply, $times]) {
     $reset();
     $id = $ask(40);
@@ -582,6 +622,17 @@ check($tick() === true && $row($id)['mail_state'] === 'pending' && $tick(10) ===
 $tick(100);
 $tick(400);
 check(count($mails) === 3 && $row($id)['mail_state'] === 'failed' && $tick(5000) === false && count($mails) === 3, 'three times at most');
+// The tenant is suspended while the mail server is silent. The email must not come back to life with the tenant.
+$id = $ended(66);
+$duringMail = static function () use ($p): void { $p->exec("UPDATE westy_threat_diagnoses SET mail_state=CASE mail_state WHEN 'pending' THEN '' ELSE 'unknown' END WHERE tenant_id=1 AND mail_state IN ('pending','sending')"); };
+$tick();
+$tick(1000);
+check(count($mails) === 1 && $row($id)['mail_state'] === 'unknown', 'a suspension while an email is sent is the end of it');
+$id = $ended(67);
+$p->exec("INSERT INTO westy_threat_diagnoses(tenant_id,client_id,agent_id,user_id,incident_ref,state,reason,mail_state,created_at,finished_at) VALUES(1,1,3,1,'" . $ref(68) . "','failed','timeout','pending',UTC_TIMESTAMP(),UTC_TIMESTAMP())");
+$mailResult = static fn(?string &$said): bool => true;
+check(westy_threat_tick($p, $raw, $read, $mail, null, microtime(true) - 1) === true && count($mails) === 1, 'when the minute is over one email goes out, and the next one waits');
+check($tick() === false && count($mails) === 2, 'for its turn');
 $id = $ended(65);
 $GLOBALS['CONFIG']['alerts']['email_to'] = [];
 check($tick() === false && $row($id)['mail_state'] === 'no_address' && $mails === [], 'no address, no email');
@@ -618,13 +669,27 @@ $result = westy_threat_run($p, $raw, 1050.0, static function () use ($p, &$seen,
     $clock += 2;
     if ($tid === 1) { $p->beginTransaction(); throw new RuntimeException(THREAT_MARK); }
     return $tid === 2;
-}, $free, static function () use (&$clock): float { return $clock; });
+}, $free, static function () use (&$clock): float { return $clock; }, static fn(array $all): array => $all);
 check(array_slice($seen, 0, 3) === [1, 2, 3] && count(array_keys($seen, 1, true)) === 1 && count(array_keys($seen, 3, true)) === 1 && count(array_keys($seen, 2, true)) > 5, 'one error stops nobody else, and only who has work gets more turns');
 check($clock <= 1050.0 && $result['errors'] === 1 && $result['passes'] === $slept + 1 && !$p->inTransaction(), 'the loop ends before its time');
 $clock = 1000.0;
 $slept = 0;
 westy_threat_run($p, $raw, 1050.0, static function () use (&$clock): bool { if (tenant_require() === 1) $clock += 30; return true; }, $free, static function () use (&$clock): float { return $clock; });
 check($slept === 0, 'a pass that would run into the next minute does not begin');
+// Bitdefender is slow for everyone: 45 seconds for each tenant.
+foreach ([[1000.0, [3, 1]], [1055.0, [3]]] as [$clock, $turns]) {
+    $seen = [];
+    westy_threat_run($p, $raw, 1050.0, static function () use (&$clock, &$seen): bool { $seen[] = tenant_require(); $clock += 45; return true; }, $free, static function () use (&$clock): float { return $clock; }, static fn(array $all): array => [3, 1, 2]);
+    check($seen === $turns, 'nobody else begins after the minute is over, and a late job gives one its turn: ' . json_encode($seen));
+}
+$clock = 1055.0;
+$seen = [];
+westy_threat_run($p, $raw, 1050.0, static function () use (&$clock, &$seen): bool { $seen[] = tenant_require(); $clock += 0.01; return false; }, $free, static function () use (&$clock): float { return $clock; });
+sort($seen);
+check($seen === [1, 2, 3], 'tenants with nothing to do take no turn from anyone');
+$firsts = [];
+for ($i = 0; $i < 60; $i++) { $began = null; westy_threat_run($p, $raw, 0.0, static function () use (&$began): bool { $began ??= tenant_require(); return false; }, $free, static fn(): float => 1000.0); $firsts[$began] = true; }
+check(count($firsts) === 3, 'everyone is the first one some time');
 $slept = 0;
 check(westy_threat_run($p, $raw, microtime(true) + 50, null, $free) === ['passes' => 1, 'errors' => 0] && $slept === 0, 'with nothing to do there is one round');
 tenant_bind(1);
@@ -632,6 +697,11 @@ $held = diag_lock($other, 'queue');
 $ask(70);
 check($held !== null && $tick() === true && $reads === 0, 'while other Westy work holds the lock, nothing is read');
 diag_unlock($other, $held);
+$say(['probe_script' => $harmless]);
+$GLOBALS['queue_provider_requests'] = [];
+check(westy_threat_tick($p, $raw, $read, $mail, null, microtime(true) - 1) === true && $reads === 1 && $newest()['state'] === 'working' && $GLOBALS['queue_provider_requests'] === [], 'after a read at the end of the minute the AI waits for the next one');
+$reset();
+$ask(70);
 $say(['probe_script' => $harmless]);
 $duringRead = static function () use ($other, &$held): void { $held = diag_lock($other, 'queue'); };
 check($tick() === true && $newest()['state'] === 'waiting' && (int)$newest()['tries'] === 0, 'a lock that is taken meanwhile costs no try');
