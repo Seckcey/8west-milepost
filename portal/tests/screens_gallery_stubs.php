@@ -301,8 +301,8 @@ function mp_gallery_bitdefender_story(callable $iso, bool $ours = false): array
         $system = 'NT AUTHORITY\SYSTEM';
         return ['summary' => ['A service started a script that reads which programs start with Windows.'], 'cause' => [],
             'techniques' => [['tactic' => 'Execution', 'code' => 'T1059.001', 'name' => 'PowerShell']],
-            'nodes' => [$node(1, 'process', 'process', 'EightWestAgent.exe', ['path' => MP_BD_AGENT_PATH, 'user' => $system, 'pid' => 3180]),
-                $node(2, 'process', 'process', 'powershell.exe', ['trigger' => true, 'parent' => MP_BD_AGENT_PATH, 'user' => $system, 'pid' => 7212,
+            'nodes' => [$node(1, 'process', 'process', 'eightwestagent.exe', ['path' => strtolower(MP_BD_AGENT_PATH), 'parent' => 'services.exe', 'user' => $system, 'pid' => 3180]),
+                $node(2, 'process', 'process', 'powershell.exe', ['trigger' => true, 'parent' => 'eightwestagent.exe', 'user' => $system, 'pid' => 7212,
                     'command' => 'powershell.exe -NoProfile -NonInteractive -File C:\ProgramData\Sample\list-startup-programs.ps1'])],
             'links' => [$link(1, 2)],
             'detections' => [['name' => 'Suspicious script started by a service', 'by' => 'Advanced Threat Control', 'at' => $iso(1480), 'nodes' => ['n2']]], 'cut' => []];

@@ -1052,18 +1052,42 @@ rule: one exact alert name, only when Milepost's own Windows Agent
 (`C:\Program Files\8 West IT\Agent\EightWestAgent.exe`) started the program, for chosen connected
 clients. It is limited to Milepost's own Agent so false alarms from scripts, tasks and commands run
 through Milepost can be silenced without hiding the same alert when an attacker or another program
-triggers it. An alert name must also be complete and contain no characters forbidden in a rule (no
-`<`, `>`, `'`, `"`, `*`, `?` or `…`, and at most 200 bytes). On a threat page
+triggers it. Because Bitdefender usually reports only the parent's file name, Milepost recognizes a
+flagged program started by its Agent when the parent is either the whole path or
+`EightWestAgent.exe` alone (unless the threat tells of `EightWestAgent.exe` in another folder, when
+only the whole path counts). The rule sent to Bitdefender always names the whole path, so it never
+stops another program's alerts, though it still hides that alert whenever Milepost's own Agent
+sets it off for the chosen clients. While Bitdefender does not give the folder of every program
+named `EightWestAgent.exe` in the threat, the card says "may have set off" and both the threat page
+and `bitdefender_exclude.php` warn "Bitdefender doesn't give the folder of every program named
+EightWestAgent.exe here. One may be another program with that name. If so, treat this threat as a
+real one: an exclusion would not stop that program's alerts, but it would hide this alert whenever
+Milepost's own Agent sets it off, for every client you choose." When `EightWestAgent.exe` runs from
+another folder, both pages also show "A program named EightWestAgent.exe, like Milepost's own
+Agent, runs here from another folder. Treat this threat as a real one." beside any alert that can
+still be excluded. An alert name must also be complete and contain no characters forbidden in a
+rule (no `<`, `>`, `'`, `"`, `*`, `?` or `…`, and at most 200 bytes). On a threat page
 (`bitdefender_threat.php`), once live details load, an administrator sees the **False alarm from
 Milepost?** card:
 
 - If one or more alerts fit, the card offers **Exclude this alert…** (or **Exclude an alert…**),
-  which opens `bitdefender_exclude.php`.
-- If Milepost's Agent set off an alert whose name cannot be used, the card says "Milepost's own
-  Agent set off an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short,
-  or with characters that a rule can't have. Use GravityZone for it."
-- Otherwise it says "Milepost's own Agent did not set off an alert here, as far as Bitdefender
-  says. Milepost can exclude only alerts from its own Agent. For anything else, use GravityZone."
+  which opens `bitdefender_exclude.php`, with the warning above when Bitdefender does not give the
+  folder of every program named `EightWestAgent.exe` in the threat or names `EightWestAgent.exe` in
+  another folder.
+- If a program named `EightWestAgent.exe` runs from another folder and nothing fits, it says "A
+  program named EightWestAgent.exe, like Milepost's own Agent, runs here from another folder. Treat
+  this threat as a real one. Milepost excludes nothing here."
+- If an alert's name cannot be used, it says "Milepost's own Agent set off an alert here, but
+  Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule
+  can't have. Use GravityZone for it." (with "may have set off" when Bitdefender does not give the
+  folder of every program named `EightWestAgent.exe` in the threat).
+- If Bitdefender's answer has parts missing or does not say what started a program, it says
+  "Milepost can't tell whether its own Agent started a program that set off an alert here:
+  Bitdefender's answer about this threat doesn't say everything. Look in GravityZone."
+- If the answer is complete without Milepost's Agent starting a flagged program, it says
+  "Milepost's own Agent did not start a program that set off an alert here, as far as Bitdefender
+  says. Milepost can exclude only alerts from programs that its Agent started. For anything else,
+  use GravityZone."
 
 `bitdefender_exclude.php` reads the threat live from Bitdefender when opened and again on submit,
 taking the alert name from Bitdefender's answer rather than from the form or URL. Like the threat
@@ -1712,7 +1736,7 @@ HTTP 404). As long as the reader (`security_gateway.enabled`, `customer_companie
 | "Bitdefender doesn't allow it. Milepost's key at Bitdefender may not do this, or the client's plan doesn't include it." / "It is switched off at the Security Gateway for your company." / "Changing modules is switched off at the Security Gateway for your company." | **Administrator:** Handle the computer or exclusion in GravityZone until access is fixed. **Operator:** Confirm the matching isolation, exclusions, modules, logs or uninstall switch is on at the Security Gateway for the tenant, confirm `customer_actions_key_id` and `customer_actions_hmac_secret` match the Gateway's dedicated actions identity, and check the Gateway's Bitdefender API key permissions and the client's GravityZone plan. |
 | "Milepost could not read this from Bitdefender just now. Try again in a moment." / "Milepost could not read the exclusions from Bitdefender just now. This does not mean that there are none." | **Administrator / Technician:** Press **Try again** (or reload after "Milepost could not read this from Bitdefender just now. Reload the page to try again."). The same applies to "Milepost could not read from Bitdefender whether this computer is cut off. Nothing was sent. Try again.", "Milepost could not read from Bitdefender how this computer is now. Nothing was sent. Try again.", "Milepost could not read this threat from Bitdefender just now. Nothing was changed. Open this page again in a moment." and "Milepost could not read the exclusions from Bitdefender. Nothing was changed. Try again.". A failed read of **Excluded alerts** never means there are no exclusions. Use GravityZone if you need to act right away. **Operator:** Check Security Gateway reachability, timeouts (up to 50 seconds for one computer, 85 seconds for exclusions, 90 seconds for a change) and Bitdefender rate limits. |
 | "Exclude an alert: not done. Bitdefender refused it. The exclusion may already be there: look at the list again in a few minutes." / "The exclusion does not show in the list at Bitdefender." / "The exclusion is still in the list at Bitdefender." | **Administrator:** Open **Excluded alerts** again after a few minutes to check Bitdefender's live list, or verify the rule in GravityZone. Bitdefender accepts a rule name only once, so a newly created rule that had not appeared yet can cause a refusal; Milepost stops polling an unsettled exclusion after 15 minutes without resending it. |
-| "Milepost's own Agent did not set off an alert here, as far as Bitdefender says. Milepost can exclude only alerts from its own Agent. For anything else, use GravityZone." / "Milepost's own Agent set off an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule can't have. Use GravityZone for it." | **Administrator:** Milepost excludes only complete, valid alert names triggered on programs started by `C:\Program Files\8 West IT\Agent\EightWestAgent.exe`. Review and, if appropriate, exclude other alerts directly in GravityZone. |
+| "Milepost's own Agent did not start a program that set off an alert here, as far as Bitdefender says. Milepost can exclude only alerts from programs that its Agent started. For anything else, use GravityZone." / "Milepost's own Agent set off an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule can't have. Use GravityZone for it." (or "may have set off") / "A program named EightWestAgent.exe, like Milepost's own Agent, runs here from another folder. Treat this threat as a real one." (or with "Milepost excludes nothing here.") / "Bitdefender doesn't give the folder of every program named EightWestAgent.exe here. One may be another program with that name. If so, treat this threat as a real one: an exclusion would not stop that program's alerts, but it would hide this alert whenever Milepost's own Agent sets it off, for every client you choose." / "Milepost can't tell whether its own Agent started a program that set off an alert here: Bitdefender's answer about this threat doesn't say everything. Look in GravityZone." | **Administrator:** Milepost excludes only complete, valid alert names on programs started by `C:\Program Files\8 West IT\Agent\EightWestAgent.exe`. If `EightWestAgent.exe` runs from another folder, or Bitdefender does not give the folder of every program named `EightWestAgent.exe` in the threat and one was another program, treat the threat as a real one and do not exclude it (the rule would not stop that program's alerts, but would hide the alert whenever Milepost's own Agent sets it off for the chosen clients). If Milepost can't tell (because parts of Bitdefender's answer are missing or it does not say what started a program), look in GravityZone. Review other alerts and unusable alert names in GravityZone. |
 | "It is also for a client that is not in Milepost. Remove it in GravityZone." / "This exclusion was not made in the way Milepost makes them. Remove it in GravityZone." | **Administrator:** Milepost removes only rules under **Alerts from Milepost's own Agent** whose clients are all in this Milepost tenant (a refused removal shows "This exclusion is also for a client that is not in Milepost. Nothing was changed. Remove it in GravityZone."). Change or remove other rules in GravityZone. |
 | "Milepost does not know yet whether the change above was done. You can change a module again when it does." / "Another change of this computer is still open at Bitdefender, or an earlier change of a module may still be carried out. If Milepost could not find out what came of that one, ask for the same change again. If that is not accepted either, it is still waiting for the computer: try again later, or stop it in GravityZone." | **Administrator:** While the earlier module change is still open, wait for Milepost to settle it (up to 25 hours). Once settled as unknown, look at the live module list; if the earlier change is not shown, ask for the **same** module change again (shown above the refusal). If even the same change is refused, the task is still waiting for the computer: try again later, or stop it in GravityZone. |
 | "Changed too, although nobody asked for it:" / "Other modules changed too. Compare what was on before and after." | **Administrator:** Compare the before-and-after module states shown on the page. If the extra change is not wanted, switch that module back on this page or in GravityZone. |

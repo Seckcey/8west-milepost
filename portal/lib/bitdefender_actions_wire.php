@@ -17,6 +17,7 @@ const MP_BD_CONTROL_MODULES = ['antimalware', 'advanced_threat_control', 'advanc
     'antiphishing', 'traffic_scan', 'user_control', 'device_control', 'edr_sensor', 'power_user', 'encryption', 'patch_management', 'integrity_monitoring', 'container_protection'];
 /** The program whose alerts can be excluded, and no other: Milepost's Agent on Windows. */
 const MP_BD_AGENT_PATH = 'C:\Program Files\8 West IT\Agent\EightWestAgent.exe';
+const MP_BD_AGENT_FILE = 'EightWestAgent.exe';
 /** The Gateway needs up to 45 seconds for one computer, 80 for the rules and 90 for a change. */
 const MP_BD_CONTROL_SECONDS = 50;
 const MP_BD_EXCLUSIONS_SECONDS = 85;
