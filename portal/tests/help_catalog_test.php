@@ -6,7 +6,7 @@ require_once __DIR__.'/../lib/help_catalog.php';
 const CATALOG_DIR = __DIR__.'/../resources/help';
 const CATALOG_VERSION = '0.5.13';
 // The release files do not embed a source SHA. These manifest pins identify its exact dist/ bytes.
-const CATALOG_SOURCE_COMMIT = '7db5f34a825d324fe871bca3b1379968a68fd32c';
+const CATALOG_SOURCE_COMMIT = 'cfece0d7dd774de6121185defaeff9b64420227b';
 const CATALOG_MANIFEST_PINS = [
     'customer' => '38fb30b24bfa7bbd0f269fab1d9ba557a487ce554547b680fb9c714252698f1b',
     'staff' => '3e21793677e59ac9565d57c8ce7d4281beb8ccdf1acfd4b48d95fb19ab5eddf4',
