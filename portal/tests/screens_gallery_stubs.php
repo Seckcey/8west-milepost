@@ -174,7 +174,8 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
         if ($id === 40) continue;
         $uuid = $client['suite_customer_id'];
         $ref = 'cmp_' . substr(hash('sha256', 'gallery-company-' . $id), 0, 32);
-        $companies[] = ['company_ref' => $ref, 'display_name' => 'Sample company ' . $id, 'available' => true, 'verified_at' => $iso(60)];
+        // Client 30's company is suspended at Bitdefender.
+        $companies[] = ['company_ref' => $ref, 'display_name' => 'Sample company ' . $id, 'available' => $id !== 30, 'verified_at' => $iso(60)];
         $binding = ['customer_id' => $uuid, 'company_ref' => $ref, 'mapping_revision' => 1];
         $bindings[] = $binding + ['created_at' => $iso(86400)];
         if ($resource === "customers/$uuid/subscription") {
@@ -193,6 +194,12 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
         }
         if (preg_match("~^customers/$uuid/(?:endpoints/(ep_[a-f0-9]{32})/control|client-actions/cac_[a-f0-9]{32})$~", $resource, $asked) === 1) {
             return mp_gallery_bitdefender_control($binding + ['tenant' => $tenant], $asked[1] ?? '', basename($resource), mp_gallery_bitdefender_endpoints($tenant, $iso, $id), $reply);
+        }
+        if ($resource === "customers/$uuid/detections") {
+            $items = $id === 10 ? mp_gallery_bitdefender_detections($tenant, $iso) : [];
+            $sending = ($_COOKIE['mp_gallery_dataset'] ?? '') !== 'progress';
+            return $reply(['binding' => $binding + ['tenant' => $tenant], 'source_mode' => 'live', 'observed_at' => $iso(60), 'kept_days' => 30, 'total' => count($items), 'items' => $items,
+                'delivery' => ['state' => $sending ? 'on' : 'off', 'checked_at' => $iso(900), 'since' => $sending ? $iso(86400 * 9) : null]]);
         }
         if (!in_array($resource, ["customers/$uuid/endpoints", "customers/$uuid/status-computers", "customers/$uuid/packages"], true)) continue;
         $modules = array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'enabled');
@@ -287,6 +294,24 @@ function mp_gallery_bitdefender_incidents(string $tenant, callable $iso): array
         $incident(3, 7200, ['action' => 'blocked', 'name' => 'Sample.Phishing.Document.With.A.Very.Long.Detection.Name.That.Has.To.Wrap', 'attack_types' => ['Phishing']]),
         $incident(4, 86400, ['score' => null, 'attack_types' => [], 'computer' => ['endpoint_ref' => 'ep_' . str_repeat('f', 32), 'name' => 'OLD-LAPTOP']]),
         $incident(5, 172800, ['score' => 35, 'status' => 'false_positive', 'closed_at' => $iso(172800), 'name' => 'Sample.Tool.Admin']),
+    ];
+}
+
+/** What Bitdefender's events said about client 10, the newest first. */
+function mp_gallery_bitdefender_detections(string $tenant, callable $iso): array
+{
+    $computers = array_values(array_filter(mp_gallery_bitdefender_endpoints($tenant, $iso, 10),
+        static fn(array $row): bool => !in_array($row['milepost_agent_id'], [1002, 1003, 1004, 1005, 1007], true)));
+    $detection = static fn(int $n, int $ago, array $facts): array => $facts + ['detection_ref' => 'det_' . sprintf('%032x', $n), 'kind' => 'malware', 'at' => $iso($ago),
+        'computer' => ['name' => $computers[$n % count($computers)]['name'], 'endpoint_refs' => [$computers[$n % count($computers)]['endpoint_ref']]],
+        'name' => '', 'object' => '', 'outcome' => 'blocked', 'amount' => null];
+    return [
+        $detection(1, 600, ['name' => 'Sample.Trojan.Demo', 'object' => 'invoice-december.exe', 'outcome' => 'quarantined']),
+        $detection(2, 2400, ['kind' => 'phishing', 'name' => 'phishing', 'object' => 'login.sample-bank.example', 'amount' => 3]),
+        $detection(3, 9000, ['kind' => 'ransomware', 'name' => 'remote', 'outcome' => 'reported', 'amount' => 1284]),
+        $detection(4, 90000, ['name' => 'Sample.Generic.Script.With.A.Very.Long.Detection.Name.That.Has.To.Wrap', 'object' => '<b>text-from-an-attacker-stays-text</b>-0123456789abcdef0123456789abcdef.js', 'outcome' => 'present']),
+        $detection(5, 180000, ['kind' => 'phishing', 'name' => 'untrusted', 'object' => 'downloads.example', 'computer' => ['name' => 'OLD-LAPTOP', 'endpoint_refs' => []]]),
+        $detection(6, 400000, ['name' => 'Sample.Adware.Demo', 'object' => 'toolbar-setup.exe', 'outcome' => 'deleted']),
     ];
 }
 

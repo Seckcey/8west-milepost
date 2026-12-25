@@ -16,6 +16,7 @@ remained unknown, so this UI acceptance does not establish new endpoint protecti
 | --- | --- | --- |
 | Browse clients, protection, packages and receipts | Tenant admin or tech | Scoped reads from saved status and Milepost records; each page shows when it was checked, older checks carry a notice, checks over a day old are not shown and failed tries appear separately |
 | Browse a client's threats and open one threat | Tenant admin or tech | **Threats** shows the saved list for all clients or one; opening one threat reads its details live from Bitdefender without saving, caching or logging them, changes nothing at Bitdefender, and records one audit line with the client and incident number |
+| Browse detections | Tenant admin or tech | Reads only; changes nothing at Bitdefender and never asks Bitdefender directly. **Detections** shows the saved list of malware, phishing and ransomware events from the Security Gateway's own records for all clients, one client or one computer |
 | Connect a Milepost client to a GravityZone company | Tenant admin | Exact verified company, stable suite customer identity, typed `CONNECT BITDEFENDER CLIENT` |
 | Create a GravityZone customer and connect it | Active tenant admin | Review monthly product, type `CREATE BITDEFENDER CLIENT`; durable result and verified automatic mapping |
 | Create a client-specific installer package | Active tenant admin | Explicit modules/settings, type `CREATE BITDEFENDER PACKAGE`; verified result, no installation |
@@ -47,18 +48,20 @@ what is missing.
 
 ## How status is decided
 
-Protection pages (**Computers**, **Threats**, **Packages**, **Licenses** and **Client setup**) open
-at once from the last saved answer and Milepost's own data. A five-minute background job and a
-background check on each visit keep those answers current. Every page says when its status was
-checked ("Checked …."). For all clients on **Computers** and **Threats**, the page gives the oldest
-and newest check ("Oldest check …, newest …."). When a saved answer is older than 1 hour or twice
-its refresh interval, whichever is longer (1 hour for computers, threats, account summary and
-company list; 2 hours for account packages; 12 hours for a client's packages, plan, creation
-results and a refused threats check), it stays visible with "This check is older than usual." (or
-"The check of 1 client is older than usual." / "The checks of N clients are older than usual." for
-all clients). After 24 hours, an answer is too old to show as current status: only the time is
-shown, with "Last checked …. That is too long ago to show." for one client or tab and "Newest check
-…. That is too long ago to show." for all clients when no client has a current check.
+Protection pages (**Computers**, **Threats**, **Detections**, **Packages**, **Licenses** and
+**Client setup**) open at once from the last saved answer and Milepost's own data. A five-minute
+background job and a background check on each visit keep those answers current (a one-minute job
+also refreshes changed clients' detections and threats sooner). Every page says when its status was
+checked ("Checked …."). For all clients on **Computers**, **Threats** and **Detections**, the page
+gives the oldest and newest check ("Oldest check …, newest …."). When a saved answer is older than
+1 hour or twice its refresh interval, whichever is longer (1 hour for computers, threats,
+detections, account summary and company list; 2 hours for account packages; 12 hours for a client's
+packages, plan, creation results and a refused threats check), it stays visible with "This check is
+older than usual." (or "The check of 1 client is older than usual." / "The checks of N clients are
+older than usual." for all clients). After 24 hours, an answer is too old to show as current
+status: only the time is shown, with "Last checked …. That is too long ago to show." for one client
+or tab and "Newest check …. That is too long ago to show." for all clients when no client has a
+current check.
 
 A failed try is stored and shown apart from the last good answer, so a failure never erases an
 earlier check or its time ("The last try, …, failed: …. The earlier answer is shown. Milepost keeps
@@ -74,12 +77,13 @@ When some computers have a current check and others do not, one sentence counts 
 "5 computers have no current check. For those, Milepost shows only what it knows itself." (or
 "1 computer has no current check. For it, Milepost shows only what it knows itself.").
 
-With JavaScript, opening a tab asks Bitdefender in the background when the saved answer is at least
-2 minutes old, and replaces the results automatically unless someone is using them (then it shows
-"Newer results are ready." and **Show new results**). Without JavaScript, the saved page is complete
-as rendered. **Check now** checks the chosen client on **Computers** or **Threats**, or what
-**Packages**, **Licenses** or **Client setup** shows, and skips only what was checked within the
-last 15 seconds. On **Computers** and **Threats** for all clients there is no **Check now** button
+With JavaScript, opening a tab asks Bitdefender (or the Security Gateway's own records for
+**Detections**) in the background when the saved answer is at least 2 minutes old, and replaces the
+results automatically unless someone is using them (then it shows "Newer results are ready." and
+**Show new results**). Without JavaScript, the saved page is complete as rendered. **Check now**
+checks the chosen client on **Computers**, **Threats** or **Detections**, or what **Packages**,
+**Licenses** or **Client setup** shows, and skips only what was checked within the last 15 seconds.
+On **Computers**, **Threats** and **Detections** for all clients there is no **Check now** button
 ("Milepost checks every client in the background. Open a client to check it now."). If a check takes
 longer than the 25-second page limit, Milepost hands it to the background job and says "This check
 takes a while, so it runs in the background. Look again in 5 to 10 minutes." When part of a tab
@@ -520,23 +524,50 @@ The production entry (approved five-minute `8west` schedule):
 Ops manages this entry in its own file, `/etc/cron.d/milepost-bitdefender-status-refresh`. Check for it with `grep -r bitdefender_status_refresh /etc/cron.d/`; output goes to syslog under the tag `milepost-bitdefender-status-refresh`.
 Without the entry, Protection pages say "Not checked yet" or show older checks (and stop showing them after 24 hours), and the cron heartbeat check raises a heartbeat alarm.
 
-Every five minutes, the job first follows up open Bitdefender changes (cutting off, reconnecting, exclusions, module changes, uninstalls and log collections) within a 100-second budget per tenant, sends their emails to the tenant's alert address, and checks every 10 minutes whether settled isolated computers are still cut off. Next, it spends up to 30 seconds per tenant starting removal checks on the computer for sent uninstalls, and up to 60 seconds per tenant advancing open log collections and removal checks (staying inside the 4-minute run limit with time left for one log-collection call to Bitdefender). It then updates saved antivirus software summaries for up to 500 changed computers per tenant and asks Bitdefender for the due status answers, longest overdue first (incidents of at most 8 clients), at most 3 Bitdefender calls per second on average within a 4-minute run limit. With several allowlisted tenants, every run begins with the next tenant in turn so a tenant with many clients does not starve the others. It never sends a change again, and never starts, repeats or changes an installation; the one change it can ask Bitdefender for is to collect the logs of a collection an administrator began, and everything else at Bitdefender it only reads.
+Every five minutes, the job first deletes saved detections older than 2 days (48 hours) from `bitdefender_saved_status` across every tenant, even while everything else is switched off, before checking whether status checks are enabled or taking its lock. Because that cleanup runs first, the job needs the database even when checks are off and it then writes `Bitdefender status checks disabled.`. If `bitdefender_saved_status` does not exist yet, there is nothing to delete; any other cleanup failure logs `Bitdefender status: old detections could not be deleted.` (with the exception class) to the error log, lets the rest of the run go on when enabled, and causes the job to exit with 1 (including when it writes `Bitdefender status checks disabled.`).
+
+When the reader is on, the job then follows up open Bitdefender changes (cutting off, reconnecting, exclusions, module changes, uninstalls and log collections) within a 100-second budget per tenant, sends their emails to the tenant's alert address, and checks every 10 minutes whether settled isolated computers are still cut off. Next, it spends up to 30 seconds per tenant starting removal checks on the computer for sent uninstalls, and up to 60 seconds per tenant advancing open log collections and removal checks (staying inside the 4-minute run limit with time left for one log-collection call to Bitdefender). It then updates saved antivirus software summaries for up to 500 changed computers per tenant and asks Bitdefender for the due status answers, longest overdue first (incidents of at most 8 clients), at most 3 Bitdefender calls per second on average within a 4-minute run limit. With several allowlisted tenants, every run begins with the next tenant in turn so a tenant with many clients does not starve the others. It never sends a change again, and never starts, repeats or changes an installation; the one change it can ask Bitdefender for is to collect the logs of a collection an administrator began, and everything else at Bitdefender it only reads.
 
 Each kind of answer is asked on its own interval (when its feature is enabled for the tenant):
 
-- Every 10 minutes: account summary, account computers, company list and each client's computers.
+- Every 10 minutes: account summary, account computers, company list, each client's computers and each client's detections (while Detections is on; read from the Security Gateway's own records, so it makes 0 Bitdefender API calls).
 - With every run, in turn when there are more than 8 connected clients: each client's incidents (while Threats is on). A client that the Security Gateway calls not connected takes none of the 8 turns in a run. A client whose incidents Bitdefender refuses is asked again after 6 hours (or after 10 minutes until the company list names its company).
 - Every hour: account packages.
 - Every 6 hours: each client's packages, creation results and plan (a client's plan is asked only while automatic setup is on).
 
-When the current company list shows a client is not connected, Milepost records that without calling Bitdefender again for that client's computers, incidents, packages or plan. A question that fails is tried again after 5, 10, 20, then every 30 minutes. Failing questions show on their own pages; the job itself reports an error (exit code 1, shown by the heartbeat check) only when nothing at all was read for 30 minutes (or when a tenant pass fails), and then in every run until something is read again.
+When the current company list shows a client is not connected, Milepost records that without calling Bitdefender or the Gateway again for that client's computers, incidents, detections, packages or plan. A question that fails is tried again after 5, 10, 20, then every 30 minutes. Failing questions show on their own pages. The job exits with 1 (shown by the heartbeat check) when nothing at all was read for 30 minutes (and then in every run until something is read again), when a tenant pass throws an error, when deleting saved detections older than 2 days fails (including when checks are disabled), or when an uncaught error stops the run (for example, the database cannot be reached, writing `Bitdefender status refresh failed.` to stderr).
 
-Each normal run writes one line to syslog: `Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 incidents=0 failed_tenants=0`. `software` is the number of computers whose saved antivirus software summary was updated from Milepost inventory; `saved` is the number of status questions answered and saved; `failed` is the number of questions whose check or save failed; `skipped` is the number of due questions skipped (already running, checked recently, dropped, missing client or switched off); `calls` is the estimated number of Bitdefender API calls made (Gateway-only reads count as 0); `left` is the number of due questions left for the next run, because the 4-minute limit was reached or 8 clients had been asked for their incidents; `incidents` is the number of clients asked for their incidents; and `failed_tenants` is the number of tenants whose whole pass threw an error. When any Bitdefender changes are checked, settled or emailed during the run, `changes_checked=`, `changes_settled=` and `changes_mailed=` are added before `failed_tenants=` (only when non-zero). When removal checks are started or open Agent work steps move during the run, `checks_begun=`, `checks_refused=`, `checks_failed=`, `work_moved=`, `work_ended=`, `work_failed=` and `work_left=` are added in the same way (only when non-zero). When threat alerts are on and any change during the run, `alerts_opened=`, `alerts_escalated=` and `alerts_resolved=` are added before `failed_tenants=` (only when non-zero). When the reader is off, the line is `Bitdefender status checks disabled.`; when the previous run still holds the lock, it is `Bitdefender status: the previous run is still working.`
+Each normal run writes one line to syslog: `Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 incidents=0 failed_tenants=0`. `software` is the number of computers whose saved antivirus software summary was updated from Milepost inventory; `saved` is the number of status questions answered and saved; `failed` is the number of questions whose check or save failed; `skipped` is the number of due questions skipped (already running, checked recently, dropped, missing client or switched off); `calls` is the estimated number of Bitdefender API calls made (Gateway-only reads count as 0); `left` is the number of due questions left for the next run, because the 4-minute limit was reached or 8 clients had been asked for their incidents; `incidents` is the number of clients asked for their incidents; and `failed_tenants` is the number of tenants whose whole pass threw an error. When old saved detections were deleted, `deleted=` is added after `incidents=` (only when non-zero). When any Bitdefender changes are checked, settled or emailed during the run, `changes_checked=`, `changes_settled=` and `changes_mailed=` are added before `failed_tenants=` (only when non-zero). When removal checks are started or open Agent work steps move during the run, `checks_begun=`, `checks_refused=`, `checks_failed=`, `work_moved=`, `work_ended=`, `work_failed=` and `work_left=` are added in the same way (only when non-zero). When threat alerts are on and any change during the run, `alerts_opened=`, `alerts_escalated=` and `alerts_resolved=` are added before `failed_tenants=` (only when non-zero). When the reader is off, the line is `Bitdefender status checks disabled.`; when the previous run still holds the lock, it is `Bitdefender status: the previous run is still working.`
 
 The production entry (five-minute schedule):
 
 ```cron
 */5 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_status_refresh.php 2>&1 | /usr/bin/logger -t milepost-bitdefender-status-refresh
+```
+
+## One-minute job (installed by ops, not deploy.sh)
+
+Ops manages this entry in its own file, `/etc/cron.d/milepost-bitdefender-events`. Check for it with `grep -r bitdefender_events /etc/cron.d/`; output goes to syslog under the tag `milepost-bitdefender-events`. Without the entry, detections and threats wait for the five-minute status refresh job and the cron heartbeat check raises a heartbeat alarm.
+
+The job runs while `security_gateway.customer_events_enabled` is literal boolean `true` and client connections are configured. It only reads; it starts and changes nothing, and opens no alerts (threat alerts still come from the five-minute status refresh job). Detections and threats usually show up within a minute. Clients with more than 300 threats on record need two Bitdefender incident lists and can take up to about a minute and a half, and busy minutes can spill into the next run or the five-minute check.
+
+Every minute, the job runs passes over active allowlisted tenants with events enabled, every 15 seconds while the next pass starts before 50 seconds are up (up to four times a minute), with a 57-second run limit. With several allowlisted tenants, each minute begins with the next tenant in turn so one tenant does not starve the others. In each pass, the job sends one GET (`event_marks`, up to 10 seconds) to the Security Gateway's own database to ask when the latest detection event and incident event arrived for each client (up to 1,000 clients; 0 Bitdefender API calls).
+
+For clients Milepost knows, the job reads a client's detections (from the Security Gateway's own records) or incidents (from Bitdefender, only when `security_gateway.customer_incidents_enabled` is also on) whenever a mark is newer than the saved check. Because the Gateway may finish storing a detection up to 30 seconds after marking the event's arrival, a detections check completed within 30 seconds of a mark is read again once 30 seconds have passed; an answer from the exact same second as a mark is also read once more. Due questions are read in this order:
+
+- Fresh questions first: all detections before all incidents (detections come straight from the Gateway, while incidents wait for their turn at Bitdefender), oldest mark first within each kind.
+- Timed-out questions behind them: questions that already timed out (`slow`) on the same mark, longest ago asked first, so a slow client does not block other clients.
+
+Before starting a read, the job checks that enough time remains before the 57-second limit (including the extra wait for a second Bitdefender list when a client already has more than 300 threats on record). Any question that would not finish in time is not started, is counted in `left`, and stays for the next minute's run. A question that times out (`slow`) stays with this job until its mark is 2 minutes old, then the five-minute status refresh job takes over. After any other failure, this job leaves the question to the five-minute check right away. Anything missed is also picked up by the five-minute check.
+
+Each normal run writes one line to syslog: `Bitdefender events: marks=0 unread=0 saved=0 failed=0 skipped=0 left=0 failed_tenants=0`. `marks` is the number of tenant passes in which the Security Gateway returned event marks; `unread` is the number of tenant passes in which reading event marks failed (the first such failure in a run also logs `Bitdefender events: the Security Gateway did not say what changed.` to the error log); `saved` is the number of client detection or incident answers read and saved; `failed` is the number of client reads or saves that failed; `skipped` is the number of due client questions skipped (already running, checked recently enough, dropped because the client changed, missing client or switched off); `left` is the number of due client questions left unasked after the last pass because the 57-second limit was too close; and `failed_tenants` is the highest number of tenants whose whole pass threw an error in any pass of the run. When events are off, the line is `Bitdefender events disabled.` (exits 0); when the previous run still holds the MySQL lock (`milepost:bd-events`), it is `Bitdefender events: the previous run is still working.` (exits 0).
+
+The job exits with 1 (reported by the heartbeat check) when any tenant pass throws an error (`failed_tenants` > 0), when reading event marks failed at least once and no marks read succeeded in the whole run (`unread` > 0 and `marks` = 0), or when an uncaught error stops the run (writing `Bitdefender events failed.` to stderr). A single client failing to read does not cause exit 1; it shows on that client's page.
+
+The production entry (one-minute schedule):
+
+```cron
+* * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_events.php 2>&1 | /usr/bin/logger -t milepost-bitdefender-events
 ```
 
 ## Move included protection to a replacement computer
@@ -686,8 +717,11 @@ Milepost saves only the **list** of incidents in `bitdefender_saved_status`, lik
 Protection answers. The five-minute background job refreshes each client's list when it is due
 (every five minutes, up to 8 clients per run, longest overdue first, paced at least 21 seconds apart
 because Bitdefender gives at most three of these lists a minute across the whole key and never two
-at once; with more than 8 connected clients, clients are read in turn over several runs). Opening
-one client's **Threats** tab after 2 minutes or pressing **Check now** after 15 seconds also
+at once; with more than 8 connected clients, clients are read in turn over several runs). When
+`security_gateway.customer_events_enabled` and the one-minute job are also on, Bitdefender's own
+events prompt Milepost to refresh changed clients' threat lists sooner (see
+[One-minute job (installed by ops, not deploy.sh)](#one-minute-job-installed-by-ops-not-deploysh)).
+Opening one client's **Threats** tab after 2 minutes or pressing **Check now** after 15 seconds also
 refreshes that client's list. A client whose threats Bitdefender refuses is saved as refused and
 asked again after 6 hours (or after 10 minutes until the company list names its company).
 
@@ -763,6 +797,144 @@ The **Blocked** column shows what Bitdefender reported doing:
   of one threat, **Only reported** is followed by "Bitdefender did not block it." ("Only reported.
   Bitdefender did not block it.").
 - **Not known**: Bitdefender did not report whether it blocked the threat.
+
+## Detections
+
+When `security_gateway.customer_events_enabled` is literal boolean `true` for a tenant (along with
+`security_gateway.enabled`, `security_gateway.customer_companies_enabled` and
+`security_gateway.customer_tenant_slugs`), **Detections** shows malware, dangerous web pages and
+ransomware activity that Bitdefender sent to the Security Gateway as events. It only reads, changes
+nothing at Bitdefender and never asks Bitdefender directly: the Security Gateway answers from its
+own records. Only tenant administrators and technicians can open **Detections**; other users receive
+HTTP 403 ("Unavailable"). While the switch is off, the tab and computer-row links are hidden, and
+direct requests return HTTP 404 ("Unavailable").
+
+**Detections** and **Threats** show different things. **Detections** shows "Single files, web pages
+and ransomware activity that Bitdefender stopped or saw." (when **Threats** is also on, it adds
+"Attacks it put together from many signs are under **Threats**.", and **Threats** shows "Attacks
+that Bitdefender put together from many signs. Single files and web pages are under
+**Detections**."). Detections cover **Malware**, **Phishing** (shown as "Phishing page", "Fraud
+page" or "Untrusted page" for those standard names) and **Ransomware** (shown as "Ransomware attack
+from another computer" or "Ransomware attack started on this computer"). Detections have no separate
+detail page in Milepost and do not open Milepost alerts. At the bottom of the tab, Milepost states:
+"Milepost only shows detections. To act on one, or to see full paths and web addresses, open
+GravityZone. Nothing from before a client was connected is here."
+
+Detections appear in two places:
+
+- **Protection → Detections**: shows the saved list for **All clients**, one chosen client, or
+  narrowed to one computer of a client ("Only detections on …." with **Show all detections for this
+  client**). It filters by **All**, **Malware**, **Phishing** and **Ransomware** (each with its
+  count), supports search and shows 50 rows per page, newest first, with a summary count (`N
+  detections`, plus `· M to check` when any row needs a check). Columns are **When** (UTC),
+  **What**, **Client** (on **All clients**), **Computer** (a link when proven, otherwise
+  Bitdefender's computer name with "No matching computer known in Milepost" underneath, or
+  "Bitdefender does not name the computer"), **File or site** (with `N file` / `N files` for
+  ransomware or `seen N times` for phishing when reported, or "Not reported"), and **Result**.
+- **Protection → Computers**: when a client's saved computer list and detections list are both
+  usable and staff match answers can be read, a proven-linked computer with detections in the last
+  30 days shows a link under its status ("1 detection in the last 30 days" or "N detections in the
+  last 30 days", prefixed with "at least " when the client's list is cut and followed by "as of …"
+  when the detections list is older than usual or its last check failed). The link opens
+  **Detections** narrowed to that computer. Matching uses only records proven by a finished
+  installation or a staff match answer, never a shared name alone; if Bitdefender sends two
+  references that lead to different computers in Milepost, neither is matched.
+
+Each client's detections are saved in `bitdefender_saved_status` (kind `detections`), refreshed by
+the one-minute job when events arrive and every 10 minutes by the five-minute status refresh job.
+Opening one client's **Detections** tab refreshes from the Security Gateway in the background after
+2 minutes, and **Check now** refreshes one client after 15 seconds ("Checking for newer
+detections…"). On **All clients** there is no **Check now** button ("Milepost checks every client in
+the background. Open a client to check it now."). Saved detection rows that are not renewed are
+deleted after 2 days by the five-minute status refresh job, even when everything is switched off.
+
+Milepost saves and shows only the delivery state, the 30-day total and each detection's reference,
+kind, time, computer name and up to two endpoint references, detection name, short file or site
+text, result and optional count. Names of people, full file paths and whole web addresses are never
+saved or shown. Because names, files and sites can come from an attacker, they are always shown as
+escaped plain text (never as links, with hidden and direction-reversing characters refused) and
+never leave the page into a page title, URL, log, alert or message.
+
+Detections are kept for **30 days** ("Detections are kept for 30 days."). Any detection in a saved
+answer that is now older than 30 days is dropped from the list and counts. Each client's saved list
+holds at most the **newest 200** detections. When a client has more than 200 detections in the last
+30 days (and none of the 200 listed have aged past 30 days), the page shows "The newest N of M
+detections are here. Look in GravityZone for older ones." (prefixed with the client name on **All
+clients**).
+
+The **Result** column uses nine words. The last five carry a check note and count in `to check`:
+
+- **Blocked**: Bitdefender blocked it.
+- **Deleted**: Bitdefender deleted it.
+- **Moved to quarantine**: Bitdefender moved it to quarantine.
+- **Cleaned**: Bitdefender cleaned it.
+- **Restored**: "It was put back. Check that this was meant."
+- **Ignored**: "Bitdefender left it alone. Check this computer."
+- **Still there**: "Bitdefender did not remove it. Check this computer."
+- **Only reported**: "Bitdefender did not block it. Check this computer."
+- **Not known**: "Bitdefender did not say what it did. Check in GravityZone."
+
+When Milepost cannot know a client's detections, or cannot confirm that Bitdefender is still
+sending, the page states why:
+
+- **Not connected**: "This client is not connected to a Bitdefender company yet." (with **Open
+  Client setup**) for one client; "Not connected to Bitdefender: …" on **All clients**.
+- **Not read yet**: "This client's detections have not been read yet. Milepost checks every client
+  in the background." for one client; "Not read yet: …" on **All clients**.
+- **Expired** (older than 24 hours): "Last checked …. That is too long ago to show." for one client;
+  "Read too long ago to show: …" on **All clients** (and "Newest check …. That is too long ago to
+  show." when no client has a current check).
+- **Company not available** (the Gateway accepts no new events for that company; earlier saved
+  detections stay listed): "New detections don't reach Milepost for this client. Its Bitdefender
+  company is not available right now." (with **Open Client setup**) for one client; "No new
+  detections, Bitdefender company not available: …" on **All clients**.
+- **All clients summary**: whenever any client falls into the four groups above, **All clients**
+  shows **Detections are missing or incomplete for some clients.** with the lines above.
+- **Company list missing or too old**: "Milepost can't tell right now whether Bitdefender still
+  sends detections for this client." (one client) or "Milepost can't tell right now whether
+  Bitdefender still sends detections for every client." (**All clients**).
+- **Last check failed**: for one client, "The last try, …, failed: Milepost's link to Bitdefender
+  …" (`was busy`, `took too long to answer` or `gave no usable answer`, or "The last try, …, failed:
+  the connection changed during the check."), with "The earlier answer is shown." when an earlier
+  answer is still usable, and "Milepost keeps trying."; on **All clients**, "The last try failed for
+  1 client: …" / "The last try failed for N clients: …".
+- **Unmatched computer**: when narrowed to a computer Milepost cannot link to a Bitdefender record,
+  "Milepost can't match … to a computer in Bitdefender, so it can't show its detections." with
+  **Show all detections for this client**.
+- **Delivery status** (checked hourly by the Security Gateway; Milepost treats a delivery check
+  older than 3 hours as unknown):
+  - Off: "Bitdefender isn't set up to send everything this page shows. Some detections may be
+    missing. Ask 8 West IT to check it."
+  - Unknown (or older than 3 hours): "Milepost can't tell whether Bitdefender is still sending
+    detections. New ones may be missing here."
+  - On: "Detections are kept for 30 days. Bitdefender has been set up to send them since …." (or
+    "At the last check that worked, Bitdefender had been set up to send them since …." when the
+    newest saved answer is older than usual or its last check failed).
+
+Milepost never says that there were no detections when it cannot know (when a kind filter is active,
+"No detections" becomes "No malware detections", "No phishing detections" or "No ransomware
+detections"):
+
+- When a client's list is cut: "Nothing found among the detections listed here. Milepost has
+  received more than are listed."
+- When a search is active while any list in view is incomplete, unsure, late or failed (or the
+  client's computer list is late or failed): "Nothing found among the detections listed here." Plain
+  "No detections match your search." appears only when everything in view is complete and current.
+- When delivery is off or unknown, or any client's company is unavailable or unsure: "No detections
+  are listed here. That doesn't mean that Bitdefender found nothing."
+- When narrowed to one computer whose client's saved computer list is late or failed: "No detections
+  are listed for this computer. Milepost last read this client's computers …, so a detection may be
+  missing here. To be sure, choose Show all detections for this client."
+- When a detections list is late or its last check failed and earlier detections have aged past 30
+  days since that check: "No detections from the last 30 days are saved here. Newer ones may be
+  missing." Otherwise, "No detections at the last check that worked, …." (one client) or "No
+  detections in the lists shown here. Not every list is up to date." (**All clients**).
+- When everything in view is complete and current: "No detections are listed for this computer."
+  (one computer), "No detections for the clients that could be read." (**All clients** with some
+  unknown clients), "No detections received in the last 30 days." (only when Bitdefender has been
+  sending for at least 30 days), or "No detections received since …." (when Bitdefender has been
+  sending for less than 30 days). When a tenant has no clients yet, **All clients** says "There are
+  no clients to show yet."
 
 ## Alerts for threats
 
@@ -919,6 +1091,62 @@ Switch off in the opposite order. Each switch can be taken away on its own:
 3. **Disable on the Security Gateway last:** turn off `GATEWAY_CUSTOMER_INCIDENTS_ENABLED` on the
    Security Gateway after Milepost has stopped asking, so Milepost does not log repeated failed
    incident checks.
+
+## Switching detections and the one-minute job on and off
+
+Prerequisites: `security_gateway.enabled` is on, `security_gateway.customer_companies_enabled` is
+boolean `true`, `security_gateway.customer_tenant_slugs` lists the allowed tenants, and the
+five-minute status refresh cron (`/etc/cron.d/milepost-bitdefender-status-refresh`) is running. For
+the one-minute job to also refresh **Threats** sooner, `security_gateway.customer_incidents_enabled`
+(and `GATEWAY_CUSTOMER_INCIDENTS_ENABLED` on the Security Gateway) must also be on.
+
+Switch on in this order:
+
+1. **Security Gateway first:** turn its event receiver on (`GATEWAY_EVENT_PUSH_ENABLED`), set up
+   Bitdefender Event Push to send to the Security Gateway, and confirm that a test event is received
+   and counted by the Gateway.
+2. **One-minute job entry next:** install `/etc/cron.d/milepost-bitdefender-events` right after
+   this version is deployed, not days later (see
+   [One-minute job (installed by ops, not deploy.sh)](#one-minute-job-installed-by-ops-not-deploysh)).
+   `portal/resources/milepost.crontab.manifest` lists `bitdefender_events`, so until its first run
+   `cron_heartbeat_check.php` reports `bitdefender_events` as `missing`, also while
+   `customer_events_enabled` is off. While `customer_events_enabled` is still off, each run writes
+   `Bitdefender events disabled.` and exits 0.
+3. **`customer_events_enabled` in Milepost last:** set `security_gateway.customer_events_enabled` to
+   boolean `true` in `config.php`. The **Detections** tab and computer-row links appear, the
+   one-minute job begins polling event marks, and the five-minute status refresh job begins saving
+   detections every 10 minutes.
+
+Switch off in the opposite order:
+
+1. **`customer_events_enabled` in Milepost first:** set `security_gateway.customer_events_enabled`
+   to `false` in `config.php`. The **Detections** tab and row links disappear (returning HTTP 404),
+   the one-minute job writes `Bitdefender events disabled.` and stops asking the Gateway, and the
+   five-minute status refresh job stops refreshing detections (while still deleting saved detections
+   older than 2 days).
+2. **One-minute job entry next:** remove `/etc/cron.d/milepost-bitdefender-events`. Note: while the
+   portal remains on a version whose `portal/resources/milepost.crontab.manifest` lists
+   `bitdefender_events`, `cron_heartbeat_check.php` expects a tick from it; to pause events without
+   rolling back or triggering a heartbeat alarm, leave the cron entry installed while
+   `customer_events_enabled` is `false`.
+3. **Security Gateway last:** turn off Event Push in Bitdefender and disable the event receiver
+   (`GATEWAY_EVENT_PUSH_ENABLED`) on the Security Gateway once Milepost has stopped asking.
+
+To roll back to an earlier version without detections and `cron/bitdefender_events.php`, with
+clean-up by hand:
+
+1. Set `security_gateway.customer_events_enabled` to `false` (if still on) and remove both cron
+   entries: `/etc/cron.d/milepost-bitdefender-events` and
+   `/etc/cron.d/milepost-bitdefender-status-refresh`.
+2. Wait until neither `bitdefender_events.php` nor `bitdefender_status_refresh.php` is running.
+3. Roll back the portal code to the earlier version (`deploy.sh --rollback` or deploy the earlier
+   commit).
+4. Delete the saved `detections` rows from `bitdefender_saved_status` (`kind = 'detections'`) by
+   hand, because the earlier version does not clean them up. (If `bitdefender_events` also wrote a
+   row in `cron_heartbeats`, delete that row too so `cron_heartbeat_check.php` does not flag it as
+   stale.)
+5. Put `/etc/cron.d/milepost-bitdefender-status-refresh` back, leaving
+   `/etc/cron.d/milepost-bitdefender-events` removed.
 
 ## Cut a computer off from the network
 
@@ -1738,6 +1966,12 @@ HTTP 404). As long as the reader (`security_gateway.enabled`, `customer_companie
 | "Exclude an alert: not done. Bitdefender refused it. The exclusion may already be there: look at the list again in a few minutes." / "The exclusion does not show in the list at Bitdefender." / "The exclusion is still in the list at Bitdefender." | **Administrator:** Open **Excluded alerts** again after a few minutes to check Bitdefender's live list, or verify the rule in GravityZone. Bitdefender accepts a rule name only once, so a newly created rule that had not appeared yet can cause a refusal; Milepost stops polling an unsettled exclusion after 15 minutes without resending it. |
 | "Milepost's own Agent did not start a program that set off an alert here, as far as Bitdefender says. Milepost can exclude only alerts from programs that its Agent started. For anything else, use GravityZone." / "Milepost's own Agent set off an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule can't have. Use GravityZone for it." (or "may have set off") / "A program named EightWestAgent.exe, like Milepost's own Agent, runs here from another folder. Treat this threat as a real one." (or with "Milepost excludes nothing here.") / "Bitdefender doesn't give the folder of every program named EightWestAgent.exe here. One may be another program with that name. If so, treat this threat as a real one: an exclusion would not stop that program's alerts, but it would hide this alert whenever Milepost's own Agent sets it off, for every client you choose." / "Milepost can't tell whether its own Agent started a program that set off an alert here: Bitdefender's answer about this threat doesn't say everything. Look in GravityZone." | **Administrator:** Milepost excludes only complete, valid alert names on programs started by `C:\Program Files\8 West IT\Agent\EightWestAgent.exe`. If `EightWestAgent.exe` runs from another folder, or Bitdefender does not give the folder of every program named `EightWestAgent.exe` in the threat and one was another program, treat the threat as a real one and do not exclude it (the rule would not stop that program's alerts, but would hide the alert whenever Milepost's own Agent sets it off for the chosen clients). If Milepost can't tell (because parts of Bitdefender's answer are missing or it does not say what started a program), look in GravityZone. Review other alerts and unusable alert names in GravityZone. |
 | "It is also for a client that is not in Milepost. Remove it in GravityZone." / "This exclusion was not made in the way Milepost makes them. Remove it in GravityZone." | **Administrator:** Milepost removes only rules under **Alerts from Milepost's own Agent** whose clients are all in this Milepost tenant (a refused removal shows "This exclusion is also for a client that is not in Milepost. Nothing was changed. Remove it in GravityZone."). Change or remove other rules in GravityZone. |
+| "Bitdefender isn't set up to send everything this page shows." / "Milepost can't tell whether Bitdefender is still sending detections." | On **Detections**: "Bitdefender isn't set up to send everything this page shows. Some detections may be missing. Ask 8 West IT to check it." or "Milepost can't tell whether Bitdefender is still sending detections. New ones may be missing here." (and when empty, "No detections are listed here. That doesn't mean that Bitdefender found nothing."). **Technician:** Do not treat an empty list as clean. Check GravityZone for recent malware, phishing or ransomware events and report this to the operator. **Operator:** Check Bitdefender Event Push setup and confirm the Security Gateway's event receiver (`GATEWAY_EVENT_PUSH_ENABLED`) is on and counting events. The Gateway checks Bitdefender hourly and Milepost treats a delivery check older than 3 hours as unknown, so also confirm the Gateway's hourly check and `/etc/cron.d/milepost-bitdefender-status-refresh` are running. |
+| "New detections don't reach Milepost for this client." / "Milepost can't tell right now whether Bitdefender still sends detections for this client." | On **Detections** for one client: "New detections don't reach Milepost for this client. Its Bitdefender company is not available right now." (with **Open Client setup**) or "Milepost can't tell right now whether Bitdefender still sends detections for this client." On **All clients**: "No new detections, Bitdefender company not available: …" or "Milepost can't tell right now whether Bitdefender still sends detections for every client." **Technician:** Earlier saved detections stay visible, but new ones are not arriving or cannot be confirmed. Check GravityZone and open **Client setup** to verify the client's company status. **Operator:** Confirm the client's GravityZone company is still available and mapped, and check that the saved company list is refreshing in syslog tag `milepost-bitdefender-status-refresh`. |
+| "This client's detections have not been read yet." / "Milepost couldn't refresh the detections." | On **Detections** for one client: "This client's detections have not been read yet. Milepost checks every client in the background." On **All clients**: "Not read yet: …". After a failed refresh or **Check now**: "The last try, …, failed: Milepost's link to Bitdefender …" (`was busy`, `took too long to answer` or `gave no usable answer`, or "The last try, …, failed: the connection changed during the check."), "Milepost couldn't refresh the detections. The results below are from the last check." or "Milepost couldn't refresh the detections. See the note below." **Technician:** Wait for the background job, or open that client's **Detections** tab and press **Check now**. Do not reconnect the client for a temporary failure. **Operator:** Check `/etc/cron.d/milepost-bitdefender-status-refresh` and `/etc/cron.d/milepost-bitdefender-events`, inspect syslog tags `milepost-bitdefender-status-refresh` and `milepost-bitdefender-events`, and confirm `GATEWAY_EVENT_PUSH_ENABLED` is on and the Security Gateway database is healthy. |
+| "Milepost can't match … to a computer in Bitdefender, so it can't show its detections." | On **Detections** narrowed to one computer: "Milepost can't match … to a computer in Bitdefender, so it can't show its detections." (with **Show all detections for this client**), or "No matching computer known in Milepost" in the **Computer** column. **Technician:** Choose **Show all detections for this client** to see all detections for that client. To link a managed computer, open the client in **Protection → Computers** and answer **Is this the same computer?** with **It is this computer** (or **Link this computer** on the computer page); a shared name alone never links detections, and two Bitdefender references pointing to different computers match neither. **Operator:** Confirm the client's `computers` list is refreshing in syslog tag `milepost-bitdefender-status-refresh` and that staff match answers are readable. |
+| "Bitdefender events: the Security Gateway did not say what changed." / "Bitdefender events failed." | In logs under `milepost-bitdefender-events` or PHP error log: "Bitdefender events: the Security Gateway did not say what changed." (logged on the first failed `event_marks` read in a run; `unread=` > 0 with `marks=0` exits 1), "Bitdefender events failed." (exits 1), or "Bitdefender events: the previous run is still working." (lock held, exits 0). **Operator:** Check Security Gateway reachability, `GATEWAY_EVENT_PUSH_ENABLED` and Gateway logs when marks are unread, and check database reachability if "Bitdefender events failed." appears. If lock warnings repeat or `left=` stays non-zero across runs, check Gateway response times and Bitdefender incident-list pacing; missed clients are still refreshed by the five-minute status refresh job. Re-run `cron_heartbeat_check.php` once fixed. |
+| "Bitdefender status: old detections could not be deleted." | In PHP error log (followed by the exception class); causes `bitdefender_status_refresh.php` to exit 1 even when checks are off and syslog shows "Bitdefender status checks disabled.". **Operator:** Check MySQL reachability, table locks and permissions on `bitdefender_saved_status` and `tenants`. The five-minute job deletes saved detections older than 2 days at the start of every run and keeps exiting 1 (triggering the heartbeat check) until the cleanup succeeds. |
 | "Milepost does not know yet whether the change above was done. You can change a module again when it does." / "Another change of this computer is still open at Bitdefender, or an earlier change of a module may still be carried out. If Milepost could not find out what came of that one, ask for the same change again. If that is not accepted either, it is still waiting for the computer: try again later, or stop it in GravityZone." | **Administrator:** While the earlier module change is still open, wait for Milepost to settle it (up to 25 hours). Once settled as unknown, look at the live module list; if the earlier change is not shown, ask for the **same** module change again (shown above the refusal). If even the same change is refused, the task is still waiting for the computer: try again later, or stop it in GravityZone. |
 | "Changed too, although nobody asked for it:" / "Other modules changed too. Compare what was on before and after." | **Administrator:** Compare the before-and-after module states shown on the page. If the extra change is not wanted, switch that module back on this page or in GravityZone. |
 | "Modules are not changed on a server here, because Bitdefender may ask for a restart." / "This can't be changed safely. Bitdefender doesn't say everything about this computer's modules, so a change could switch one off by mistake." / "By now the modules at Bitdefender are not as you saw them. Nothing was sent. Look at them again before you change one." | **Administrator:** Change modules on a server in GravityZone during a maintenance window. When Bitdefender does not report every module's state cleanly, use GravityZone so no module is switched off by mistake. If modules changed while the page was open, review the refreshed list before submitting again. |
@@ -1792,6 +2026,11 @@ tab, its links and its addresses disappear and Bitdefender is no longer asked fo
 [Switching threats and threat alerts on and off](#switching-threats-and-threat-alerts-on-and-off) for
 the full switch-on and switch-off order.
 
+To stop **Detections** and the one-minute job without a rollback, set
+`security_gateway.customer_events_enabled` to `false`. See
+[Switching detections and the one-minute job on and off](#switching-detections-and-the-one-minute-job-on-and-off)
+for the switch-on, switch-off and hand clean-up rollback steps.
+
 To stop cutting computers off or excluding alerts without a rollback, set
 `security_gateway.customer_isolation_enabled` and/or
 `security_gateway.customer_exclusions_enabled` to `false`. Already-open requests are still followed
@@ -1811,14 +2050,20 @@ To roll back the portal by hand:
 2. Stop the SNMP network monitoring if it is on. `deploy.sh` refuses to start, for a rollback too,
    while it is running or stopping. Record the active choices first and stop it the way
    [deploy/README.md](../deploy/README.md) describes for an SNMP release.
-3. Remove `/etc/cron.d/milepost-bitdefender-status-refresh`, because the older version has no
-   `cron/bitdefender_status_refresh.php` file and the entry would fail every five minutes.
+3. Remove `/etc/cron.d/milepost-bitdefender-events` and `/etc/cron.d/milepost-bitdefender-status-refresh`,
+   and wait until neither job is running, because an older version without those files would fail on
+   each run.
 4. Run `deploy.sh --rollback`.
-5. Leave the three tables and three triggers from
+5. Delete any saved `detections` rows from `bitdefender_saved_status` (`kind = 'detections'`) if
+   rolling back to a version without detections, and delete the `bitdefender_events` row from
+   `cron_heartbeats` when the older version does not have that job so `cron_heartbeat_check.php`
+   does not flag it as stale. Leave the three tables and three triggers from
    `portal/db/migrations/2026-12-22_bitdefender_install_recovery.sql` and the tables
    `bitdefender_saved_status`, `bitdefender_saved_software`, `bitdefender_actions` and
    `bitdefender_agent_work` in place.
-6. Turn SNMP network monitoring on again after the rollback, with the choices recorded before.
+6. Put `/etc/cron.d/milepost-bitdefender-status-refresh` back if the target version includes
+   `cron/bitdefender_status_refresh.php`, and turn SNMP network monitoring on again with the choices
+   recorded before.
 
 Computers in `pending_verification` stay reserved until the newer version is back. A computer that
 got its link and then ends without proof joins them. If those switches stay on during a rollback,

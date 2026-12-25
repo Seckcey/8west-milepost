@@ -10,9 +10,12 @@
   const RUNNING_WAIT_MS = 5000;
   const RUNNING_TRIES = 20;   // longer than one check may take
   const FOLLOW_MS = 30000;
-  const ASKING = 'Asking Bitdefender…';
-  const FAILED = 'Bitdefender could not be asked just now. The results below are from the last check.';
-  const SAID = { saved: 'Results updated.', failed: 'Not everything could be checked. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
+  // Detections come from the Security Gateway, which has them already. Nobody asks Bitdefender for them.
+  const detections = tab === 'detections';
+  const LOST = "Milepost couldn't refresh the detections.";
+  const ASKING = detections ? 'Checking for newer detections…' : 'Asking Bitdefender…';
+  const FAILED = (detections ? LOST : 'Bitdefender could not be asked just now.') + ' The results below are from the last check.';
+  const SAID = { saved: 'Results updated.', failed: (detections ? LOST : 'Not everything could be checked.') + ' See the note below.', recent: 'Checked a moment ago. These are the newest results.',
     running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.',
     partly: 'This check takes a while, so part of it runs in the background. Look again in 5 to 10 minutes.',
     no_client: 'This client has no Bitdefender connection to check yet.', off: 'Bitdefender checks are switched off.' };

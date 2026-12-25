@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261224-bitdefender-agent');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261225-detections-agent');
