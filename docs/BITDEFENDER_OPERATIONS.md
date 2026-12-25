@@ -1088,19 +1088,34 @@ whose Milepost Agent can run PowerShell jobs (not an archived computer, Mac or L
 
 **What Westy may do, and who answers checks.** Westy only looks: it never changes, stops, removes or
 repairs anything on the computer or at Bitdefender. It may run at most **8 checks** per run (or
-none, if the evidence is already clear), chosen only from 11 read-only PowerShell checks that
-Milepost wrote itself:
+none, if the evidence is already clear), chosen only from the read-only PowerShell checks that
+Milepost wrote itself. Six of the eleven checks are currently on:
 
 - `file` (one file or folder from an entry of this threat that Milepost marked checkable; Westy can
   pick only an entry ID from this threat, never a path of its own),
-- `startup`, `tasks`, `services`, `programs`, `connections`, `new_files`, `powershell_log`,
-  `sign_ins`, `accounts` and `protection`.
+- `connections` (open network connections and listening ports),
+- `new_files` (programs and scripts made or changed in the last 7 days in writable folders),
+- `sign_ins` (local and Remote Desktop sign-ins and failed sign-ins of the last 7 days),
+- `accounts` (local accounts, Administrators members and account changes of the last 30 days), and
+- `protection` (security services, antivirus status, firewall, Microsoft Defender settings and
+  detections, and cleared logs).
 
-Everything else — any free-form script, any change or repair, and even Milepost's other diagnostic
-scripts — is refused on the server before any reviewer or person sees it, and re-checked at the
-autonomy gate, reservation and delivery. A person cannot approve anything else, whatever their Westy
-permission or client settings. A refused proposal never runs and still counts as one of the 8
-checks.
+The other five checks describe commands and are switched off for now in `WESTY_THREAT_CHECKS_OFF`
+(there is no configuration setting for it): `startup` (startup entries), `tasks` (scheduled tasks),
+`services` (services), `programs` (running programs) and `powershell_log` (the PowerShell log).
+Their older text held a list of words that attacks use, and Bitdefender took some of them for an
+attack, stopped them and raised a new threat. That list is no longer in the scripts. They stay off
+until a real run on a computer with Bitdefender has shown that Bitdefender lets them through; any
+check that is still blocked there is dropped for good, never reworded just to get past an antivirus.
+While they are off, Westy is told to say in the report when a technician needs to look at one of
+them on the computer.
+
+Everything else (any free-form script, any change or repair, any check in
+`WESTY_THREAT_CHECKS_OFF`, any check already blocked in the same investigation, and even Milepost's
+other diagnostic scripts) is refused on the server before any reviewer or person sees it, and
+re-checked at the autonomy gate, reservation and delivery. A person cannot approve anything else,
+whatever their Westy permission or client settings. A refused proposal never runs and still counts
+as one of the 8 checks.
 
 When the requester's Westy permission and the client's Westy settings allow automatic read-only
 checks and the computer has a current Milepost Agent with independent review, checks run
@@ -1148,6 +1163,52 @@ can run; the minute job closes the investigation, deletes the threat copy, recor
 offline for too long.", "The computer was busy with other work for 2 hours.", or "Westy is turned
 off or can't work on this computer."), and emails the alert address.
 
+**Checks blocked by the antivirus.** The antivirus on a computer can block one of Westy's
+PowerShell checks before its first line runs. The check then did not run, and Westy continues with
+other checks.
+
+- **How Milepost recognises a blocked check:** when a check does not return its expected JSON
+  answer, Milepost inspects what Windows printed. It records "Blocked by the antivirus on this
+  computer, as Windows reports. The check did not run." when the entire output matches Windows
+  PowerShell's `At line:1 char:1` block repeating the exact first line (or at least the first 20
+  characters followed by ` ...`) of the check script Milepost sent, underlined to the exact length
+  with `~`, followed by the English Windows message "This script contains malicious content and has
+  been blocked by your antivirus software.". It records "Windows refused to run this check. Maybe
+  the antivirus on this computer blocked it. The check did not run." when Windows refuses the check
+  in another language (recognised from PowerShell echoing the beginning of a check script,
+  `+ if($ExecutionContext.SessionState` or `+ $entry=`, underlined with at least 10 `~` characters)
+  or prints that English message without the full format Milepost knows. Any other unreadable output
+  is recorded as "The check gave no answer that Milepost can read.". Because all of this text comes
+  from the computer itself, a computer that has been taken over can return the same refusal text to
+  make it look as if the antivirus blocked a check. Westy is instructed to name blocked or
+  maybe-blocked checks in the report and state what is therefore not known, and to treat a blocked
+  check as neither a sign of an attack nor proof that nothing is there.
+- **Counts on the card:** the **Checks** line shows "None done yet" while open or "None done" once
+  ended if no automatic or approved check has returned a result (checks that never started on the
+  computer are excluded). Otherwise it lists each non-zero count separated by commas: for example
+  "4 done, 2 blocked by the antivirus, 1 maybe blocked", or when only maybe-blocked checks occurred
+  (no confirmed blocked checks), "1 maybe blocked by the antivirus" (or "4 done, 1 maybe blocked by
+  the antivirus").
+- **Warning on the card:** whenever at least one check was blocked or may have been blocked, the
+  card shows a warning box. While Westy is still working, it appears below the facts list with a
+  shorter text, for example: "The antivirus on the computer blocked one of Westy's checks. Westy
+  goes on with the others. If Bitdefender shows a new threat on this computer now, it may be that
+  blocked check." (for multiple checks, "N of Westy's checks" and "one of those blocked checks.";
+  when maybe-blocked checks are involved, "may have blocked …" or "and may have blocked M more").
+  Once Westy finishes, a finished diagnosis shows the warning right under the result (and an ended
+  diagnosis without a report shows it below the facts list), for example: "The antivirus on the
+  computer blocked 2 of Westy's checks and may have blocked 1 more. What they would have shown is
+  not known. If Bitdefender shows a new threat on this computer from the same time, it may be one of
+  Westy's blocked checks." (for a single check, "one of Westy's checks", "What it would have shown
+  is not known." and "Westy's blocked check.").
+- **No second try:** within the same investigation, once a check is blocked or maybe blocked,
+  Milepost does not send that check again. After a check that describes commands is blocked or maybe
+  blocked, Milepost also refuses every other check that describes commands for the rest of that
+  investigation. Any repeat proposal is refused on the server before any reviewer or person sees it
+  ("Refused by Milepost. It never ran. The antivirus on this computer already stopped this check or
+  one like it, so asking again would only make another alarm."), re-checked at the autonomy gate,
+  reservation and delivery, and still counts as one of the 8 checks.
+
 **Results, asking again, and earlier diagnoses.** A finished investigation shows one of five
 verdicts with Milepost's own fixed guidance, followed by **In short**, **Next step** and
 **Everything Westy wrote** (all shown as escaped plain text, never links; if all three are empty,
@@ -1158,15 +1219,24 @@ verdicts with Milepost's own fixed guidance, followed by **In short**, **Next st
   the threat."
 - **Westy thinks it is harmless** (`harmless`): "Nothing proves this for certain. Read why Westy
   thinks so before you close the threat."
-- **Set off by Milepost's own work** (`ours`, when Milepost itself matched the threat's full command
-  to one of its own jobs on that computer and that job explains every alarm in an uncut threat):
-  "Milepost ran the same command on this computer. Read the report, then close the threat in
-  GravityZone." This is the only verdict with a green tag.
-  - When Westy says Milepost set it off without that server-side confirmation, the card instead
-    shows **Westy thinks Milepost's own work set it off** with a warning notice: "Milepost can't
-    confirm this for everything in the threat. Check it before you close the threat."
-  - If Milepost did match its own command on the computer while Westy picked another verdict, the
-    card adds "Milepost ran the same command on this computer."
+- **Set off by Milepost's own work** (`ours`, confirmed by Milepost): "Milepost itself ran the
+  command that Bitdefender flagged. Read the report, then close the threat in GravityZone." This is
+  the only verdict with a green tag. Milepost confirms it only when a `process` entry of the threat
+  ran an uncut encoded script byte-for-byte identical to one of Milepost's own PowerShell jobs in
+  the threat's time window (on that computer, or on any other computer of the same client when the
+  threat spans more than one computer), Windows PowerShell (`WindowsPowerShell\v1.0\powershell.exe`
+  under `Windows\System32` or `Windows\SysWOW64`) ran only that exact command the way Milepost's
+  Agent starts scripts (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand`), and
+  that job explains every alarm and detection entry in a threat whose entries, links and detections
+  are uncut. A copy of the same script text inside another command, a cut command whose beginning
+  matches, or Agent work that is not a job (updates, Westy's startup entry and network scans) only
+  fits, proves nothing and never confirms this verdict.
+  - When Westy chooses `ours` without that server-side confirmation, the card instead shows a
+    warning tag **Needs a closer look: may be Milepost's own work** with a warning notice: "Milepost
+    can't confirm that its own work set this off. Read the report and look at the computer before
+    you close the threat."
+  - If Milepost did confirm its own matching command while Westy picked another verdict, the card
+    adds "Milepost itself ran the command that Bitdefender flagged."
 - **Westy can't tell** (`unclear`, also used whenever Westy's report does not begin in the agreed
   format): "Read what Westy found and look at the computer yourself."
 
@@ -1195,8 +1265,10 @@ The email contains only Milepost's own words and IDs:
 - **Included:** subject `Threat on <computer>: <result>` (using the verdict wording above or `Westy
   did not finish`), result, reason when it did not finish (`Why: …`), scrubbed client and computer
   names, incident number and severity when known, Milepost's fixed next-step sentence (or "Open the
-  threat to see what is known, or to ask Westy again." when it did not finish), and a direct link to
-  `bitdefender_threat.php`.
+  threat to see what is known, or to ask Westy again." when it did not finish), a `Keep in mind: …`
+  line with the same blocked-check warning as the finished card whenever any check was blocked or
+  may have been blocked, a `Checks: …` line with the same check counts as the card whenever at least
+  one check finished or was blocked or maybe blocked, and a direct link to `bitdefender_threat.php`.
 - **Not included:** nothing that Bitdefender, an attacker or Westy wrote — no incident title, attack
   types, commands, file paths, addresses, user names, check output, **In short**, **Next step** or
   report text.
@@ -1218,11 +1290,42 @@ computer is sent to the AI inside an untrusted-data envelope, never as instructi
 - **Sent to the AI:** basic computer details from Milepost; a bounded, scrubbed summary of the
   Bitdefender threat (incident metadata, shortened plain-word summary/cause, detections, MITRE
   ATT&CK techniques, and unfolding entries with plain file/program paths, account names, hostnames
-  or IP addresses, sizes, hashes and Bitdefender actions); Milepost's own jobs on that computer
-  around the threat (15 minutes before the first entry to 15 minutes after the last, up to 24 hours
-  and 40 jobs nearest the alarm, noting whether a command matched a Milepost job); and the
-  schema-checked JSON answers from the read-only checks Westy runs, which can hold account names
-  (unexpected fields or values are dropped and counted).
+  or IP addresses, sizes, hashes and Bitdefender actions); Milepost's own activity around the threat
+  (from 15 minutes before the first entry to 15 minutes after the last, up to 24 hours around the
+  alarm); and the schema-checked JSON answers from the read-only checks Westy runs (or Milepost's
+  fixed blocked, maybe-blocked or unreadable notice), which can hold account names (unexpected
+  fields or values are dropped and counted). Milepost's own activity includes:
+  - **Jobs on the chosen computer:** up to 40 jobs nearest the alarm, noting whether an encoded
+    command in the threat ran the exact script of a Milepost job the way the Agent starts it, began
+    like it when the command was cut, or merely held the script's text in another command.
+  - **Jobs on the client's other computers (multi-computer threats):** when a threat spans more than
+    one computer, Milepost also compares encoded scripts in the threat against PowerShell jobs on
+    all other computers of that client in the same time window, checking at most 5,000 jobs nearest
+    the alarm (and up to 20 cut script beginnings), sending only matching jobs and stopping once at
+    least 40 matches are found. Westy still checks only the one chosen computer and must not advise
+    action against another computer without saying it has not checked it. When not all jobs could be
+    compared (more than 5,000 jobs in the window, more than 20 cut beginnings, 40 or more matches
+    found, or cut threat entries or text), the text tells the AI "There was too much to compare all
+    of it, so a script of Milepost can be missing here."
+  - **Milepost Agent work that is not a job:** Agent updates recorded in `audit_log` during the same
+    window (for the chosen computer, or across the client's computers on a multi-computer threat, up
+    to 5 computers), noting that an update replaces programs in the Agent folder and writes Westy's
+    startup entry; whether a threat registry entry matches Westy's own startup entry written by the
+    Agent installer (same Run key, `8WestWesty` value and program command); and, when LAN discovery
+    is enabled, up to 5 private IPv4 addresses from threat entries (with no port or on the Agent's
+    scan ports 22, 445, 3389 or 5900) checked against devices known to the Agent's network scan for
+    that client (known open ports, reporting computer ID, last-seen time and the configured scan
+    interval). Updates, the startup entry and network scans only fit and never prove or confirm that
+    Milepost set off the threat; before Westy advises isolating, cutting off, resetting or
+    reinstalling a computer, it must compare the threat with all of Milepost's work (scripts,
+    network scan, updates and Westy's startup entry) and report what fits and what remains
+    unexplained.
+  - **Computer and device names kept apart:** in Milepost's own activity sentences, other computers
+    and scan reporters are referred to by numeric ID (`computer <id>`). The names that those
+    computers and discovered network devices report for themselves are scrubbed to letters, numbers,
+    dots, underscores and hyphens (up to 40 characters) and listed separately on one line (up to 12
+    names, labelled "Names that these computers and devices give themselves, never evidence: …"), so
+    they stay apart from Milepost's sentences and are never treated as evidence.
 - **Not sent to the AI:** raw command lines, raw scripts, raw scheduled-task/startup/service
   commands and raw registry data — Milepost describes them in fixed general terms instead, and a
   script that matches a Milepost job is only named as that job, never quoted or described. User
@@ -1246,13 +1349,17 @@ computer is sent to the AI inside an untrusted-data envelope, never as instructi
 
 **Known limits.**
 
+- **No history of single network scans:** Milepost keeps only the latest discovered-device records
+  (`lan_nodes`), not a log of when individual Agent network scans ran. A matching device and scan
+  port therefore only fits Milepost's periodic scan and never proves that the Agent caused the
+  flagged network activity.
 - **Links and cloud placeholders are skipped:** the `file` check opens only files on fixed local
   drives and refuses links, cloud placeholder files and files behind links without opening or
   recalling them; it also skips version descriptions when a link sits in the same folder, skips
   hashing files over 200 MB, and skips signature checks whose certificate names an issuer server
   Milepost does not know. The `new_files` check skips links and cloud placeholders, and `startup`
-  skips Startup folders behind links and does not load registry hives of users who are not signed
-  in.
+  (when enabled) skips Startup folders behind links and does not load registry hives of users who
+  are not signed in.
 - **One Westy session or alert queue per tenant:** while a threat investigation has an open Westy
   session, Westy's automatic alert queue (and new staff-started alert queues) for that tenant waits
   until the investigation closes and its checks finish. Likewise, while an alert queue is active for
