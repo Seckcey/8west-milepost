@@ -89,7 +89,9 @@ $reset = static function () use ($p, $resetS1, &$reads, &$mails, &$answer, &$dur
     $p->exec("UPDATE alerts SET status='resolved',opened_at=UTC_TIMESTAMP()-INTERVAL id MINUTE");
     [$reads, $mails, $answer, $duringRead, $duringMail] = [0, [], null, null, null];
     $mailResult = static function (?string &$error): bool { return true; };
-    unset($GLOBALS['queue_provider_requests'], $GLOBALS['queue_provider_hook'], $GLOBALS['queue_provider_reply']);
+    unset($GLOBALS['queue_provider_requests'], $GLOBALS['queue_provider_hook']);
+    // An answer of no use. The canned one of the test provider has a list where a text belongs, and PHP warns about that in the log.
+    $GLOBALS['queue_provider_reply'] = ['ok' => true, 'data' => []];
 };
 $say = static function (array $data): void {
     unset($GLOBALS['queue_provider_hook']);
@@ -116,7 +118,7 @@ $ordinary = static function (string $script, string $class, string $agent = '1.2
     $GLOBALS['queue_provider_requests'] = [];
     $message = diag_poll_step($p, 1, 1, $session);
     $probe = $p->query('SELECT decision,class,script,job_id IS NOT NULL AS sent FROM westy_diag_probes')->fetchAll(PDO::FETCH_ASSOC);
-    if ($probe[0]['decision'] === 'pending') s0_fixture_approve_pending($p, $sid);
+    if (($probe[0]['decision'] ?? '') === 'pending') s0_fixture_approve_pending($p, $sid);
     $claimed = $system(3, 'terminal_poll', ['runtime' => ENDPOINT_TERMINAL_RUNTIME, 'tty_supported' => false])['terminal'] ?? null;
     // Every prompt the AI got, without the clock.
     $asked = preg_replace(['/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?/', '/TIME CONTEXT FOR THIS COMPUTER: [^.]*/'], '', json_encode($GLOBALS['queue_provider_requests']));

@@ -431,7 +431,7 @@ $pdo->exec("UPDATE westy_threat_diagnoses SET user_id=3 WHERE id=$asking");
 $answer = $send(1, 'westy_threat.php', $stop);
 ft_same([303, "$threat#westy-threat", ['1|11|3|501|stopped|stopped']], [$answer[0], $answer[2]['location'] ?? '', $rows()], 'an administrator can stop it');
 $html = $send(3, $threat)[1];
-ft_check(str_contains($html, '>Ask again</button>') && !str_contains($html, 'data-westy-poll'), 'and it can be asked again');
+ft_check(str_contains($html, '>Ask Westy again</button>') && !str_contains($html, 'data-westy-poll'), 'and it can be asked again');
 
 /* ── What Westy wrote ── */
 $pdo->prepare("INSERT INTO westy_diag_sessions(tenant_id,user_id,agent_id,problem,status,permission_snapshot,report) VALUES(1,3,11,'Investigate','done','ask',?)")
