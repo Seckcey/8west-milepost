@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.9",
+  "version": "0.5.11",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -102,14 +102,16 @@
         "Updates and software",
         "Save name",
         "Rename this PC",
-        "Right now"
+        "Right now",
+        "Network"
       ],
       "related": [
         "mp-run-tool",
         "mp-connect",
         "mp-updates-status",
         "mp-rename-computer",
-        "mp-bitdefender-install"
+        "mp-bitdefender-install",
+        "mp-bitdefender-cut-off"
       ],
       "anchor": "computer-page",
       "audience_label": "Technician or Administrator",
@@ -117,8 +119,8 @@
       "order": 20,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-20",
-        "commit": "9969193158c2e0a272ca0d709752334fdb047047"
+        "date": "2026-12-24",
+        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
       },
       "body": {
         "format": "blocks",
@@ -131,7 +133,7 @@
             "type": "steps",
             "items": [
               "In **All computers**, choose the computer’s name. Read the strip at the top for **Signed in**, **Client**, **System**, and **Address**. An online computer shows **Up for** and **Last report**. An offline one shows **Last seen**.",
-              "Use **Overview** for items that need attention, **Updates and software** for software, and **Run** for available checks. Use **Activity** for alerts and recent work. **Details** holds hardware facts and performance readings. On Windows, **Overview** has a **Right now** card with a **Disks** tile. It shows reported fixed and removable disks, with the system disk first; network drives are not listed. Each row can show its drive letter, label, a usage bar, free and total space, and file system. If no reading arrived in the last 15 minutes, **as of** gives the time of the last disk list in UTC. Up to 32 disks appear; more are counted below. If none are reported, it says **No disk information yet.**",
+              "Use **Overview** for items that need attention, **Updates and software** for software, and **Run** for available checks. Use **Activity** for alerts and recent work. **Details** holds hardware facts and performance readings. On Windows, **Overview** has a **Right now** card with a **Disks** tile. It shows reported fixed and removable disks, with the system disk first; network drives are not listed. Each row can show its drive letter, label, a usage bar, free and total space, and file system. If no reading arrived in the last 15 minutes, **as of** gives the time of the last disk list in UTC. Up to 32 disks appear; more are counted below. If none are reported, it says **No disk information yet.** On Windows, **Run** has the **Network** card, where an administrator can cut the computer off from the network or reconnect it and a technician can check whether it is cut off; Mac and Linux computers have no **Network** card (if you don't see it on Windows, ask 8 West IT to turn it on; see Cut a computer off from the network, and reconnect it).",
               "If an offline Windows computer offers **Wake**, choose it to ask another online computer on the same local network to send the wake signal. Check back for **Online** to see if it woke up.",
               "To change the display name, open **More actions**, then **Rename**. On Windows, administrators see **Rename or move**. Enter the **Display name** and choose **Save** on Windows or **Save name** on a Mac or Linux computer. Only an administrator can move a computer to another client. At the top, **Rename this PC** changes the real Windows name; see the rename computer guide."
             ]
@@ -147,8 +149,8 @@
         ]
       },
       "approval": {
-        "approved_by": "fable-5.2",
-        "verdict": "Head strip, tabs, Disks tile place and as-of rule, Wake, display name versus Rename this PC, role gates and all labels checked against Milepost 99691931."
+        "approved_by": "opus-5.6",
+        "verdict": "The Network card, who can use it and all labels checked against the Milepost code at 6e8a6754. The rest is as approved for 99691931."
       }
     },
     {
@@ -569,12 +571,14 @@
         "Manage ignored alerts",
         "Restore",
         "Start Westy",
-        "Show threats"
+        "Show threats",
+        "Offline — cut off from the network on purpose"
       ],
       "related": [
         "mp-work-alert",
         "mp-westy-troubleshoot",
-        "mp-bitdefender-threats"
+        "mp-bitdefender-threats",
+        "mp-bitdefender-cut-off"
       ],
       "anchor": "needs-attention",
       "audience_label": "Technician or Administrator",
@@ -583,7 +587,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-24",
-        "commit": "4d7159f47853352a413099c4290a2de124858b48"
+        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
       },
       "body": {
         "format": "blocks",
@@ -595,7 +599,7 @@
           {
             "type": "steps",
             "items": [
-              "On **Current work**, choose **Alerts**, **Offline**, **Updates**, or **Commands**. Use **Filter by computer, client or issue** to narrow the list. Choose **Review** on a computer alert to open that computer’s **Activity** tab. On an alert for a threat Bitdefender found, **Review** opens the page of that threat.",
+              "On **Current work**, choose **Alerts**, **Offline**, **Updates**, or **Commands**. Use **Filter by computer, client or issue** to narrow the list. Choose **Review** on a computer alert to open that computer’s **Activity** tab. On an alert for a threat Bitdefender found, **Review** opens the page of that threat. When a computer was cut off from the network through Milepost, its offline alert says **Offline — cut off from the network on purpose** (or that someone asked Bitdefender to cut it off, not confirmed), so your team knows it is not an unexpected outage (see Cut a computer off from the network, and reconnect it).",
               "To hide an alert, open the three-dot menu beside **Review**. **Ignore once** hides this one alert until it clears. **Ignore for this computer** is for the same alert type on that computer. Only an administrator sees **Ignore for this client**, for that type across the client.",
               "To undo the choice, open **Manage ignored alerts**. Under **Ignored alerts**, find the rule and its computer or client, then choose **Restore**.",
               "To have Westy look into alerts, return to **Current work**. When **Start Westy** is offered, tick up to 50 alerts in the order you want them checked, then choose **Start Westy**. The queue shows what can proceed and what must wait."
@@ -613,7 +617,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Checked against the Milepost code at 4d7159f4: Review on a threat, lines with Show threats, the three ways to ignore and who has them, what ignoring closes, Restore."
+        "verdict": "The offline alert of a computer that was cut off, and all labels, checked against the Milepost code at 6e8a6754. The rest is as approved for 4d7159f4."
       }
     },
     {
@@ -1824,7 +1828,8 @@
         "not installed",
         "duplicate package",
         "offline",
-        "Windows server"
+        "Windows server",
+        "set up Bitdefender"
       ],
       "ui_labels": [
         "Protection",
@@ -1857,8 +1862,8 @@
       "order": 231,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-23",
-        "commit": "e8aac235a1e951e7d66b15eb0c697c7d79599964"
+        "date": "2026-12-24",
+        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
       },
       "body": {
         "format": "blocks",
@@ -1980,7 +1985,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Every step, label and message checked against the Milepost code at e8aac235: one install panel, up to ten computers, computer card, same-computer question, refusals."
+        "verdict": "One new search word, body unchanged. What changed in the install pages since e8aac235 and every message quoted here checked against the Milepost code at 6e8a6754. Tried in Milepost's help search."
       }
     },
     {
@@ -2033,7 +2038,9 @@
         "mp-bitdefender-install",
         "mp-bitdefender-replacement",
         "mp-computer-page",
-        "mp-bitdefender-threats"
+        "mp-bitdefender-threats",
+        "mp-bitdefender-cut-off",
+        "mp-bitdefender-exclude-alert"
       ],
       "anchor": "bitdefender-protection",
       "audience_label": "Technician or Administrator",
@@ -2042,7 +2049,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-24",
-        "commit": "4d7159f47853352a413099c4290a2de124858b48"
+        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
       },
       "body": {
         "format": "blocks",
@@ -2100,6 +2107,7 @@
             "items": [
               "Show which computers Bitdefender protects, for every client.",
               "Show the threats Bitdefender found and how they unfolded, for every client whose plan includes EDR.",
+              "Cut a computer off from the network and reconnect it, or exclude an alert that Milepost's own Agent set off. An admin does that. Either can be switched off.",
               "Connect a client to Bitdefender and create its installation package. An admin does that.",
               "Install Bitdefender on Windows computers, on up to 10 of one client at once. Admins and technicians can do that.",
               "Install on a computer that is offline as soon as it is back, for up to 7 days.",
@@ -2118,7 +2126,7 @@
               "Promise that it works on a Windows server. That has not been tested yet.",
               "Promise that another antivirus is removed. That depends on the package and on that product.",
               "Uninstall Bitdefender.",
-              "Isolate a computer, stop a program or change an incident. Use GravityZone for that.",
+              "Stop a program or change an incident. Use GravityZone for that.",
               "Change policies, plans, licenses or existing packages. Use GravityZone for that."
             ]
           },
@@ -2128,13 +2136,13 @@
           },
           {
             "type": "paragraph",
-            "text": "**Who to ask.** Ask an admin to connect a client, create a package, or check the connection. Use GravityZone for policies, plans, licenses, or to act on an incident. See Install Bitdefender on one or several computers and Look into a threat Bitdefender found (a client's plan decides whether threats can be read). Ask 8 West IT if reports stay unavailable or an unlinked record is unclear."
+            "text": "**Who to ask.** Ask an admin to connect a client, create a package, or check the connection. Use GravityZone for policies, plans, licenses, or incident changes. Ask 8 West IT if cutting off or excluding alerts is missing, reports stay unavailable, or an unlinked record is unclear."
           }
         ]
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Changed parts checked against the Milepost code at 4d7159f4: what Milepost can and cannot do with threats, and who to ask. The rest is as approved for e8aac235."
+        "verdict": "Changed parts checked against the Milepost code at 6e8a6754: what Milepost can and cannot do, who to ask, background checks. The rest is as approved for 4d7159f4."
       }
     },
     {
@@ -2266,12 +2274,16 @@
         "Show all threats of this client",
         "Show all of this client",
         "Needs attention",
-        "Show threats"
+        "Show threats",
+        "Stop it from spreading",
+        "False alarm from Milepost?"
       ],
       "related": [
         "mp-bitdefender-protection",
         "mp-work-alert",
-        "mp-needs-attention"
+        "mp-needs-attention",
+        "mp-bitdefender-cut-off",
+        "mp-bitdefender-exclude-alert"
       ],
       "anchor": "bitdefender-threats",
       "audience_label": "Technician or Administrator",
@@ -2280,7 +2292,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-24",
-        "commit": "4d7159f47853352a413099c4290a2de124858b48"
+        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
       },
       "body": {
         "format": "blocks",
@@ -2306,7 +2318,7 @@
             "items": [
               "Talk to the person at the computer (or their client contact) to check if they expected that program or activity.",
               "Note the incident number at the top of the threat's page, plus the client and computer name.",
-              "Open that incident in GravityZone to isolate the computer, stop a running program, or close the incident (or mark it as a false alarm) when settled.",
+              "An administrator can cut the computer off under **Stop it from spreading** (technicians can check) or exclude an Agent alert under **False alarm from Milepost?**. Open GravityZone to stop a program or close the incident.",
               "Wait for Milepost's next background check, which usually comes within a few minutes, or open that client on **Threats** and use **Check now**. Reopening the threat's page also reads its live status from Bitdefender. After a fresh, successful check sees it closed in GravityZone, it leaves **Open**, the computer's row updates, and any matching threat alert closes by itself."
             ]
           },
@@ -2324,13 +2336,249 @@
           },
           {
             "type": "paragraph",
-            "text": "**What Milepost can't do with a threat.** Milepost only reads and shows threats. It cannot isolate a computer, stop a program, quarantine a file, change an incident, or run an automatic fix. Use GravityZone for those actions. Ask an administrator to connect a client or check the connection, and ask 8 West IT to turn on threat alerts or if threats stay unavailable."
+            "text": "**What Milepost can't do with a threat.** Milepost cannot stop a program, quarantine a file, change an incident, or run an automatic fix; use GravityZone. Cutting off and excluding alerts can be off; ask 8 West IT if you do not see them, to turn on threat alerts, or if threats stay unavailable. Ask an administrator to check a client connection."
           }
         ]
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Every step, label, reason and alert rule checked against the Milepost code at 4d7159f4: list, page of one threat, computers without a match, alerts, Needs attention, limits."
+        "verdict": "Changed parts checked against the Milepost code at 6e8a6754: cutting off and excluding from a threat page, and what Milepost cannot do. The rest is as approved for 4d7159f4."
+      }
+    },
+    {
+      "id": "mp-bitdefender-cut-off",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Cut a computer off from the network, and reconnect it",
+      "summary": "Check whether Bitdefender has cut a computer off from the network, isolate it in an attack, reconnect it, and handle unconfirmed requests.",
+      "keywords": [
+        "isolate",
+        "isolation",
+        "quarantine",
+        "containment",
+        "disconnect",
+        "server",
+        "Bitdefender",
+        "GravityZone",
+        "offline",
+        "Stop it from spreading",
+        "not confirmed"
+      ],
+      "ui_labels": [
+        "Run",
+        "Network",
+        "Stop it from spreading",
+        "Cut off from the network…",
+        "Reconnect…",
+        "Check whether it is cut off",
+        "Name at Bitdefender",
+        "System",
+        "Last seen by Bitdefender",
+        "This is a server.",
+        "Type its name at Bitdefender",
+        "Cut off from the network",
+        "Being cut off",
+        "Not cut off",
+        "Changed your mind?",
+        "Reconnect",
+        "Being reconnected",
+        "Try again"
+      ],
+      "related": [
+        "mp-bitdefender-threats",
+        "mp-bitdefender-protection",
+        "mp-computer-page",
+        "mp-needs-attention"
+      ],
+      "anchor": "bitdefender-cut-off",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 235,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-24",
+        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**When to do this, and who can do it.** Cut a computer off from the network in an attack so nothing spreads to other computers. Only an administrator can cut a computer off or reconnect it. Technicians can open the same page to check whether a computer is cut off. On a Windows computer's page, the **Network** card is on the **Run** tab; Mac and Linux computers have no **Network** card. This feature can be switched off. If you don't see **Network** on a Windows computer's **Run** tab or **Stop it from spreading** on a threat's page, ask 8 West IT to turn it on."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Ask Westy first, unless it is urgent.** Westy can't look at a computer that is cut off. Unless the attack is urgent and needs to be stopped right away, ask Westy to inspect the computer before you cut it off."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What stops working.** While a computer is cut off, it can only talk to Bitdefender. Whoever works on it loses the internet, shared folders, and printers. Milepost's Agent goes offline too, so Westy and the remote tools stop working on it. You can still reconnect it on this same page in Milepost, because Bitdefender still reaches it."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Cut a computer off from the network.**"
+          },
+          {
+            "type": "steps",
+            "items": [
+              "On a Windows computer's page, open the **Run** tab and find the **Network** card (Mac and Linux computers have no **Network** card), or open a threat's page and find **Stop it from spreading**. An administrator sees **Cut off from the network…** (or **Reconnect…** if Milepost's record shows it is already cut off). A technician sees **Check whether it is cut off**.",
+              "Wait while Milepost asks Bitdefender live whether the computer is cut off now. Check **Name at Bitdefender**, **System**, and **Last seen by Bitdefender** to make sure you have the right computer. If Bitdefender uses another name for the computer, Milepost shows both names together.",
+              "If the computer is a server, the page warns **This is a server.** Everyone who uses it loses access to it. At **Type its name at Bitdefender**, enter the computer's exact name at Bitdefender to confirm.",
+              "Choose **Cut off from the network**. Milepost checks Bitdefender live again before sending the request. Sending the same form again never sends the request twice."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**How to tell that it is cut off.** Always go by Bitdefender's live answer on this page, not just what was asked for. While Bitdefender works on the request, the page shows **Being cut off** and checks again every few seconds. If the computer is turned off or offline, the page notes that it has not picked up the request yet. When Bitdefender confirms it, the page shows **Cut off from the network** and the time Bitdefender answered in UTC (or **Not cut off** if it is connected). On the computer's page and threat's page, the card shows Milepost's own record of the last request without asking Bitdefender again. On **Needs attention**, the computer's offline alert says it was cut off from the network on purpose (or that someone asked Bitdefender to cut it off, not confirmed). Milepost also emails your team's alert email list when a request finishes, fails, or is still not done after 15 minutes, and records the request and outcome in the Audit trail."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Reconnect the computer.**"
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open the computer's **Network** card and choose **Reconnect…**, or open **Stop it from spreading** on a threat's page.",
+              "Wait for Bitdefender's live answer. While a cut-off is still **Being cut off**, an administrator sees **Changed your mind?** and can choose **Reconnect** right away.",
+              "Choose **Reconnect**. You do not need to type a server's name to reconnect it.",
+              "Wait while the page shows **Being reconnected**. When Bitdefender confirms it, the page shows **Not cut off**. The computer can use the network again, and Milepost's Agent, Westy, and the remote tools come back by themselves. If someone reconnects the computer in GravityZone, Milepost notices on a later check and updates its record."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**When it can't be confirmed.** If Milepost loses the answer or Bitdefender does not confirm right away, Milepost keeps checking on its own for about a day and never sends the request again. After 15 minutes without a final answer, Milepost emails your team to say so. If Milepost stops checking and still could not confirm whether it was done, look in GravityZone to check the computer's state and act there if needed."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If it didn't work, or Bitdefender can't be read.** If the page shows **Can't tell**, Bitdefender did not say whether the computer is cut off; look in GravityZone. If Milepost could not reach Bitdefender, choose **Try again**; the page still shows Milepost's own record of the last request when there is one. If the client is not connected to Bitdefender, an administrator connects it in Client setup under Protection. If Milepost does not know which Bitdefender record is this computer, link it on its page first or use GravityZone; do the same if Milepost has no current list of the client's computers or Bitdefender has more than one current record for it. For a threat on several computers, open each computer's page in Milepost. If Bitdefender refuses the request (for example because another change is running, the computer's name changed, or the client's plan or Bitdefender key does not allow it), nothing is changed; read the reason on the page, check GravityZone, or ask 8 West IT."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "Every step, label, role, state and timing checked against the Milepost code at 6e8a6754: the Network card, the threat page, servers, reconnecting, what is not confirmed."
+      }
+    },
+    {
+      "id": "mp-bitdefender-exclude-alert",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Exclude a Bitdefender alert that our own Agent caused",
+      "summary": "Confirm a false alarm from Milepost's Agent, exclude that exact alert for chosen clients, understand the risk, and remove an exclusion later.",
+      "keywords": [
+        "exclude",
+        "exclusion",
+        "false alarm",
+        "false positive",
+        "suppress",
+        "EDR",
+        "threat",
+        "GravityZone",
+        "rule",
+        "remove",
+        "scripts",
+        "stop reporting"
+      ],
+      "ui_labels": [
+        "Protection",
+        "Threats",
+        "False alarm from Milepost?",
+        "Exclude this alert…",
+        "Exclude an alert…",
+        "Exclude an alert",
+        "Which alert?",
+        "For which clients?",
+        "What changes",
+        "Exclude this alert",
+        "Cancel",
+        "Excluded alerts",
+        "Alerts from Milepost's own Agent",
+        "Other exclusions in GravityZone",
+        "Clients",
+        "Switched off",
+        "Remove…",
+        "Remove this exclusion",
+        "Try again",
+        "Raised the alarm",
+        "Started by"
+      ],
+      "related": [
+        "mp-bitdefender-threats",
+        "mp-bitdefender-protection"
+      ],
+      "anchor": "bitdefender-exclude-alert",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 236,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-24",
+        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Which alerts you can exclude, and who can do it.** Milepost makes only one kind of rule: one exact alert name, only when Milepost's own Windows Agent started the program that set it off, for the clients you choose. That covers scripts, tasks, and commands you run through Milepost. Milepost cannot exclude alerts started by any other program, or an alert whose name Bitdefender cut short or sent with characters a rule cannot have; use GravityZone for those. Only an administrator can add or remove an exclusion, and only administrators see the **False alarm from Milepost?** card on a threat's page. A technician never sees that card, even when the feature is on; technicians find **Excluded alerts** on **Threats** to look at the list. This feature can be switched off. If you don't see **Excluded alerts** on **Threats** (or, as an administrator, **False alarm from Milepost?** on a threat's page), ask 8 West IT to turn it on."
+          },
+          {
+            "type": "paragraph",
+            "text": "**How to be sure it is a false alarm.** Open the threat's page, wait for live details, and check **Raised the alarm**, **Started by**, the command, path, and time. Milepost knows its Agent by file name, since Bitdefender often gives only that; **Started by** may show `eightwestagent.exe` with no folder. If the threat's page or **Exclude an alert** warns of a missing folder, another program may use that name: check in GravityZone that it ran from `C:\\Program Files\\8 West IT\\Agent`. If it warns `EightWestAgent.exe` ran from another folder, treat it as a real threat. Match it to work your team ran (recent commands, scripts, tasks, or Audit trail). Never run, open, or visit anything shown; if unsure, treat it as a real threat."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Exclude an alert from a threat's page.**"
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Sign in as an administrator. Open **Protection**, choose **Threats**, and open the threat's page. Wait until its full details finish loading from Bitdefender.",
+              "Confirm that the alert was a false alarm from your own script, task, or command.",
+              "Find the **False alarm from Milepost?** card. Choose **Exclude this alert…** (or **Exclude an alert…** if Milepost's Agent set off more than one alert here).",
+              "On **Exclude an alert**, check the alert name. If more than one alert appears under **Which alert?**, pick the one you checked.",
+              "Under **For which clients?**, the threat's client is already selected. Keep it selected, or select up to 100 connected clients that should share the rule. You must pick at least one client.",
+              "Read **What changes**, then choose **Exclude this alert** (or choose **Cancel** to go back without changing anything).",
+              "Milepost sends the rule to Bitdefender and opens **Excluded alerts** with a status notice. Go to GravityZone to close or mark as a false alarm the threat you came from, because excluding the alert does not close that threat."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**What is still reported.** For the chosen clients, Bitdefender stops new threats from that exact alert only when Milepost's own Agent started the program. It still reports that alert from any other program, and every other alert even from our Agent. Existing threats stay open until you close them in GravityZone."
+          },
+          {
+            "type": "paragraph",
+            "text": "**The risk.** If someone misuses Milepost to run something harmful, this alert will not warn you for any client covered by the exclusion. Exclude an alert only after confirming it came from expected work, include only the clients that need it, and remove the rule when you no longer need it. Milepost records every added or removed exclusion in the Audit trail and emails your team's alert email list (unless the request was refused or the alert was already covered and nothing changed)."
+          },
+          {
+            "type": "paragraph",
+            "text": "**See all exclusions and take one back.**"
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Protection**, choose **Threats**, and select **Excluded alerts**. Administrators can also open it from **False alarm from Milepost?** on a threat's page. If threats are off, open it from **What Milepost can and can't do with Bitdefender**. Both technicians and administrators can read this list.",
+              "Wait while Milepost reads the live list from Bitdefender. **Alerts from Milepost's own Agent** shows rules in Milepost's shape, including any added in GravityZone. **Other exclusions in GravityZone** shows other rules added in GravityZone; Milepost only shows them, so change or remove those in GravityZone.",
+              "Check the **Clients** listed on a rule. A rule marked **Switched off** is turned off in GravityZone.",
+              "To take back a rule under **Alerts from Milepost's own Agent**, an administrator opens **Remove…** on that rule. Read what Milepost says will change: normally it names the clients for whom Bitdefender can report the alert again. If the rule is **Switched off**, removing it changes nothing Bitdefender reports. If another active rule in the list covers the same alert for some of those clients, Milepost warns you that those clients stay excluded until you remove the other rule too.",
+              "Choose **Remove this exclusion**. If a rule also covers a client that is not in Milepost, Milepost cannot remove it; remove it in GravityZone instead."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**If it didn't work, or couldn't be confirmed.** If Milepost can't confirm an exclusion change right away, it shows it at the top of **Excluded alerts**, keeps checking Bitdefender for up to 15 minutes without sending it again, and emails your team if still unconfirmed. Check **Excluded alerts** again in a few minutes or look in GravityZone. If Bitdefender refuses a new exclusion, it may already be there; check the list again in a few minutes. If Milepost cannot read the list from Bitdefender, choose **Try again**; a read error does not mean there are no exclusions. If **False alarm from Milepost?** says Milepost can't tell whether our Agent started the program because Bitdefender's answer doesn't say everything, look in GravityZone. If Bitdefender refuses because of permissions or the client's plan, ask 8 West IT."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "New title only, body unchanged. Every step, label, role and warning was checked against the Milepost code at 6e8a6754. Tried in Milepost's help search with a technician's and an admin's questions."
       }
     },
     {
