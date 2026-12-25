@@ -22,17 +22,36 @@ function mp_bd_exclusion_named(string $program): bool
     return preg_match('~(?:^|[\\\\/])' . preg_quote(MP_BD_AGENT_FILE, '~') . '$~iD', $program) === 1;
 }
 
-/** Where the programs with our Agent's file name run from, as far as this threat says. @return array{here:bool,elsewhere:bool} here: one is our Agent */
+/** Whether two programs are known by their whole paths, and these are different ones. */
+function mp_bd_exclusion_differ(string $one, string $other): bool
+{
+    foreach ([$one, $other] as $path) if (preg_match('~[\\\\/]~', $path) !== 1 || str_ends_with($path, '…')) return false;
+    return strcasecmp($one, $other) !== 0;
+}
+
+/**
+ * Where the programs with our Agent's file name run from, as far as this threat says.
+ * @return array{here:bool,elsewhere:bool,unknown:bool} here: one is our Agent; unknown: the folder of a listed one is not said
+ */
 function mp_bd_exclusion_agents(array $details): array
 {
-    $out = ['here' => false, 'elsewhere' => false];
+    $out = ['here' => false, 'elsewhere' => false, 'unknown' => false];
     foreach ($details['nodes'] as $node) {
-        $paths = $node['kind'] === 'process' && ($node['path'] !== '' && (mp_bd_exclusion_named($node['path']) || mp_bd_exclusion_named($node['name']))) ? [$node['path']] : [];
-        // The entry of the parent itself may be missing.
-        if (mp_bd_exclusion_named($node['parent']) && strcasecmp($node['parent'], MP_BD_AGENT_FILE) !== 0) $paths[] = $node['parent'];
-        foreach ($paths as $path) $out[strcasecmp($path, MP_BD_AGENT_PATH) === 0 ? 'here' : 'elsewhere'] = true;
+        $programs = $node['kind'] === 'process' && (mp_bd_exclusion_named($node['path']) || mp_bd_exclusion_named($node['name'])) ? [$node['path']] : [];
+        // The entry of the parent itself may be missing. Its name alone is nothing new.
+        if (mp_bd_exclusion_named($node['parent']) && strcasecmp($node['parent'], MP_BD_AGENT_FILE) !== 0) $programs[] = $node['parent'];
+        foreach ($programs as $path) {
+            $out[strcasecmp($path, MP_BD_AGENT_PATH) === 0 ? 'here' : (mp_bd_exclusion_differ($path, MP_BD_AGENT_PATH) ? 'elsewhere' : 'unknown')] = true;
+        }
     }
     return $out;
+}
+
+/** Whether nothing leaves open that the program of our Agent's file name is our Agent. */
+function mp_bd_exclusion_sure(array $details): bool
+{
+    $agents = mp_bd_exclusion_agents($details);
+    return $agents['here'] && !$agents['unknown'];
 }
 
 /** The file names an entry gives for its own program, in small letters. @return list<string> */
@@ -51,12 +70,12 @@ function mp_bd_exclusion_parent(array $node, array $details): string
     $parent = mp_bd_exclusion_names(['name' => $node['parent'], 'path' => '']);
     if (array_intersect($parent, mp_bd_exclusion_names($node)) !== []) {
         // An entry of what a program did itself, as with a file it wrote, has that program as its parent, and says nothing of what started
-        // it. But a program can start itself again, as our Agent does. A link from another process of that name tells them apart.
+        // it. But a program can start itself again, as our Agent does. Another path tells them apart, or a link from another process of it.
         $nodes = array_column($details['nodes'], null, 'id');
-        $started = false;
+        $started = mp_bd_exclusion_differ($node['parent'], $node['path']);
         foreach ($details['links'] ?? [] as $link) {
             $from = $link['to'] === $node['id'] ? $nodes[$link['from']] ?? null : null;
-            if ($from !== null && $from['kind'] === 'process' && array_intersect($parent, mp_bd_exclusion_names($from)) !== []
+            if ($from !== null && $from['kind'] === 'process' && array_intersect($parent, mp_bd_exclusion_names($from)) !== [] && !mp_bd_exclusion_differ($node['parent'], $from['path'])
                 && $from['pid'] !== null && $node['pid'] !== null && $from['pid'] !== $node['pid']) $started = true;
         }
         if (!$started) return 'unknown';
@@ -88,14 +107,13 @@ function mp_bd_exclusion_alerts(array $details, bool $fit = true): array
 /** What a person must know beside the alerts that are offered, or ''. */
 function mp_bd_exclusion_warning(array $details): string
 {
-    $agents = mp_bd_exclusion_agents($details);
-    return $agents['elsewhere'] ? MP_BD_EXCLUSION_ELSEWHERE : ($agents['here'] ? '' : MP_BD_EXCLUSION_UNSURE);
+    return mp_bd_exclusion_agents($details)['elsewhere'] ? MP_BD_EXCLUSION_ELSEWHERE : (mp_bd_exclusion_sure($details) ? '' : MP_BD_EXCLUSION_UNSURE);
 }
 
-/** "set off", or "may have set off" while nothing tells our Agent's folder. */
+/** "set off", or "may have set off" while it is not sure that it was our Agent. */
 function mp_bd_exclusion_verb(array $details): string
 {
-    return mp_bd_exclusion_agents($details)['here'] ? 'set off' : 'may have set off';
+    return mp_bd_exclusion_sure($details) ? 'set off' : 'may have set off';
 }
 
 /** Why nothing of a threat can be excluded here. */
@@ -106,7 +124,7 @@ function mp_bd_exclusion_none(array $details): string
         return "Milepost's own Agent " . mp_bd_exclusion_verb($details) . " an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule can't have. Use GravityZone for it.";
     }
     $nodes = array_column($details['nodes'], null, 'id');
-    $missing = array_intersect(['nodes', 'detections'], $details['cut'] ?? []) !== [];
+    $missing = $details['detections'] === [] || array_intersect(['nodes', 'detections'], $details['cut'] ?? []) !== [];
     foreach ($details['detections'] as $found) {
         // What started each of its programs must be known, and there must be one.
         $parents = array_map(static fn(string $id): string => isset($nodes[$id]) ? mp_bd_exclusion_parent($nodes[$id], $details) : 'unknown', $found['nodes']);

@@ -127,9 +127,14 @@ $same([true, true], [str_contains(mp_bd_exclusion_none($threat([['Cut short…',
 /* Our Agent starts itself again for some work. An entry of what it did itself, as with a file it wrote, looks the same but for the link and the process number. */
 foreach ([BD_TEST_AGENT, $path] as $parent) {
     $again = $with_nodes($threat([['One', $parent]]), $agent(['pid' => 10]));
-    $again['nodes'][0] = ['name' => BD_TEST_AGENT, 'pid' => 11] + $again['nodes'][0];
+    $again['nodes'][0] = ['name' => BD_TEST_AGENT, 'path' => strtolower($path), 'pid' => 11] + $again['nodes'][0];
     $again += ['links' => [['from' => 'n200', 'to' => 'n1', 'at' => null]], 'cut' => []];
     $same([['One'], 'sure'], $told($again), 'a second program of our Agent, started by the first');
+    $again['nodes'][1]['path'] = '';
+    $same([['One'], 'unsure'], $told($again), 'the folder of the first is not said');
+    $again['nodes'][1]['path'] = 'C:\Temp\EightWestAgent.exe';
+    $same([[], 'elsewhere'], $told($again), 'a link from another folder\'s program is no proof');
+    $again['nodes'][1]['path'] = strtolower($path);
     foreach (['the same process' => 10, 'a process number that is not known' => null] as $what => $pid) {
         $self = $again;
         $self['nodes'][0]['pid'] = $pid;
@@ -140,6 +145,14 @@ foreach ([BD_TEST_AGENT, $path] as $parent) {
     $written['nodes'][0] = ['kind' => 'file', 'what' => 'file'] + $written['nodes'][0];
     $same([[], true], [mp_bd_exclusion_alerts($written), str_contains(mp_bd_exclusion_none($written), "can't tell")], 'a file it wrote: no rule fits it');
 }
+
+$staged = $threat([['One', $path]]);
+$staged['nodes'][0] = ['name' => BD_TEST_AGENT, 'path' => 'C:\Staging\EightWestAgent.exe'] + $staged['nodes'][0];
+$same([['One'], 'elsewhere'], $told($staged), 'two whole paths that differ are two programs, also without a link');
+$same([['One'], 'unsure'], $told($with_nodes($one, $agent(), ['id' => 'n201', 'path' => ''] + $agent())), 'our Agent is listed, and one more of that name without its folder');
+$raised = ['detections' => [], 'cut' => []] + $threat([['One', $path]]);
+$raised['nodes'][0]['trigger'] = true;
+$same([[], true], [mp_bd_exclusion_alerts($raised), str_contains(mp_bd_exclusion_none($raised), "can't tell")], 'an answer without any detection does not say what was found on a program');
 
 $cut = $threat([['One', 'explorer.exe']]);
 $same([true, false], [str_contains(mp_bd_exclusion_none($cut), 'did not start a program that set off an alert'), str_contains(mp_bd_exclusion_none($cut), "can't tell")], 'a complete answer without our Agent');
