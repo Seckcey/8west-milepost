@@ -137,6 +137,7 @@ foreach (['services', 'connections', 'file'] as $key) {
     wtc_check(westy_threat_answer($refusal($key, $english), $key) === WESTY_THREAT_BLOCKED, "$key: blocked by the antivirus");
     wtc_check(westy_threat_answer($refusal($key, 'Dieses Skript wurde gesperrt.'), $key) === WESTY_THREAT_MAYBE_BLOCKED, "$key: another language is a maybe");
 }
+foreach ([$english, "x\n$english", "At line:1 char:1\n+ Get-Item x\n+ ~~~~~~~~~~~~\n$english", $refusal('services', $english) . 'more', 'before ' . $refusal('services', $english)] as $odd) wtc_check(westy_threat_answer($odd, 'services') === WESTY_THREAT_MAYBE_BLOCKED, "the words alone are no proof: $odd");
 foreach (['', 'Access is denied.', "At line:9 char:1\n+ Get-Item x\n+ ~~~~~~~~~~~\nIt failed.", '[timed out after 5 minutes]', '{"check":"services"'] as $other) wtc_check(westy_threat_answer($other, 'services') === 'The check gave no answer that Milepost can read.', "neither: $other");
 wtc_check(!str_contains(westy_threat_answer(json_encode(['check' => 'connections', 'open' => [], 'x' => $english]), 'connections'), 'antivirus'), 'an answer is an answer, whatever stands in it');
 $probe = static fn(string $script, ?string $result): array => ['script' => $script, 'result_excerpt' => $result];

@@ -300,6 +300,7 @@ $finish(3, $claim, 1, null, "\nAt line:1 char:1\r\n+ if(\$ExecutionContext.Sessi
 $GLOBALS['queue_provider_requests'] = [];
 $propose($check, 'ordinary');
 $tick();
+check(westy_autonomy_effective($p, westy_diag_session_get($p, 1, $sid), 'C0', null, $checkBytes)['level'] === 'off', 'whoever asks for it, now nobody can allow it any more');
 check(str_contains($GLOBALS['queue_provider_requests'][0]['user'], WESTY_THREAT_BLOCKED), 'the AI hears that the antivirus stopped it');
 $probes = westy_diag_probes_for($p, $sid);
 check(count($probes) === 3 && str_ends_with($probes[1]['result_excerpt'], WESTY_THREAT_BLOCKED) && $probes[2]['decision'] === 'denied' && $probes[2]['job_id'] === null && str_contains($probes[2]['result_excerpt'], 'already stopped this check'), 'and the same check does not go out again');
@@ -310,52 +311,77 @@ check([(int)$shownRow['checks_done'], (int)$shownRow['checks_blocked'], (int)$sh
 $mails = [];
 $say(['done' => true, 'report' => "Verdict: unclear\nIn short: Synthetic.\nNext step: Look."]);
 $tick();
-check(count($mails) === 1 && str_contains($mails[0][2], 'Checks: 1 done, 1 blocked by the antivirus, 1 maybe blocked by the antivirus') && str_contains($mails[0][2], "blocked 2 of Westy's checks"), 'and the email says it too');
+check(count($mails) === 1 && str_contains($mails[0][2], 'Checks: 1 done, 1 blocked by the antivirus, 1 maybe blocked by the antivirus') && str_contains($mails[0][2], "blocked one of Westy's checks and may have blocked 1 more, so what they"), 'and the email says it too');
 
 /* ---- Milepost's own work: on the chosen computer, and for a wide threat on all of this client and of no other. ---------- */
 $reset();
 mp_test_execute_sql_file($p, mp_test_migration('2026-07-23_lan_discovery.sql'));
 $ownScript = "# Synthetic\nGet-Date # \u{E9}";
-$encoded = static fn(string $script): string => 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' . base64_encode(mb_convert_encoding($script, 'UTF-16LE', 'UTF-8'));
+$encoded = static fn(string $script): string => '"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' . base64_encode(mb_convert_encoding($script, 'UTF-16LE', 'UTF-8'));
 $wide = static fn(array $nodes, string $kind = 'extended'): array => bd_test_incident_detail([], bd_test_incident(13, $kind === 'extended' ? ['kind' => 'extended', 'computer' => null, 'computer_count' => 2] : []), ['nodes' => $nodes]);
 $ran = static function (int $agent, string $script, string $at) use ($p): int {
     $p->prepare("INSERT INTO jobs(agent_id,job_type,payload,status,picked_at,finished_at,created_at) VALUES(?,'powershell',?,'done',?,?,?)")->execute([$agent, $script, $at, $at, $at]);
     return (int)$p->lastInsertId();
 };
 $clientOf = static fn(int $agent): array => $p->query("SELECT tenant_id,client_id FROM agents WHERE id=$agent")->fetch(PDO::FETCH_NUM);
-$foreign = (int)$one('SELECT id FROM agents WHERE client_id<>1 OR tenant_id<>1 ORDER BY id LIMIT 1');
-check($clientOf(3) == [1, 1] && $clientOf(4) == [1, 1] && $foreign > 0, 'two computers of the client and one of another');
+// Another client of the same tenant, another tenant with the same number of client, and one that came here from another client.
+$make = static function (int $id, int $tenant, int $client, string $name) use ($p): int {
+    $p->exec("INSERT INTO agents(id,tenant_id,client_id,hostname,os_name,capabilities_json,agent_version,last_seen_at,presence) VALUES($id,$tenant,$client,'$name','Windows 11','[]','1.40.2',UTC_TIMESTAMP(),'online')");
+    return $id;
+};
+$foreigners = ['client' => $make(9001, 1, 2, 'OTHERCLIENT'), 'tenant' => $make(9002, 2, 1, 'OTHERTENANT')];
+$foreign = $foreigners['client'];
+check($clientOf(3) == [1, 1] && $clientOf(4) == [1, 1] && $clientOf($foreigners['client']) == [1, 2] && $clientOf($foreigners['tenant']) == [2, 1], 'two computers of the client, one of another client and one of another tenant');
 $at = '2026-12-21 09:00:00';
 $threat = static fn(string $kind = 'extended', ?string $command = null): array => $wide([bd_test_incident_node(1, ['trigger' => true, 'at' => '2026-12-21T09:00:00Z', 'command' => $command ?? $encoded($ownScript)])], $kind);
 $there = $ran($foreign, $ownScript, $at);
+$abroad = $ran($foreigners['tenant'], $ownScript, $at);
 $late = $ran(4, $ownScript, '2026-12-23 09:00:00');
 $almost = $ran(4, $ownScript . ' ', $at);
 $found = westy_threat_activity($p, 3, $threat());
-check($found['matched_job_id'] === null && !str_contains($found['text'], "job $there") && !str_contains($found['text'], "Job $almost"), 'another client, another time and another script are not found');
+check($found['matched_job_id'] === null && preg_match("/job (?:$there|$abroad|$late|$almost)\b/i", $found['text']) === 0, 'another client, another time and another script are not found');
 $other4 = $ran(4, $ownScript, $at);
 $found = westy_threat_activity($p, 3, $threat());
-check($found['matched_job_id'] === $other4 && str_contains($found['text'], "Milepost's job $other4 on ") && !str_contains($found['text'], "Job $there"), 'the script of another computer of the client is found, and named with it: ' . $found['text']);
+check($found['matched_job_id'] === $other4 && str_contains($found['text'], "Milepost's job $other4 on computer 4.") && !str_contains($found['text'], "Job $there"), 'the script of another computer of the client is found, and named with it: ' . $found['text']);
 check(westy_threat_activity($p, 3, $threat('endpoint'))['matched_job_id'] === null, 'a threat on one computer is only compared with that one');
-$cut = substr($encoded($ownScript . str_repeat('x', 200)), 0, 160) . '…';
+$cut = substr($encoded($ownScript . str_repeat('x', 200)), 0, 210) . '…';
 $begins = $ran(4, $ownScript . str_repeat('x', 200), $at);
 $found = westy_threat_activity($p, 3, $threat('extended', $cut));
 check($found['matched_job_id'] === null && str_contains($found['text'], "Job $begins on ") && str_contains($found['text'], 'SAME BEGINNING AS n1'), 'a cut one by its beginning, which is no proof');
-foreach ([[3, 'variant=core version=1.30.0', $at], [4, 'variant=msi', $at], [4, 'variant=msi', '2026-12-23 09:00:00'], [$foreign, 'variant=core version=9.9.9', $at]] as [$agent, $detail, $time]) {
+foreach ([[3, 'variant=core version=1.30.0', $at], [4, 'variant=msi', $at], [4, 'variant=msi', '2026-12-23 09:00:00'], [$foreign, 'variant=core version=9.9.9', $at], [$foreigners['tenant'], 'variant=core version=9.9.8', $at], [3, 'variant=core version=1.31.0', '2026-12-21 09:05:00']] as [$agent, $detail, $time]) {
     [$tenant] = $clientOf($agent);
     $p->prepare("INSERT INTO audit_log(tenant_id,agent_id,action,detail,created_at) VALUES(?,?,'agent_update',?,?)")->execute([$tenant, $agent, $detail, $time]);
 }
 $text = westy_threat_activity($p, 3, $threat())['text'];
-check(substr_count($text, 'Update: ') === 2 && str_contains($text, "to version 1.30.0 at $at") && !str_contains($text, '9.9.9') && str_contains($text, 'They prove nothing'), 'the updates of the client in that time');
+check(substr_count($text, 'Update: ') === 2 && str_contains($text, "to version 1.30.0 at $at") && !str_contains($text, '9.9.') && !str_contains($text, '1.31.0') && str_contains($text, 'They prove nothing'), 'the updates of the client in that time');
 check(substr_count(westy_threat_activity($p, 3, $threat('endpoint'))['text'], 'Update: ') === 1, 'or only of the one computer');
 $GLOBALS['CONFIG']['lan_discovery'] = ['enabled' => true, 'scan_interval_hours' => 6];
 $p->exec("INSERT INTO lan_nodes(client_id,agent_id,ip,hostname,open_ports,last_seen_at) VALUES(1,4,'192.168.0.9','printer','22','$at')");
 $p->prepare("INSERT INTO lan_nodes(client_id,agent_id,ip,hostname,open_ports,last_seen_at) VALUES(?,?,'192.168.0.9','foreigndevice','22',UTC_TIMESTAMP())")->execute([$clientOf($foreign)[1], $foreign]);
+// Reported by a computer of another tenant, and by one that has left the other client since.
+$p->prepare("INSERT INTO lan_nodes(client_id,agent_id,ip,hostname,open_ports,last_seen_at) VALUES(?,?,'192.168.0.9',?,'22',UTC_TIMESTAMP())")->execute([1, $foreigners['tenant'], 'foreigndevice2']);
+$p->prepare("INSERT INTO lan_nodes(client_id,agent_id,ip,hostname,open_ports,last_seen_at) VALUES(?,?,'192.168.0.9',?,'22',UTC_TIMESTAMP())")->execute([2, 3, 'foreigndevice3']);
 $scan = $wide([bd_test_incident_node(1, ['kind' => 'address', 'name' => '192.168.0.9', 'port' => 22, 'trigger' => true, 'at' => '2026-12-21T09:00:00Z'])]);
 $found = westy_threat_activity($p, 3, $scan);
-check(str_contains($found['text'], 'n1 has the address 192.168.0.9. It knows this device as "printer", open ports: 22') && !str_contains($found['text'], 'foreigndevice') && str_contains($found['text'], 'About every 6 hours') && $found['matched_job_id'] === null, 'a device the scan knows fits, and proves nothing: ' . $found['text']);
+check(str_contains($found['text'], 'n1 has the address 192.168.0.9. It knows this device, open ports: 22, last reported by computer 4 ') && str_contains($found['text'], 'device 192.168.0.9 = "printer"') && !str_contains($found['text'], 'foreigndevice') && str_contains($found['text'], 'About every 6 hours') && $found['matched_job_id'] === null, 'a device the scan knows fits, and proves nothing: ' . $found['text']);
 $GLOBALS['CONFIG']['lan_discovery'] = ['enabled' => false];
 check(!str_contains(westy_threat_activity($p, 3, $scan)['text'], 'Network scan'), 'without scans nothing is said about them');
 unset($GLOBALS['CONFIG']['lan_discovery']);
+// Twenty times the same command, and then another one that raised the alarm: each script is looked for once.
+$many = array_map(static fn(int $n): array => bd_test_incident_node($n, ['at' => '2026-12-21T09:00:00Z', 'command' => $encoded("Get-Item $n; " . 'Get-Date')]), range(1, 60));
+$many[] = bd_test_incident_node(61, ['trigger' => true, 'at' => '2026-12-21T09:00:00Z', 'command' => $encoded($ownScript)]);
+$found = westy_threat_activity($p, 3, $wide($many));
+check($found['matched_job_id'] === $other4 && !str_contains($found['text'], 'too much to compare'), 'the script of the alarm is found behind many others');
+for ($i = 0; $i < WESTY_THREAT_JOBS + 5; $i++) $ran(4, $ownScript, $at);
+$found = westy_threat_activity($p, 3, $threat());
+check($found['matched_job_id'] === $other4 && str_contains($found['text'], 'too much to compare all of it'), 'more jobs than are read are said to be missing');
+// A computer that has another owner now takes its jobs along, as everywhere else in Milepost.
+$p->exec('DELETE FROM jobs WHERE agent_id=4');
+check(westy_threat_activity($p, 3, $threat())['matched_job_id'] === null, 'and without them nothing is found');
+$p->exec('DELETE FROM jobs WHERE agent_id IN (' . implode(',', $foreigners) . ')');
+$p->exec('DELETE FROM lan_nodes');
+$p->exec('DELETE FROM audit_log WHERE agent_id IN (' . implode(',', $foreigners) . ')');
+$p->exec('DELETE FROM agents WHERE id IN (' . implode(',', $foreigners) . ')');
 $p->exec('DELETE FROM lan_nodes');
 
 /* ---- Nothing but Milepost's own checks can ever run: gate, reservation, claim, approval. ------------------------------ */

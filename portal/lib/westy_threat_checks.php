@@ -27,7 +27,7 @@ const WESTY_THREAT_CHECK_ANSWER = 3800;
 const WESTY_THREAT_CHECKS_OFF = ['startup', 'tasks', 'services', 'programs', 'powershell_log'];
 
 /** What is kept of a check that never ran. The page, the AI and the counts go by these sentences. */
-const WESTY_THREAT_BLOCKED = 'Blocked by the antivirus on this computer. The check did not run.';
+const WESTY_THREAT_BLOCKED = 'Blocked by the antivirus on this computer, as Windows reports. The check did not run.';
 const WESTY_THREAT_MAYBE_BLOCKED = 'Windows refused to run this check. Maybe the antivirus on this computer blocked it. The check did not run.';
 
 /** What each check shows, for the model. */
@@ -186,12 +186,15 @@ function westy_threat_answer(string $output, string $check): string
 
 /**
  * Why there is no answer. An antivirus stops a script before its first line: Windows then repeats that line and says so in the
- * language of the computer, without any code. Only the English words are known, so another language is a maybe.
+ * language of the computer, without any code. Only the English words are known, so another language is a maybe, and so are these
+ * words without the rest. The computer says all this itself: one that is taken over can say it too.
  */
 function westy_threat_no_answer(string $output): string
 {
-    if (preg_match('/\bblocked\s+by\s+your\s+antivirus\s+software\b/i', $output) === 1) return WESTY_THREAT_BLOCKED;
-    if (preg_match('/^\+ (?:if\(\$ExecutionContext\.SessionState|\$entry=).*\R\+ +~{10,}/m', $output) === 1) return WESTY_THREAT_MAYBE_BLOCKED;
+    $words = 'This script contains malicious content and has been blocked by your antivirus software\.';
+    $refused = '\A\s*At line:1 char:1\R\+ (?:if\(\$ExecutionContext\.SessionState|\$entry=)[^\r\n]*\R\+ +~{10,}\s*';
+    if (preg_match("/$refused$words\s*\z/", $output) === 1) return WESTY_THREAT_BLOCKED;
+    if (preg_match("/$words/", $output) === 1 || preg_match('/^\+ (?:if\(\$ExecutionContext\.SessionState|\$entry=).*\R\+ +~{10,}/m', $output) === 1) return WESTY_THREAT_MAYBE_BLOCKED;
     return 'The check gave no answer that Milepost can read.';
 }
 
