@@ -571,6 +571,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'bitdefender_threat_viewed'  => 'Opened the details of a Bitdefender threat',
     'bitdefender_change_asked'   => 'Asked Bitdefender for a change',
     'bitdefender_change_result'  => 'Recorded what came of a change at Bitdefender',
+    'bitdefender_logs_asked'     => 'Asked for Bitdefender\'s logs from a computer',
     'bitdefender_auto_backfill'  => 'Queued Bitdefender backfill setup for a client',
     'bitdefender_auto_submit'    => 'Submitted automatic Bitdefender creation for a client',
     'bitdefender_auto_result'    => 'Recorded an automatic Bitdefender setup result for a client',
@@ -672,6 +673,7 @@ function mp_audit_action_label(string $code, string $detail = ''): string
  */
 const MP_AUDIT_SUBJECT_KEYS = [
     'bitdefender_threat_viewed' => 'client=', 'bitdefender_change_asked' => 'client=', 'bitdefender_change_result' => 'client=',
+    'bitdefender_logs_asked' => 'client=',
     'deploy_create' => 'client=', 'lan_cred_add' => 'client=', 'policy_group_add' => 'client=',
     'user_set_email' => 'user_id=', 'user_delete' => 'user_id=', 'user_restore' => 'user_id=',
     'customer_monitoring_save' => 'client#', 'network_map.edit' => 'client#',

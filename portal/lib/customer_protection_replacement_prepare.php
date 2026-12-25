@@ -53,6 +53,13 @@ function mp_cprp_storage_ready(PDO $pdo): bool
     return $ready = (bool)$found->fetchColumn();
 }
 
+/** Can Milepost uninstall Bitdefender from a computer whose included protection moves? Both switches, literally true. */
+function mp_cprp_uninstalls_here(): bool
+{
+    $raw = (array)cfg('security_gateway', []);
+    return ($raw['customer_uninstall_enabled'] ?? false) === true && ($raw['customer_uninstall_moves_enabled'] ?? false) === true;
+}
+
 /** NEW replacement preparation is admitted only with 'replacement_enabled' exactly true and benefit admission on. */
 function mp_cprp_replacement_enabled(?array $raw = null): bool
 {
@@ -519,7 +526,7 @@ function mp_cprp_handle_propose(PDO $pdo, array $ctx, array $agentRow, array $us
     } catch (Throwable) {
         return ['err', 'The replacement could not be recorded. Nothing was sent to either computer.', null];
     }
-    return ['ok', 'Recorded. Nothing was installed. Next: press Install replacement below. You have 15 minutes, counted from when you opened the page to record it.', (string)$new['intent_id']];
+    return ['ok', 'Recorded. Nothing was installed. Next: ' . (mp_cprp_uninstalls_here() ? 'uninstall Bitdefender from the old computer, then press' : 'press') . ' Install replacement below. You have 15 minutes, counted from when you opened the page to record it.', (string)$new['intent_id']];
 }
 
 /** The step named on a staff form for THIS (NEW) computer, or a refusal. */

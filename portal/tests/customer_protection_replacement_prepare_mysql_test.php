@@ -173,6 +173,7 @@ check($rootA['disposition']==='job_created' && $rootA['allocation_id']!==null,'t
 $agentB=$named('Computer B');
 [$level,$message,$intentB]=$propose($agentB,(string)$agentA['id']);
 $stepB=$latestStep($agentB);
+check(str_starts_with($message,'Recorded. Nothing was installed. Next: press Install replacement below. '),'what is next while the old computer was cleared by hand');
 check($level==='ok' && $intentB!==null && $jobs($agentB)===0 && $gw['calls']===[],'the proposal records the request only: no job and no Gateway call: '.$message);
 check($stepB['from_intent_id']===$rootA['intent_id'] && $stepB['root_intent_id']===$rootA['intent_id'] && $stepB['from_allocation_id']===$rootA['allocation_id']
     && $stepB['predecessor_step_id']===null && (int)$stepB['head_revision']===1 && $stepB['review_reference']===$intentRow((string)$intentB)['confirmation_receipt_ref']
@@ -430,7 +431,11 @@ check($level==='err' && $count('customer_protection_replacement_steps')===2,'a c
 $movable=array_column(mp_cprp_view($p,$agentC,$benefitCustomer,1,[$package])['candidates'],'agent_id');
 check(in_array((int)$agentB['id'],$movable,true) && !in_array((int)$agentA['id'],$movable,true),'and is not offered as an old computer any more');
 $agentD=$named('Computer D');
+$byHand=$GLOBALS['CONFIG']['security_gateway'];
+$GLOBALS['CONFIG']['security_gateway']=['customer_uninstall_enabled'=>true,'customer_uninstall_moves_enabled'=>true]+$byHand;
 [$level,$message]=$propose($agentD,(string)$agentB['id']);
+$GLOBALS['CONFIG']['security_gateway']=$byHand;
+check(str_starts_with($message,'Recorded. Nothing was installed. Next: uninstall Bitdefender from the old computer, then press Install replacement below. '),'and when Milepost can uninstall it');
 $stepD=$latestStep($agentD);
 check($level==='ok' && mp_cprp_state(mp_cprp_events($p,$stepC['step_id']))==='withdrawn' && mp_cprp_head($p,(string)$rootA['protection_resource_id'])['pending_step_id']===$stepD['step_id'],
     'a newer proposal withdraws the job-less pending step: '.$message);

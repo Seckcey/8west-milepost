@@ -699,7 +699,7 @@ function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
  * @return array{
  *   packages:list<array<string,mixed>>, eligibility:array{ok:bool,reason:string},
  *   deployment:?array<string,mixed>, history:list<array<string,mixed>>,
- *   catalogue_error:?string, may_request:bool, may_review_client:bool, protection:array
+ *   catalogue_error:?string, may_request:bool, is_admin:bool, may_review_client:bool, protection:array
  * }|null
  */
 function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $rawConfig = null,
@@ -865,6 +865,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         'missing_parts' => $missingParts,
         // Authorized admin or tech, gate on, eligible, with a currently offered package.
         'may_request' => $roleAllowed && $eligibility['ok'] && $offers['packages'] !== [],
+        'is_admin' => ($user['role'] ?? '') === 'admin',
         'may_review_client' => $roleAllowed && $customerConfig !== null && mp_security_gateway_tenant_allowed($slug, $customerConfig),
         // Founder ruling: ask when unsure. Only an authorized admin or tech may choose.
         'match_choices' => $choices,

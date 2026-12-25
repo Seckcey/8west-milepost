@@ -210,3 +210,6 @@
 #westy-threat form{margin-top:16px}
 #westy-threat form :is(p,label){margin:0;font-size:14px}
 .westy-report{margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+#bd-agent .bd-package>p:first-child,#bd-modules p.bd-help{margin-top:0}
+#bd-modules p.bd-help{margin-bottom:0}
+@media(max-width:600px){#bd-modules tr{grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:4px 12px}#bd-modules td:last-child{grid-column:1/-1}#bd-modules td:is([data-label="Module"],[data-label="State"])::before{content:none}}

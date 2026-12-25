@@ -312,6 +312,19 @@ foreach ([false, true] as $on) {
     bd_workspace_check(str_contains($html, 'Isolate a computer, stop a program') === !$on && str_contains($html, '<li>Stop a program or change an incident.') === $on
         && str_contains($html, 'Cut a computer off from the network and reconnect it.') === $on && str_contains($html, "an alert that Milepost's own Agent sets off.") === $on, 'cutting off and excluding ' . ($on ? 'are' : 'are not') . ' among them');
 }
+// The three things on a computer's own page, each with its own switch. Without a switch nothing is promised.
+$can = ['modules' => "Switch some of Bitdefender's modules on or off on a Windows computer.", 'logs' => "Collect Bitdefender's logs from a Windows computer.", 'uninstall' => 'Uninstall Bitdefender from a Windows computer.'];
+foreach ([[], ['modules'], ['logs'], ['uninstall'], ['modules', 'logs', 'uninstall']] as $parts) {
+    $html = $show($computers(['parts' => $parts]));
+    foreach ($can as $ability => $says) {
+        bd_workspace_check(str_contains($html, "<li>$says An admin does that.</li>") === in_array($ability, $parts, true), "$ability among what Milepost can, with " . (implode(', ', $parts) ?: 'nothing'));
+    }
+    $uninstall = in_array('uninstall', $parts, true);
+    $modules = in_array('modules', $parts, true);
+    bd_workspace_check(str_contains($html, '<li>Uninstall Bitdefender.</li>') === !$uninstall
+        && str_contains($html, '<li>Uninstall Bitdefender from a Windows server.</li>') === $uninstall
+        && str_contains($html, "<li>Switch Bitdefender's modules on a Windows server.</li>") === $modules, 'and what it can\'t, with ' . (implode(', ', $parts) ?: 'nothing'));
+}
 $html = $show($computers(['threats' => false, 'exclusions' => true]));
 bd_workspace_check(str_contains($html, 'Show the <a href="bitdefender_exclusions.php">excluded alerts</a>, and where each one is removed.') && !str_contains($html, "Milepost's own Agent sets off."), 'without threats nothing can be excluded, but what is there can be seen');
 bd_workspace_check($hasSection($html, 'computers', 21) && !str_contains($html, 'data-bd-panel-src') && !str_contains($html, 'bitdefender-panel.js'), 'the list alone has no review');

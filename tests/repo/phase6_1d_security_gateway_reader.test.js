@@ -184,6 +184,6 @@ test('guided security review keeps data limits visible while provider detail is 
   assert.ok(PAGE.indexOf('Endpoint currently reported infected:') < PAGE.indexOf('<summary>Technical details:'),
     'infection evidence must remain outside the closed technical fold');
   assert.match(PAGE, /#security-computer-detail/);
-  assert.match(PAGE, /Milepost cannot uninstall BEST, change policy, quarantine files, isolate devices, approve MDR responses, or alter licensing/);
+  assert.match(PAGE, /Through this connection Milepost cannot uninstall BEST, change policy, quarantine files, isolate devices, approve MDR responses, or alter licensing/);
   assert.match(PAGE, /not reported as successful until the gateway records a terminal provider result/);
 });
