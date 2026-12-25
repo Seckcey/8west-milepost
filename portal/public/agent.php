@@ -15,6 +15,7 @@ require_once __DIR__ . '/../lib/isolation.php';   // 6.1c: measured ISOLATED bad
 require_once __DIR__ . '/../lib/rustdesk.php';
 require_once __DIR__ . '/../lib/lan.php';
 require_once __DIR__ . '/../lib/bitdefender_deploy_panel.php';
+require_once __DIR__ . '/../lib/bitdefender_isolation.php';
 enforce_https();
 $user    = require_login();
 $isAdmin = ($user['role'] ?? '') === 'admin';   // raw command + saved scripts are admin-only; quick actions are governed
@@ -1317,6 +1318,13 @@ $render_bitdefender = function () use ($user, $csrf, $agent): void {
         $gateOpen = false;
     }
     echo $gateOpen ? bd_deploy_render_panel_placeholder($agent, $localFacts, $user) : bd_deploy_render_panel(null, $csrf, $agent, null, $user);
+    try {
+        $raw = cfg('security_gateway', []);
+        tenant_scope((int)$agent['tenant_id'], static function () use ($agent, $user, $raw): void {
+            if (!is_array($raw) || mp_bd_actions_config((string)bd_deploy_tenant_slug(db(), tenant_require()), $raw, 'isolation') === null) return;
+            mp_bd_isolation_card($agent, mp_bd_isolation_known(db(), (int)$agent['id']), ($user['role'] ?? '') === 'admin');
+        });
+    } catch (Throwable $e) { /* The rest of the page does not depend on it. */ }
 };
 
 $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {

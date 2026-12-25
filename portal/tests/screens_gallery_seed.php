@@ -471,11 +471,20 @@ if ($progressSet) {
     }
 }
 
-// Staff said which of Bitdefender's records are these two computers', so a threat on them has a computer to open.
+// Staff said which of Bitdefender's records are these computers', so a threat on them has a computer to open, and they can be
+// cut off the network. One of them is, and with another one Bitdefender is not done yet.
 if ($dataset === 'connected' && !$progressSet) {
-    foreach (['CRD-FRONT-01', 'CRD-OP2'] as $host) {
-        put($pdo, 'bitdefender_match_decisions', ['tenant_id' => 1, 'agent_id' => $agentIds[$host], 'client_id' => 10, 'company_ref' => 'cmp_' . substr(hash('sha256', 'gallery-company-10'), 0, 32),
-            'endpoint_ref' => 'ep_' . substr(hash('sha256', 'gallery-ep-' . $agentIds[$host]), 0, 32), 'decision' => 'same_computer', 'decided_by' => 2, 'decided_at' => at(86400)]);
+    $endpointOf = static fn(string $host): string => 'ep_' . substr(hash('sha256', 'gallery-ep-' . $agentIds[$host]), 0, 32);
+    foreach (['CRD-FRONT-01' => 10, 'CRD-OP2' => 10, 'CRD-BREAK' => 10, 'BAG-FS01' => 20, 'BAG-RECEPTION' => 20] as $host => $cid) {
+        put($pdo, 'bitdefender_match_decisions', ['tenant_id' => 1, 'agent_id' => $agentIds[$host], 'client_id' => $cid, 'company_ref' => 'cmp_' . substr(hash('sha256', "gallery-company-$cid"), 0, 32),
+            'endpoint_ref' => $endpointOf($host), 'decision' => 'same_computer', 'decided_by' => 2, 'decided_at' => at(86400)]);
+    }
+    foreach ([['CRD-BREAK', 10, 'Break room PC', 9000, true], ['BAG-RECEPTION', 20, 'Reception', 40, false]] as $n => [$host, $cid, $name, $ago, $done]) {
+        put($pdo, 'bitdefender_actions', ['tenant_id' => 1, 'client_id' => $cid, 'agent_id' => $agentIds[$host], 'customer_id' => uuid($cid), 'kind' => 'isolate', 'subject' => $name,
+            'target_ref' => $endpointOf($host), 'request_json' => ['computer_name' => $host], 'idempotency_key' => 'mpa_' . sprintf('%032x', $n + 1), 'action_ref' => 'cac_' . sprintf('%032x', $n + 1),
+            'open_key' => $done ? null : 'isolate:' . $endpointOf($host), 'state' => $done ? 'done' : 'running', 'result_json' => ['progress' => $done ? '' : 'queued', 'completed_at' => $done ? gmdate('Y-m-d\TH:i:s\Z', strtotime(at($ago - 60) . ' UTC')) : null],
+            'requested_by' => 1, 'requested_name' => 'Avery Quinn', 'created_at' => at($ago), 'checked_at' => at($done ? $ago - 60 : 5), 'settled_at' => $done ? at($ago - 60) : null,
+            'held_at' => $done ? at(300) : null, 'mailed_at' => $done ? at($ago - 120) : null]);
     }
 }
 
@@ -801,6 +810,7 @@ if ($dataset === 'connected') {
 }
 
 echo json_encode(['dataset' => $dataset, 'agents' => count($agentIds), 'alerts' => $alertId - 5000, 'jobs' => $jobId - 9000, 'failed_job' => $failedJob,
-    'agent' => ['bd_sophos' => 1002, 'bd_other_av' => 1003, 'bd_consumer' => 1004, 'bd_no_av' => 1005, 'bd_empty' => 1007, 'remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']],
+    'agent' => ['bd_sophos' => 1002, 'bd_other_av' => 1003, 'bd_consumer' => 1004, 'bd_no_av' => 1005, 'bd_empty' => 1007, 'remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01'],
+        'cut_off' => $agentIds['CRD-BREAK'], 'being_cut_off' => $agentIds['BAG-RECEPTION'], 'not_linked' => $agentIds['BAG-TAX-02']],
     'alert' => ['server_open' => $serverOpenAlert, 'server_reviewed' => $serverReviewedAlert, 'mac_open' => $macOpenAlert],
     'job' => ['mac_check' => $macCheck, 'mac_waiting' => $macWaiting]], JSON_UNESCAPED_SLASHES), "\n";

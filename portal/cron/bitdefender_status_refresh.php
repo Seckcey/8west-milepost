@@ -3,8 +3,8 @@
  * Keep the saved Bitdefender status current, so that a page never has to wait for Bitdefender. Every five
  * minutes it asks what is due, the longest overdue first and a few clients' incidents at a time, slowly enough
  * that people and installations keep most of the provider's request allowance. From what is saved then it opens
- * and closes the alerts for threats, when they are switched on. It only reads from Bitdefender: it starts, repeats and
- * changes no installation.
+ * and closes the alerts for threats, when they are switched on. It also asks what came of the changes people asked for,
+ * and tells the alert address. It only reads from Bitdefender: it starts, repeats and changes no installation.
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -18,6 +18,7 @@ require_once __DIR__ . '/../lib/bitdefender_deploy_store.php';
 require_once __DIR__ . '/../lib/bitdefender_saved_refresh.php';
 require_once __DIR__ . '/../lib/bitdefender_saved_software.php';
 require_once __DIR__ . '/../lib/bitdefender_threat_alerts.php';
+require_once __DIR__ . '/../lib/bitdefender_actions.php';
 
 // A minute is left before the next run begins.
 $deadline = hrtime(true) + 240 * 1_000_000_000;
@@ -42,6 +43,10 @@ try {
         return $slug !== null && mp_security_gateway_tenant_allowed($slug, $config) ? $slug : null;
     };
     $run = mp_run_active_tenants($pdo, static function () use ($pdo, $raw, $slug, $deadline, &$total, &$answered): void {
+        // First, and with a limit of its own: someone may be waiting to hear that a computer is cut off.
+        foreach (mp_bd_actions_pass($pdo, (string)$slug(tenant_require()), $raw, min($deadline, hrtime(true) + 100 * 1_000_000_000)) as $key => $value) {
+            if ($value > 0) $total["changes_$key"] = ($total["changes_$key"] ?? 0) + $value;
+        }
         $total['software'] += mp_bd_software_refresh($pdo, 500);
         foreach (mp_bd_saved_pass($pdo, (string)$slug(tenant_require()), $raw, $deadline,
             incidentClients: MP_BD_SAVED_INCIDENT_CLIENTS - $total['incidents']) as $key => $value) $total[$key] += $value;

@@ -6,6 +6,7 @@ try { require_once __DIR__ . '/../lib/tenancy.php'; } catch (RuntimeException $e
     if ($e->getMessage() !== 'configuration unavailable') throw $e;
 }
 require_once __DIR__ . '/../lib/bitdefender_threats.php';
+require_once __DIR__ . '/../lib/bitdefender_threat_actions.php';
 require_once __DIR__ . '/bitdefender_incident_fixture.php';
 $passed = 0;
 function tv_check(bool $ok, string $what): void
@@ -162,4 +163,20 @@ tv_check(!str_contains($page(['details' => ['cut' => [], 'nodes' => [], 'links' 
 $deep = $page(['details' => ['nodes' => array_map('bd_test_incident_node', range(1, 200)), 'links' => array_map(static fn(int $n): array => $link($n, $n + 1), range(1, 199))] + $details]);
 tv_check(substr_count($deep, 'class="bd-node ') === 200 && !str_contains($deep, 'bd-depth-7'), '200 entries, none pushed off the page');
 tv_check(preg_match('/customer/i', $html) === 0, 'staff pages say client');
+/* ── What an administrator can do from it ── */
+$own = ['nodes' => [bd_test_incident_node(1, ['parent' => MP_BD_AGENT_PATH])], 'links' => [], 'detections' => [['name' => 'Sample.Script', 'by' => '', 'at' => null, 'nodes' => ['n1']]]] + $details;
+$can = static fn(array $set = []): array => $set + ['admin' => true, 'isolation' => true, 'exclusions' => true, 'known' => ['row' => null, 'cut' => null]];
+tv_check(str_contains($page(), 'isolate a computer or stop a program, open it there') && !str_contains($page(), 'bitdefender_isolate.php'), 'nothing while it is switched off');
+$html = $page(['details' => $own, 'actions' => $can()]);
+tv_check(str_contains($html, 'To change its status or stop a program, open it there.') && str_contains($html, 'href="bitdefender_isolate.php?id=5"')
+    && str_contains($html, 'href="bitdefender_exclude.php?client_id=21&amp;incident=' . $incident['incident_ref'] . '"'), 'cut off, and exclude');
+tv_check(preg_match('/<[^>]*\s[a-z-]+=(?!")/', preg_replace('/&[a-z#0-9]+;/', '', $html)) === 0, 'every attribute still has its quotes');
+$html = $page(['details' => $details, 'actions' => $can()]);
+tv_check(!str_contains($html, 'bitdefender_exclude.php') && str_contains($html, 'own Agent did not set off an alert here'), 'an alert of another program can not be excluded');
+$html = $page(['details' => $own, 'actions' => $can(['admin' => false])]);
+tv_check(!str_contains($html, 'bitdefender_exclude.php') && !str_contains($html, 'Cut off from the network…') && str_contains($html, 'Check whether it is cut off'), 'a technician can only look');
+tv_check(!str_contains($page(['actions' => $can()]), 'bitdefender_exclude.php'), 'nor anybody before Bitdefender answered');
+tv_check(str_contains($page(['agent' => null, 'actions' => $can()]), "Milepost doesn't know which of your computers this is.")
+    && str_contains($page(['agent' => null, 'incident' => bd_test_extended(125, []), 'actions' => $can()]), 'This threat is on several computers.')
+    && str_contains($page(['agent' => null, 'incident' => bd_test_extended(125, ['computer_count' => 1]), 'actions' => $can()]), 'GravityZone names the computer of this threat.'), 'why it can not be cut off from here');
 echo "ok - $passed threat view checks passed\n";

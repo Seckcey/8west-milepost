@@ -11,6 +11,12 @@ require_once __DIR__ . '/bitdefender_workspace.php';
 require_once __DIR__ . '/bitdefender_progress.php';
 require_once __DIR__ . '/capabilities.php';
 
+/** The other antivirus on this computer. Windows turns Microsoft Defender off by itself, so no package decides about it. */
+function bd_install_other_av(array $context): array
+{
+    return array_values(array_diff($context['protection']['other_av'] ?? [], ['Microsoft Defender']));
+}
+
 /** In the order of the list: what needs someone comes first. */
 const MP_BD_COMPUTER_STATUSES = [
     'unprotected' => MP_BD_COMPUTER_STATES['unprotected'], 'look' => MP_BD_COMPUTER_STATES['look'], 'installing' => 'Installing',
