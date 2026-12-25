@@ -77,7 +77,26 @@ $list([1 => 60]);
 $same(null, $record()['ref'], 'the same name alone is not enough');
 $has($record()['why'], ['does not know which record'], [], 'and the page says why');
 $link(1);
-$same(['linked' => [$ep(1)], 'ref' => $ep(1), 'why' => ''], array_diff_key($record(), ['seen' => 0]), 'linked');
+$same(['linked' => [$ep(1)], 'ref' => $ep(1), 'why' => ''], array_diff_key($record(), ['current' => 0, 'records' => 0, 'named' => 0]), 'linked');
+// Was there any contact since a moment: what the page of an uninstall asks.
+$now = time();
+$put = static function (array $records) use ($pdo, $raw, $cmp): void {
+    mp_bd_saved_finish($pdo, mp_bd_saved_begin($pdo, mp_bd_saved_source('8west', $raw), 1, 'computers'), ['state' => 'ok', 'company_ref' => $cmp, 'data' => $records]);
+};
+$at = static fn(int $ago): string => gmdate('Y-m-d\TH:i:s\Z', $now - $ago);
+$put([['endpoint_ref' => $ep(1), 'name' => 'PC-10', 'online_state' => 'online', 'observed_at' => $at(10), 'last_seen_at' => null],
+    ['endpoint_ref' => $ep(3), 'name' => 'Front desk', 'fqdn' => 'pc-10.example.test', 'online_state' => 'online', 'observed_at' => $at(10), 'last_seen_at' => $at(9000)],
+    ['endpoint_ref' => $ep(4), 'name' => 'pc-10', 'online_state' => 'offline', 'observed_at' => $at(10), 'last_seen_at' => $at(500)],
+    ['endpoint_ref' => $ep(5), 'name' => 'PC-100', 'fqdn' => 'pc-100.example.test', 'online_state' => 'online', 'observed_at' => $at(10), 'last_seen_at' => $at(10)]]);
+['records' => $mine, 'named' => $named, 'current' => $current] = $record();
+$same([true, [['ref' => $ep(1), 'seen' => 0, 'online' => $now - 10]], [['ref' => $ep(3), 'seen' => $now - 9000, 'online' => $now - 10], ['ref' => $ep(4), 'seen' => $now - 500, 'online' => 0]]],
+    [$current, $mine, $named], 'its own record, and those with its name, also by DNS');
+$same([true, false, true], [mp_bd_isolation_back($mine, $ep(2), $now - 60), mp_bd_isolation_back($mine, $ep(1), $now - 60), mp_bd_isolation_back($mine, $ep(1), $now - 3700)],
+    'online now is contact; for the record that was uninstalled only after an hour');
+$same([true, false, false], [mp_bd_isolation_back([$named[1]], $ep(1), $now - 600), mp_bd_isolation_back([$named[1]], $ep(1), $now - 400), mp_bd_isolation_back([], $ep(1), 0)], 'one that is off counts by when it was seen');
+$pdo->exec("UPDATE bitdefender_saved_status SET failed_at=UTC_TIMESTAMP() WHERE kind='computers'");
+$same([false, [$ep(1)]], [$record()['current'], $record()['linked']], 'after a look that failed the list is not current');
+$list([1 => 60]);
 $link(2);
 $list([1 => 9000, 2 => 60]);
 $same($ep(2), $record()['ref'], 'of two records the one last seen');

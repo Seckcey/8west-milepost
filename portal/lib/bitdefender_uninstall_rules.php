@@ -15,18 +15,21 @@ require_once __DIR__ . '/customer_benefit_protection.php';
 /**
  * 'place' and 'replacement' are filled in only once every rule before the included place is met. A replacement named here has the
  * state 'proposed', 'prepared' or 'failed', 'job_created' while its installation holds the place, or 'protected' when it got
- * Bitdefender in another way meanwhile.
+ * Bitdefender in another way meanwhile, or is getting it. 'doubts' are for a person to look at before an uninstall that is allowed:
+ * mp_bd_uninstall_doubts().
  *
  * @param array<string,mixed> $agent the computer; its id counts, everything else is read again
  * @param array<string,mixed> $raw   the security_gateway configuration
  * @param ?string             $ref   its record at Bitdefender now, besides those Milepost has written down for it
- * @return array{ok:bool,reason:string,place:bool,replacement:?array{agent_id:int,name:string,state:string}}
+ * @return array{ok:bool,reason:string,place:bool,replacement:?array{agent_id:int,name:string,state:string},doubts:list<array{name:string,paid:bool}>}
  */
 function mp_bd_uninstall_check(PDO $pdo, array $agent, array $raw, ?string $ref = null): array
 {
-    $answer = static fn(string $reason, bool $place = false, ?array $replacement = null): array =>
-        ['ok' => $reason === 'ok', 'reason' => $reason, 'place' => $place, 'replacement' => $replacement];
     $id = (int)($agent['id'] ?? 0);
+    $earlier = [];
+    $answer = static function (string $reason, bool $place = false, ?array $replacement = null) use ($pdo, $id, &$earlier): array {
+        return ['ok' => $reason === 'ok', 'reason' => $reason, 'place' => $place, 'replacement' => $replacement, 'doubts' => $reason === 'ok' ? mp_bd_uninstall_doubts($pdo, [$id, ...$earlier]) : []];
+    };
     $read = $pdo->prepare('SELECT os_name FROM agents WHERE id = :agent AND tenant_id = :tenant AND is_archived = 0');
     $read->execute(['agent' => $id, 'tenant' => tenant_require()]);
     $computer = $read->fetch(PDO::FETCH_ASSOC);
@@ -61,6 +64,47 @@ function mp_bd_uninstall_check(PDO $pdo, array $agent, array $raw, ?string $ref 
     }, true, $replacement);
 }
 
+/** Is this table there? Static metadata read: some came with a migration of their own. */
+function mp_bd_uninstall_table(PDO $pdo, string $table): bool
+{
+    $st = $pdo->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?');
+    $st->execute([$table]);
+    return $st->fetchColumn() !== false;
+}
+
+/**
+ * The records at Bitdefender that are known to be, or to have been, these computers: by an installation, or because staff said so.
+ *
+ * @param non-empty-list<int> $agents
+ * @return list<string>
+ */
+function mp_bd_uninstall_records(PDO $pdo, array $agents): array
+{
+    $in = implode(',', array_fill(0, count($agents), '?'));
+    $with = [tenant_require(), ...$agents];
+    return array_merge(
+        tenant_query($pdo, "SELECT endpoint_ref FROM bitdefender_deployments WHERE tenant_id = ? AND endpoint_ref IS NOT NULL AND agent_id IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN),
+        mp_bd_uninstall_table($pdo, 'customer_security_installations') ? tenant_query($pdo, "SELECT endpoint_ref FROM customer_security_installations WHERE tenant_id = ? AND endpoint_ref IS NOT NULL AND agent_id IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN) : [],
+        mp_bd_uninstall_table($pdo, 'bitdefender_match_decisions') ? tenant_query($pdo, "SELECT endpoint_ref FROM bitdefender_match_decisions WHERE tenant_id = ? AND decision = 'same_computer' AND agent_id IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN) : []);
+}
+
+/**
+ * The other way round: the computers that are known to be, or to have been, one of these records.
+ *
+ * @param list<string> $refs
+ * @return list<int>
+ */
+function mp_bd_uninstall_computers(PDO $pdo, array $refs): array
+{
+    if ($refs === []) return [];
+    $in = implode(',', array_fill(0, count($refs), '?'));
+    $with = [tenant_require(), ...$refs];
+    return array_map('intval', array_merge(
+        tenant_query($pdo, "SELECT agent_id FROM bitdefender_deployments WHERE tenant_id = ? AND endpoint_ref IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN),
+        mp_bd_uninstall_table($pdo, 'customer_security_installations') ? tenant_query($pdo, "SELECT agent_id FROM customer_security_installations WHERE tenant_id = ? AND endpoint_ref IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN) : [],
+        mp_bd_uninstall_table($pdo, 'bitdefender_match_decisions') ? tenant_query($pdo, "SELECT agent_id FROM bitdefender_match_decisions WHERE tenant_id = ? AND decision = 'same_computer' AND endpoint_ref IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN) : []));
+}
+
 /**
  * Other enrollments in Milepost, archived ones too, that had a record at Bitdefender which this computer has or had: one that
  * enrolled again keeps its record, and what was paid for or included stays with the earlier entry. A new installation makes another
@@ -70,34 +114,39 @@ function mp_bd_uninstall_check(PDO $pdo, array $agent, array $raw, ?string $ref 
  */
 function mp_bd_uninstall_earlier(PDO $pdo, int $agentId, ?string $ref): array
 {
-    $exists = static fn(string $table): bool => $pdo->query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='$table'")->fetchColumn() !== false;
-    [$orders, $answers] = [$exists('customer_security_installations'), $exists('bitdefender_match_decisions')];
-    $recordsOf = static function (array $agents) use ($pdo, $orders, $answers): array {
-        $in = implode(',', array_fill(0, count($agents), '?'));
-        $with = [tenant_require(), ...$agents];
-        return array_merge(
-            tenant_query($pdo, "SELECT endpoint_ref FROM bitdefender_deployments WHERE tenant_id = ? AND endpoint_ref IS NOT NULL AND agent_id IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN),
-            $orders ? tenant_query($pdo, "SELECT endpoint_ref FROM customer_security_installations WHERE tenant_id = ? AND endpoint_ref IS NOT NULL AND agent_id IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN) : [],
-            // What staff called an old record of a computer was one of it too.
-            $answers ? tenant_query($pdo, "SELECT endpoint_ref FROM bitdefender_match_decisions WHERE tenant_id = ? AND agent_id IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN) : []);
-    };
-    $computersWith = static function (array $refs) use ($pdo, $orders, $answers): array {
-        if ($refs === []) return [];
-        $in = implode(',', array_fill(0, count($refs), '?'));
-        $with = [tenant_require(), ...$refs];
-        return array_map('intval', array_merge(
-            tenant_query($pdo, "SELECT agent_id FROM bitdefender_deployments WHERE tenant_id = ? AND endpoint_ref IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN),
-            $orders ? tenant_query($pdo, "SELECT agent_id FROM customer_security_installations WHERE tenant_id = ? AND endpoint_ref IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN) : [],
-            // But a record that staff called old does not make another computer this one.
-            $answers ? tenant_query($pdo, "SELECT agent_id FROM bitdefender_match_decisions WHERE tenant_id = ? AND decision = 'same_computer' AND endpoint_ref IN ($in)", $with)->fetchAll(PDO::FETCH_COLUMN) : []));
-    };
     [$agents, $refs] = [[$agentId], $ref === null ? [] : [$ref]];
     do {
         $before = count($agents);
-        $refs = array_values(array_unique([...$refs, ...$recordsOf($agents)]));
-        $agents = array_values(array_unique([...$agents, ...$computersWith($refs)]));
+        $refs = array_values(array_unique([...$refs, ...mp_bd_uninstall_records($pdo, $agents)]));
+        $agents = array_values(array_unique([...$agents, ...mp_bd_uninstall_computers($pdo, $refs)]));
     } while (count($agents) > $before);
     return array_values(array_diff($agents, [$agentId]));
+}
+
+/**
+ * Computers with a paid order or an included place whose record staff called an old one of this computer. That can be an earlier
+ * enrollment of it, or another computer that only had the same name. Milepost can't tell, so it is no refusal: a person has to know.
+ *
+ * @param list<int> $agents this computer and its other enrollments
+ * @return list<array{name:string,paid:bool}>
+ */
+function mp_bd_uninstall_doubts(PDO $pdo, array $agents): array
+{
+    if (!mp_bd_uninstall_table($pdo, 'bitdefender_match_decisions')) return [];
+    // An answer that was given while the computer was another client's says nothing here.
+    $refs = tenant_query($pdo, "SELECT m.endpoint_ref FROM bitdefender_match_decisions m JOIN agents a ON a.id = m.agent_id AND a.tenant_id = m.tenant_id AND a.client_id = m.client_id
+        WHERE m.tenant_id = ? AND m.decision = 'old_record' AND m.agent_id IN (" . implode(',', array_fill(0, count($agents), '?')) . ')', [tenant_require(), ...$agents])->fetchAll(PDO::FETCH_COLUMN);
+    $doubts = [];
+    foreach (array_diff(array_unique(mp_bd_uninstall_computers($pdo, $refs)), $agents) as $other) {
+        $paid = mp_bd_uninstall_paid($pdo, $other);
+        $places = mp_bd_uninstall_places($pdo, $other);
+        if (!$paid && $places['held'] === null && !$places['unclear'] && !$places['target']) continue;
+        $read = $pdo->prepare('SELECT hostname, display_name FROM agents WHERE id = ? AND tenant_id = ?');
+        $read->execute([$other, tenant_require()]);
+        $row = $read->fetch(PDO::FETCH_ASSOC) ?: [];
+        $doubts[] = ['name' => (string)(($row['display_name'] ?? '') ?: ($row['hostname'] ?? '')), 'paid' => $paid];
+    }
+    return $doubts;
 }
 
 /** Is an installer on its way to this computer, or could one still be running there? */
@@ -205,18 +254,23 @@ function mp_bd_uninstall_replacement(PDO $pdo, array $held): ?array
     // An installation under way holds the place, whatever became of its computer's name.
     if (!$underway && (!is_array($new) || !mp_cprp_replacement_enabled()
         || mp_cprp_last_recorded($pdo, (int)$step['new_agent_id']) !== $step['step_id'])) return null;
-    // Someone installed Bitdefender there without the replacement. The place can't move to a computer that has it already.
-    if (!$underway && mp_bd_uninstall_protected_since($pdo, (int)$step['new_agent_id'], (string)$step['created_at'])) $state = 'protected';
+    // Someone installed Bitdefender there without the replacement, or is doing so. The place can't move to a computer that has it already.
+    if (!$underway && mp_bd_uninstall_elsewhere($pdo, $step)) $state = 'protected';
     return ['agent_id' => (int)$step['new_agent_id'], 'name' => is_array($new) ? (string)($new['display_name'] ?: $new['hostname']) : '',
         'state' => $state === 'job_created' && !$underway ? 'failed' : $state];
 }
 
-/** This computer has a paid order, or Bitdefender was installed on it after that moment, from here or by hand with staff saying which record it is. */
-function mp_bd_uninstall_protected_since(PDO $pdo, int $agentId, string $at): bool
+/** Did the new computer of a replacement get a paid order, or Bitdefender without the replacement since that was recorded: installed from here or on its way, or by hand with staff saying which record it is? */
+function mp_bd_uninstall_elsewhere(PDO $pdo, array $step): bool
 {
+    [$agentId, $at] = [(int)$step['new_agent_id'], (string)$step['created_at']];
+    // The replacement's own installation is not another one. One that failed may be tried again.
+    $own = (int)(mp_cprp_event(mp_cprp_events($pdo, (string)$step['step_id']), 'job_created')['deployment_id'] ?? 0);
+    $latest = bd_deploy_latest_for_agent($pdo, $agentId);
+    if (bd_paid_installation_open($pdo, $agentId) || ($latest !== null && (int)$latest['id'] !== $own && mp_bd_uninstall_installing($pdo, $agentId))) return true;
     if (mp_bd_uninstall_paid($pdo, $agentId)) return true;
     if (tenant_query($pdo, "SELECT 1 FROM bitdefender_deployments WHERE tenant_id = ? AND agent_id = ? AND state = 'succeeded' AND created_at > ? LIMIT 1", [tenant_require(), $agentId, $at])->fetchColumn() !== false) return true;
-    return $pdo->query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='bitdefender_match_decisions'")->fetchColumn() !== false
+    return mp_bd_uninstall_table($pdo, 'bitdefender_match_decisions')
         && tenant_query($pdo, "SELECT 1 FROM bitdefender_match_decisions WHERE tenant_id = ? AND agent_id = ? AND decision = 'same_computer' AND decided_at > ? LIMIT 1", [tenant_require(), $agentId, $at])->fetchColumn() !== false;
 }
 
@@ -239,7 +293,7 @@ function mp_bd_uninstall_reason_text(string $reason, ?string $replacementName = 
         'place_unclear' => "Milepost can't tell for certain whether this computer has the client's included protection. If someone asked for it in the last 15 minutes, wait and open this page again. Otherwise ask 8 West to check it before you remove anything.",
         'place_by_hand' => "This computer has the client's included protection. Remove Bitdefender on the computer itself. The protection can move to another computer only while Bitdefender still has its record of this one, and an uninstall from here could delete that record. The installation page of the new computer shows the next steps.",
         'replacement_first' => "This computer has the client's included protection, and it can't get it back after an uninstall. First record which computer takes its place: open the installation page of the new computer and press Record replacement. Then open this page again. If you can't record it there, ask 8 West.",
-        'replacement_protected' => "This computer has the client's included protection. " . ($other ?? 'The computer') . ' was recorded to take its place, but has Bitdefender or a paid order by now, so the protection can\'t move there. Record another computer: open the installation page of that one and press Record replacement. Then open this page again.',
+        'replacement_protected' => "This computer has the client's included protection. " . ($other ?? 'The computer') . ' was recorded to take its place, but has Bitdefender, another installation of it or a paid order by now, so the protection can\'t move there. Record another computer: open the installation page of that one and press Record replacement. Then open this page again.',
         'ok' => $other === null ? 'Milepost can uninstall Bitdefender from this computer.'
             : "Milepost can uninstall Bitdefender from this computer, because $other is recorded to take its place. The included protection moves only when you press Finish replacement there.",
         default => "Milepost can't uninstall Bitdefender from this computer now. Open this page again later. If it still says this, ask 8 West.",

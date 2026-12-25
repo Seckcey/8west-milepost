@@ -44,7 +44,8 @@ function mp_bd_isolation_both(array $agent, string $name): string
  * answer from staff, never by name alone. That only finds the record: the page then shows what Bitdefender says about it now,
  * and the Gateway refuses when it is not this client's or has another name than the person saw.
  *
- * @return array{ref:?string,why:string,linked:?list<string>,seen?:int} linked: every record that is this computer by now, null when Milepost has no list to tell from; seen: when Bitdefender last saw the current one
+ * @return array{ref:?string,why:string,linked:?list<string>,current?:bool,records?:list<array>,named?:list<array>} linked: every record that is this computer by now, null when Milepost has no list to tell from;
+ *   current: the list is not late, and the last look did not fail; records: those of linked, and named: those with this computer's name that nobody has linked to one, each for mp_bd_isolation_back()
  */
 function mp_bd_isolation_record(PDO $pdo, string $slug, array $raw, array $agent): array
 {
@@ -58,14 +59,25 @@ function mp_bd_isolation_record(PDO $pdo, string $slug, array $raw, array $agent
     if (!mp_bd_saved_usable($saved) || $saved['payload'] === null) {
         return ['ref' => null, 'why' => "Milepost has no current list of this client's computers at Bitdefender. It asks every few minutes. Until then, use GravityZone.", 'linked' => null];
     }
-    $mine = array_keys(array_filter(mp_bd_threat_computers($pdo, $answers, $client)[$client] ?? [], static fn(array $computer): bool => (int)$computer['id'] === (int)$agent['id']));
+    $owners = mp_bd_threat_computers($pdo, $answers, $client)[$client] ?? [];
+    $mine = array_keys(array_filter($owners, static fn(array $computer): bool => (int)$computer['id'] === (int)$agent['id']));
     // After a new installation Bitdefender keeps the earlier record. The one that was seen last is the computer.
     $seen = [];
     foreach ($saved['payload'] as $record) if (in_array($record['endpoint_ref'], $mine, true)) $seen[$record['endpoint_ref']] = (int)strtotime((string)($record['last_seen_at'] ?? ''));
     arsort($seen);
     $times = array_values($seen);
     $linked = array_map('strval', array_keys($seen));
-    return ['linked' => $linked, 'seen' => $times[0] ?? 0] + match (true) {
+    $contact = ['records' => [], 'named' => []];
+    $host = strtolower(trim((string)$agent['hostname']));
+    foreach ($saved['payload'] as $record) {
+        $ref = (string)$record['endpoint_ref'];
+        // The same two names a new installation is looked for by.
+        $same = $host !== '' && in_array($host, [strtolower(trim((string)$record['name'])), explode('.', strtolower(trim((string)($record['fqdn'] ?? ''))))[0]], true);
+        $list = in_array($ref, $linked, true) ? 'records' : ($same && !isset($owners[$ref]) ? 'named' : null);
+        if ($list !== null) $contact[$list][] = ['ref' => $ref, 'seen' => (int)strtotime((string)($record['last_seen_at'] ?? '')),
+            'online' => ($record['online_state'] ?? null) === 'online' ? (int)strtotime((string)mp_security_gateway_endpoint_contact($record)) : 0];
+    }
+    return ['linked' => $linked, 'current' => mp_bd_saved_since($saved) === null] + $contact + match (true) {
         $seen === [] => ['ref' => null, 'why' => 'Milepost does not know which record at Bitdefender is this computer. Link it on its page first, or use GravityZone.'],
         count($seen) > 1 && $times[0] === $times[1] => ['ref' => null, 'why' => 'Bitdefender has more than one record of this computer, and Milepost can not tell which one is current. Use GravityZone.'],
         default => ['ref' => (string)array_key_first($seen), 'why' => ''],
@@ -86,17 +98,16 @@ function mp_bd_isolation_ref(PDO $pdo, int $agentId): ?string
     return mp_bd_isolation_now($pdo, $agentId)['ref'] ?? null;
 }
 
-/** When Bitdefender last saw a record with this computer's name that nobody has linked to a computer yet, or 0. */
-function mp_bd_isolation_named_seen(PDO $pdo, string $slug, array $raw, array $agent): int
+/**
+ * Has Bitdefender heard from one of these records after $since, when our Agent or Bitdefender said that the program was gone from
+ * the computer with the record $target? Bitdefender can go on calling that one online for a while, so for it that alone counts only an hour later.
+ *
+ * @param list<array{ref:string,seen:int,online:int}> $records
+ */
+function mp_bd_isolation_back(array $records, string $target, int $since): bool
 {
-    $client = (int)$agent['client_id'];
-    $answers = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), [$client], ['computers']);
-    $saved = $answers[$client]['computers'] ?? null;
-    if (!mp_bd_saved_usable($saved) || $saved['payload'] === null) return 0;
-    $linked = mp_bd_threat_computers($pdo, $answers, $client)[$client] ?? [];
-    $seen = [0];
-    foreach ($saved['payload'] as $record) if (!isset($linked[$record['endpoint_ref']]) && strcasecmp((string)$record['name'], (string)$agent['hostname']) === 0) $seen[] = (int)strtotime((string)($record['last_seen_at'] ?? ''));
-    return max($seen);
+    foreach ($records as $record) if ($record['seen'] > $since || $record['online'] > $since + ($record['ref'] === $target ? 3600 : 0)) return true;
+    return false;
 }
 
 /**

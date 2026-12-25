@@ -125,10 +125,9 @@ if ($live) {
     }
     bd_session_reopen(db(), $user, ['admin']);
 }
-if (mp_bd_agent_uninstall_sent($known['uninstall'])) $record['named'] = mp_bd_isolation_named_seen(db(), $slug, $raw, $agent);
 $model = ['agent' => $agent, 'parts' => $parts, 'record' => $record, 'known' => $known, 'live' => $control, 'refusal' => $refusal, 'plan' => $plan,
-    // Also without Bitdefender's answer once it is uninstalled: what comes next depends on it.
-    'check' => in_array('uninstall', $parts, true) && ($live || mp_bd_agent_gone($known))
+    // Also without Bitdefender's answer once the uninstall was sent: what comes next depends on it.
+    'check' => in_array('uninstall', $parts, true) && ($live || mp_bd_agent_uninstall_sent($known['uninstall']))
         ? mp_bd_uninstall_check(db(), $agent, $raw, $record['ref'] ?? $known['uninstall']['target_ref'] ?? null) : null,
     'logs_refusal' => $live && in_array('logs', $parts, true) ? mp_bd_agent_work_refusal(mp_bd_agent_work_agent(db(), $agentId, false), 'logs') : '',
     'asking' => !$live && ($record['ref'] !== null || mp_bd_agent_again($known, $userId) !== null), 'user' => $userId, 'csrf' => $csrf, 'now' => time()];

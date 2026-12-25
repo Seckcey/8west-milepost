@@ -234,7 +234,7 @@ function mp_bd_agent_work_script(PDO $pdo, array $row, bool $online, int $now): 
         if (!$online) return [mp_bd_agent_work_wait($now, 'offline', 60), null];
         return [['job_id' => mp_bd_agent_work_queue($pdo, $row, $script, $now)] + mp_bd_agent_work_wait($now, '', 10), null];
     }
-    $st = $pdo->prepare('SELECT j.created_by, j.job_type, j.payload, j.status, j.picked_at, j.exit_code, j.output FROM jobs j JOIN agents a ON a.id = j.agent_id
+    $st = $pdo->prepare('SELECT j.created_by, j.job_type, j.payload, j.status, j.picked_at, j.finished_at, j.exit_code, j.output FROM jobs j JOIN agents a ON a.id = j.agent_id
         WHERE a.tenant_id = ? AND j.agent_id = ? AND j.id = ?');
     $st->execute([tenant_require(), $row['agent_id'], $row['job_id']]);
     $job = $st->fetch(PDO::FETCH_ASSOC);
@@ -243,7 +243,7 @@ function mp_bd_agent_work_script(PDO $pdo, array $row, bool $online, int $now): 
         || !hash_equals(hash('sha256', $script), hash('sha256', $job['payload']))) return [null, ['ok' => false, 'reason' => 'no_answer']];
     return match ($job['status']) {
         'queued', 'running' => [mp_bd_agent_work_wait($now, $online ? '' : 'offline', 10), null],
-        'done', 'error' => [null, mp_bd_agent_script_result($name, $job['exit_code'] === null ? null : (int)$job['exit_code'], $job['output'])],
+        'done', 'error' => [null, mp_bd_agent_script_result($name, $job['exit_code'] === null ? null : (int)$job['exit_code'], $job['output']) + ['finished_at' => $job['finished_at']]],
         // Never picked up, so nothing ran and it does not count as an attempt.
         default => $job['picked_at'] === null ? [['job_id' => null] + mp_bd_agent_work_wait($now, $online ? 'busy' : 'offline', 300), null]
             : [null, ['ok' => false, 'reason' => 'no_answer']],
@@ -338,7 +338,8 @@ function mp_bd_agent_work_decide(PDO $pdo, array $row, int $now, ?array $answer,
     [$changes, $result] = mp_bd_agent_work_script($pdo, $row, $online, $now);
     if ($changes !== null) return $changes;
     if ($removal) {
-        if ($result['ok'] && !$result['installed']) return mp_bd_agent_work_end($now, 'removed');
+        // When the computer said so, and not when Milepost got round to reading it: Bitdefender may have been installed again in between.
+        if ($result['ok'] && !$result['installed']) return ['ended_at' => min(mp_bd_agent_work_time($now), $result['finished_at'] ?? '9')] + mp_bd_agent_work_end($now, 'removed');
         return ['job_id' => null] + mp_bd_agent_work_wait($now, $result['ok'] ? 'still_installed' : $result['reason'], mp_bd_agent_work_check_pause($row, $now));
     }
     if (!$result['ok']) {

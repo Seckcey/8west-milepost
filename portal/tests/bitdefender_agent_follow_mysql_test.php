@@ -210,6 +210,14 @@ $answer('{"v":1,"ok":true,"installed":false}', 'removal');
 $pass();
 $same([['removed', '', true], 'running'], [$is('removal'), $one('SELECT state FROM bitdefender_actions')], 'gone, whatever Bitdefender says');
 $same([0, 1, 1], [$pass()['begun'], $count('bitdefender_agent_work'), $sent()], 'it is checked once, and the uninstall was sent once');
+// The background job stood still. What counts is when the computer answered.
+$clear();
+$uninstalled();
+$pass();
+$answer('{"v":1,"ok":true,"installed":false}', 'removal');
+$pdo->exec("UPDATE jobs SET finished_at='2026-12-20 09:00:00'");
+$pass();
+$same(['removed', '2026-12-20 09:00:00'], [$work('removal')['step'], $work('removal')['ended_at']], 'gone at the time the computer said so');
 
 foreach (['refused', 'failed'] as $state) {
     $clear();
@@ -243,6 +251,17 @@ $pdo->exec("UPDATE bitdefender_actions SET state='failed', settled_at=UTC_TIMEST
 $same([0, 0], [mp_bd_uninstall_follow($pdo)['begun'], $count('bitdefender_agent_work')], 'an uninstall that failed is not followed');
 $pdo->exec("UPDATE bitdefender_actions SET state='done', created_at=UTC_TIMESTAMP() - INTERVAL 31 DAY");
 $same([0, 0], [mp_bd_uninstall_follow($pdo)['begun'], $count('bitdefender_agent_work')], 'nor an old one');
+
+// The computer goes to another client between the look at the list and the moment the check begins.
+$clear();
+$uninstalled(13, 3);
+$uninstalled(10, 1);
+$pdo->exec("UPDATE bitdefender_actions SET state='running'");
+$pdo->exec('CREATE TRIGGER moves AFTER INSERT ON bitdefender_agent_work FOR EACH ROW UPDATE agents SET client_id=9 WHERE id=13');
+$same([1, 1], [($run = mp_bd_uninstall_follow($pdo))['begun'], $run['refused']], 'one begins, and then the other computer is not that client\'s any more');
+$pdo->exec('DROP TRIGGER moves');
+$pdo->exec('UPDATE agents SET client_id=1 WHERE id=13');
+$same(['not_confirmed', 'computer_moved', '1'], array_values(li_test_row($pdo, 'SELECT step, reason, CONCAT(client_id) FROM bitdefender_agent_work WHERE agent_id=13', [])), 'no check for the new client');
 
 /* ── One bad row, and an earlier check that is still open ── */
 $clear();

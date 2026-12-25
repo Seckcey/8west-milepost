@@ -60,7 +60,8 @@ test('saved status is only for showing: installation, claim, link and recovery c
   assert.doesNotMatch(post, saved, 'nothing submitted is decided from it');
   for (const file of ['lib/bitdefender_exclusions.php', 'lib/bitdefender_isolation.php']) {
     const used = new Set(read(file).match(/\bmp_bd_(?:saved|software)_\w+(?=\()/g));
-    assert.deepEqual([...used].filter(name => !['mp_bd_saved_source', 'mp_bd_saved_read', 'mp_bd_saved_usable'].includes(name)), [], file);
+    // mp_bd_saved_since() only says whether the list is current, for the words on the page.
+    assert.deepEqual([...used].filter(name => !['mp_bd_saved_source', 'mp_bd_saved_read', 'mp_bd_saved_usable', 'mp_bd_saved_since'].includes(name)), [], file);
   }
   // After a change these two only ask again, or forget the answers about a client that has a new company.
   for (const file of ['lib/bitdefender_setup_actions.php', 'public/bitdefender_provision.php']) {

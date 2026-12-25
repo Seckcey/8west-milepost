@@ -121,10 +121,11 @@ function mp_bd_uninstall_follow(PDO $pdo, ?int $deadline = null): array
     }
     foreach ($due as $action) {
         if ($deadline !== null && hrtime(true) >= $deadline) break;
+        // Another client may have the computer by now, or in a moment: what is installed on it is not this client's to see.
+        $computer = ['id' => (int)$action['agent_id'], 'client_id' => (int)$action['client_id']];
         try {
-            // Another client has the computer now: what is installed on it is not this client's to see.
             $reason = (int)$action['client_now'] !== (int)$action['client_id'] ? 'computer_moved'
-                : bd_with_lock_wait($pdo, static fn(): array => mp_bd_agent_work_start($pdo, ['id' => (int)$action['requested_by']], ['id' => (int)$action['agent_id']], 'removal', (int)$action['id']))['reason'];
+                : bd_with_lock_wait($pdo, static fn(): array => mp_bd_agent_work_start($pdo, ['id' => (int)$action['requested_by']], $computer, 'removal', (int)$action['id']))['reason'];
             if ($reason === '') {
                 $count['begun']++;
             } elseif ($reason !== 'busy') {

@@ -34,11 +34,11 @@ $live = static function (array $computer = [], array $states = []) use ($ref): a
     foreach ($live['modules'] as &$module) $module['state'] = $states[$module['name']] ?? $module['state'];
     return $live;
 };
-$known = ['module' => null, 'uninstall' => null, 'removal' => null, 'logs' => null, 'collect' => null, 'file' => null, 'earlier' => null, 'who' => 'Avery Quinn'];
+$known = ['module' => null, 'earlier_module' => null, 'uninstall' => null, 'removal' => null, 'logs' => null, 'collect' => null, 'file' => null, 'earlier' => null, 'who' => 'Avery Quinn'];
 $check = ['ok' => true, 'reason' => 'ok', 'place' => false, 'replacement' => null];
 $draw = static function (array $set = [], array $have = []) use ($known, $ref, $check, $now): string {
     ob_start();
-    mp_bd_agent_render($set + ['agent' => ['id' => 7, 'client_id' => 1, 'os_name' => 'Windows 11 Pro'], 'parts' => MP_BD_AGENT_PARTS, 'record' => ['ref' => $ref, 'why' => '', 'linked' => [$ref]], 'known' => $have + $known,
+    mp_bd_agent_render($set + ['agent' => ['id' => 7, 'client_id' => 1, 'os_name' => 'Windows 11 Pro'], 'parts' => MP_BD_AGENT_PARTS, 'record' => ['ref' => $ref, 'why' => '', 'linked' => [$ref], 'current' => true], 'known' => $have + $known,
         'live' => null, 'refusal' => null, 'plan' => null, 'check' => $check, 'logs_refusal' => '', 'asking' => false, 'user' => 1, 'csrf' => 'token"x', 'now' => $now]);
     return trim((string)ob_get_clean());
 };
@@ -56,7 +56,7 @@ echo json_encode([
     'unsure' => $draw(['live' => $live()], ['module' => $action('set_module', ['state' => 'unknown'])]),
     'switched' => $draw(['live' => $live([], ['firewall' => 'disabled', 'device_control' => 'disabled'])], ['module' => $action('set_module', $over + ['result_json' => json_encode(['before' => ['isolated' => false, 'modules' => $modules],
         'after' => ['isolated' => false, 'modules' => ['firewall' => 'disabled', 'device_control' => 'disabled'] + $modules]])])]),
-    'collecting' => $draw(['live' => []], ['logs' => $work('logs', 'collect')]),
+    'collecting' => $draw(['live' => []], ['logs' => $work('logs', 'collect'), 'collect' => $action('collect_logs', ['result_json' => '{"progress":"working"}'])]),
     'waiting' => $draw(['live' => $live()], ['logs' => $work('logs', 'collect', ['reason' => 'offline'])]),
     'logs' => $draw(['live' => $live()], ['logs' => $work('logs', 'ready', ['ended_at' => '2026-12-24 10:09:00', 'reason' => 'copy_left']), 'file' => $file]),
     'tooBig' => $draw(['live' => $live()], ['logs' => $work('logs', 'too_big', ['ended_at' => '2026-12-24 10:09:00', 'file_bytes' => 209715200])]),

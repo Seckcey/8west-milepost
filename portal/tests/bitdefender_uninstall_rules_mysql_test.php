@@ -115,14 +115,14 @@ $moves=['customer_uninstall_moves_enabled'=>true];
 $check=static fn(int $id,?array $raw=null):array=>mp_bd_uninstall_check($p,['id'=>$id],$raw??$moves);
 $reason=static function(int $id,?array $raw=null)use($check):string {
     $answer=$check($id,$raw);
-    check(array_keys($answer)===['ok','reason','place','replacement'] && $answer['ok']===($answer['reason']==='ok'),'allowed only for the reason ok: '.$answer['reason']);
+    check(array_keys($answer)===['ok','reason','place','replacement','doubts'] && $answer['ok']===($answer['reason']==='ok'),'allowed only for the reason ok: '.$answer['reason']);
     return $answer['reason'];
 };
 $is=static function(string $expected,int $id,string $label,?array $raw=null)use($reason):void { $got=$reason($id,$raw); check($got===$expected,"$label: $expected".($got===$expected?'':", got $got")); };
 
 // 1. Nothing speaks against it.
 $plain=$computer();
-check($check($plain)===['ok'=>true,'reason'=>'ok','place'=>false,'replacement'=>null] && $check($plain,[])['ok'],'a computer without a place or an order: allowed, with or without the switch for moves');
+check($check($plain)===['ok'=>true,'reason'=>'ok','place'=>false,'replacement'=>null,'doubts'=>[]] && $check($plain,[])['ok'],'a computer without a place or an order: allowed, with or without the switch for moves');
 
 // 2. Only a desktop edition of Windows that is known, read fresh. Whatever the caller still remembers does not count.
 foreach(['Microsoft Windows Server 2022 Standard'=>'server','Windows Server 2025 Datacenter'=>'server','Windows'=>'edition_unknown',''=>'edition_unknown',
@@ -199,16 +199,31 @@ foreach(['installation','answer'] as $how) {
 
 // Bitdefender was installed again since, which made another record. Both are written down for the new enrollment.
 $answered=static function(int $id,string $ref,string $decision)use($p):void { $p->exec("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(1,$id,1,'cmp_x','$ref','$decision')"); };
-foreach(['same_computer','old_record'] as $decision) foreach(['paid_order','place_unclear'] as $reason) {
+$doubts=static fn(int $id,?string $ref=null):array=>mp_bd_uninstall_check($p,['id'=>$id],$moves,$ref)['doubts'];
+foreach(['paid_order','place_unclear'] as $reason) {
     if($reason==='paid_order') { $old=$computer();$order($old,'accepted'); } else [$old]=$place();
     $first=$underRecord($old,'answer');$now=$computer();$second='ep_'.bin2hex(random_bytes(16));
-    $answered($now,$first,$decision);$answered($now,$second,'same_computer');
-    check($with($now,$second)===$reason,"$reason: found by the earlier record, which staff called $decision");
+    $answered($now,$first,'same_computer');$answered($now,$second,'same_computer');
+    check($with($now,$second)===$reason,"$reason: found by the earlier record");
     check($with($now,null)===$reason,'and without a current one');
     $p->exec("UPDATE agents SET is_archived=1 WHERE id=$now");
     $third=$computer();$answered($third,$second,'same_computer');
     check($with($third,$second)===$reason,'also when it enrolled once more since');
 }
+// Another computer with the same name: staff said that its record is an old one, and linked the right one. Nothing of it is this computer's.
+// It may still be the same computer, so whoever uninstalls reads about it.
+foreach([true,false] as $paid) {
+    if($paid) { $old=$computer('Reception');$order($old,'accepted'); } else [$old]=$place('Reception');
+    $first=$underRecord($old,$paid?'installation':'answer');$now=$computer('Reception');$second='ep_'.bin2hex(random_bytes(16));
+    $answered($now,$first,'old_record');$answered($now,$second,'same_computer');
+    check($with($now,$second)==='ok','a rejected record brings no order and no place with it');
+    check($doubts($now,$second)===[['name'=>'Reception','paid'=>$paid]],'but it is named');
+    $p->exec("UPDATE agents SET client_id=4 WHERE id=$now");
+    check($doubts($now,$second)===[],'not after the computer went to another client');
+    $p->exec("UPDATE agents SET client_id=1 WHERE id=$now");
+}
+$old=$computer();$first=$underRecord($old,'answer');$now=$computer();$answered($now,$first,'old_record');
+check($with($now,null)==='ok' && $doubts($now)===[],'a rejected record of a computer that had neither says nothing');
 // What another computer's staff called old is not that computer's.
 $old=$computer();$order($old,'accepted');$ref='ep_'.bin2hex(random_bytes(16));$answered($old,$ref,'old_record');$now=$computer();$answered($now,$ref,'same_computer');
 check($with($now,$ref)==='ok','a record that is not the paid computer');
@@ -237,7 +252,7 @@ foreach(['started','unknown','refused'] as $status) { $answers($intent,$status);
 $is('place_not_confirmed',$id,'and that comes before the switch',[]);
 $answers($intent,'active');
 $oldDesk=$id;$oldIntent=$intentRow((string)$intent['intent_id']);
-check($check($oldDesk)===['ok'=>false,'reason'=>'replacement_first','place'=>true,'replacement'=>null],'a confirmed place without a recorded replacement');
+check($check($oldDesk)===['ok'=>false,'reason'=>'replacement_first','place'=>true,'replacement'=>null,'doubts'=>[]],'a confirmed place without a recorded replacement');
 // Without the second switch Milepost never uninstalls where a place is, recorded replacement or not.
 $off=[[],['customer_uninstall_enabled'=>true],['customer_uninstall_moves_enabled'=>1],['customer_uninstall_moves_enabled'=>'true'],['customer_uninstall_moves_enabled'=>false]];
 foreach($off as $raw) $is('place_by_hand',$oldDesk,'a place, with '.json_encode($raw),$raw);
@@ -246,8 +261,8 @@ foreach($off as $raw) $is('place_by_hand',$oldDesk,'a place, with '.json_encode(
 $newDesk=$computer('New <desk>');$asks($newDesk);
 $step=$records($oldDesk,$newDesk);
 $recorded=static fn(string $state)=>['agent_id'=>$newDesk,'name'=>'New <desk>','state'=>$state];
-check($check($oldDesk)===['ok'=>true,'reason'=>'ok','place'=>true,'replacement'=>$recorded('proposed')],'a recorded replacement: allowed, and it names the new computer');
-foreach($off as $raw) check($check($oldDesk,$raw)===['ok'=>false,'reason'=>'place_by_hand','place'=>true,'replacement'=>null],'recorded, with '.json_encode($raw).': by hand');
+check($check($oldDesk)===['ok'=>true,'reason'=>'ok','place'=>true,'replacement'=>$recorded('proposed'),'doubts'=>[]],'a recorded replacement: allowed, and it names the new computer');
+foreach($off as $raw) check($check($oldDesk,$raw)===['ok'=>false,'reason'=>'place_by_hand','place'=>true,'replacement'=>null,'doubts'=>[]],'recorded, with '.json_encode($raw).': by hand');
 $is('replacement_target',$newDesk,'the new computer of a recorded replacement');
 $is('replacement_target',$newDesk,'whatever the switch for moves says',[]);
 $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false;
@@ -262,13 +277,13 @@ $p->exec("UPDATE agents SET display_name='Reception' WHERE id=$newDesk");
 check($check($oldDesk)['replacement']['name']==='Reception','the name people gave it');
 $p->exec("UPDATE agents SET display_name='' WHERE id=$newDesk");
 $made=$installs($step);
-check($check($oldDesk)===['ok'=>false,'reason'=>'installing','place'=>true,'replacement'=>$recorded('job_created')],'its installation is under way: not any more');
+check($check($oldDesk)===['ok'=>false,'reason'=>'installing','place'=>true,'replacement'=>$recorded('job_created'),'doubts'=>[]],'its installation is under way: not any more');
 $is('installing',$newDesk,'and the new computer installs');
 $p->exec("UPDATE agents SET is_archived=1 WHERE id=$newDesk");
-check($check($oldDesk)===['ok'=>false,'reason'=>'installing','place'=>true,'replacement'=>array_replace($recorded('job_created'),['name'=>''])],'also when its computer is not known any more');
+check($check($oldDesk)===['ok'=>false,'reason'=>'installing','place'=>true,'replacement'=>array_replace($recorded('job_created'),['name'=>'']),'doubts'=>[]],'also when its computer is not known any more');
 $p->exec("UPDATE agents SET is_archived=0 WHERE id=$newDesk");
 $deployment($made,'failed');
-check($check($oldDesk)===['ok'=>true,'reason'=>'ok','place'=>true,'replacement'=>$recorded('failed')],'the installation failed for certain: allowed again');
+check($check($oldDesk)===['ok'=>true,'reason'=>'ok','place'=>true,'replacement'=>$recorded('failed'),'doubts'=>[]],'the installation failed for certain: allowed again');
 $is('ok',$newDesk,'and the new computer has no place');
 $step=$records($oldDesk,$newDesk);$is('ok',$oldDesk,'recorded again');
 $made=$installs($step);$deployment($made,'succeeded',$installed);
@@ -277,7 +292,7 @@ $is('replacement_target',$newDesk,'the new computer until it is finished');
 
 // 8. Finished: the place is with the new computer. The move confirmed it, although the Gateway is never asked about that request.
 $finishes($step);
-check($check($oldDesk)===['ok'=>true,'reason'=>'ok','place'=>false,'replacement'=>null],'the old computer has no place any more');
+check($check($oldDesk)===['ok'=>true,'reason'=>'ok','place'=>false,'replacement'=>null,'doubts'=>[]],'the old computer has no place any more');
 check($intentRow((string)$step['new_intent_id'])['gateway_outcome']==='pending','fixture: the request of the new computer stays pending');
 $is('replacement_first',$newDesk,'the new computer has it, confirmed by the move');
 $is('place_by_hand',$newDesk,'and by hand without the switch',[]);
@@ -318,6 +333,12 @@ foreach(['installation','answer'] as $how) {
     $is('replacement_protected',$old,"the new computer has Bitdefender since, by its $how");
 }
 
+// It is being installed there in another way, and waits for a restart.
+[$old]=$place();$new=$computer('Seventh desk');$asks($new);$records($old,$new);$is('ok',$old,'recorded');
+$p->exec("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,state,correlation_id,idempotency_key,requested_by,ticket_hash,created_at,updated_at)
+    VALUES(1,$new,'pkg_x','x','reboot_required','".bin2hex(random_bytes(8))."','".bin2hex(random_bytes(8))."',1,'".bin2hex(random_bytes(32))."',UTC_TIMESTAMP(),UTC_TIMESTAMP())");
+$is('replacement_protected',$old,'another installation on the new computer has not ended');
+
 // 11. A place that Milepost cannot move is never "none".
 foreach(['of an earlier client'=>4,'of a client without an account'=>5] as $which=>$client) {
     [$id]=$place();$p->exec("UPDATE agents SET client_id=$client WHERE id=$id");
@@ -354,7 +375,7 @@ foreach(["'recorded','pending',NULL,NULL"=>'pending',"'job_created','active',dep
             allocation_id,protection_resource_id,1,created_at,updated_at,$values FROM customer_benefit_protection_intents WHERE intent_id=".$p->quote($intent['intent_id']));
 }
 check((int)$p->query("SELECT COUNT(*) FROM customer_benefit_protection_intents WHERE tenant_id=2 AND agent_id=$quiet")->fetchColumn()===2,'fixture: another tenant has rows with the same computer number');
-check($check($quiet)===['ok'=>true,'reason'=>'ok','place'=>false,'replacement'=>null],'and they change nothing');
+check($check($quiet)===['ok'=>true,'reason'=>'ok','place'=>false,'replacement'=>null,'doubts'=>[]],'and they change nothing');
 
 // 13. Asking writes nothing and takes no lock.
 $tables=['jobs','bitdefender_deployments','customer_benefit_protection_intents','customer_protection_replacement_steps','customer_protection_replacement_step_events','customer_protection_replacement_heads','customer_security_orders','audit_log'];
