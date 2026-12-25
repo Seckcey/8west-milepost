@@ -152,19 +152,26 @@ try {
   await t.page.locator('#bd-do-uninstall').click();
   await t.tick(1);
   assert.equal(t.posted.length, 0, 'the browser asks for it');
-  await t.page.getByLabel('Type PC-10 to confirm').fill('PC-10');
+  await t.page.getByLabel("Type the computer's name to confirm: PC-10").fill('PC-10');
   await t.page.locator('#bd-do-uninstall').click();
   await until(() => t.posted.length === 1, 'then it is sent');
   assert.equal(t.posted[0].typed_name, 'PC-10');
   await t.page.close();
 
-  // Someone reads why a module can't be changed, or a change before they confirm it: a refresh does not take it away, also when its answer was already on the way.
-  t = await open(drawn.askingAgain, [drawn.unsure, { body: drawn.switched, held: true }, drawn.switched]);
+  // While a change is not known, no module has anything to open.
+  t = await open(drawn.unsure, [drawn.unsure]);
+  assert.equal(await t.page.locator('#bd-modules details').count(), 0);
+  assert.ok(await t.page.getByText('Waiting for the change above.').count() > 0);
+  await t.page.close();
+
+  // Someone reads what a change does before they confirm it: a refresh does not take it away, also when its answer was already on the way.
+  const again = drawn.ready.replace('<section id="bd-agent"', '<section id="bd-agent" data-bd-action-src="bitdefender_agent.php?id=7&amp;client=1&amp;fragment=1" data-bd-again="30"');
+  t = await open(drawn.askingAgain, [again, { body: drawn.switched, held: true }, drawn.switched]);
   const details = t.page.locator('#bd-module-device_control');
   await details.waitFor();
   await t.tick(31);
   await t.asks(2);
-  await details.getByText('Why Device control can\'t be changed here').click();
+  await details.locator('summary').click();
   t.release();
   await t.tick(1);
   assert.equal(await details.evaluate(element => element.open), true, 'it stays open');

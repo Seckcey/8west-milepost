@@ -234,6 +234,15 @@ foreach([true,false] as $paid) {
     check($doubts($last,$newest)===[],'but not what an enrollment has that is another client\'s by now');
     $p->exec("UPDATE agents SET client_id=1 WHERE id=$old");
 }
+// The computer with the order or place went to another client itself, and was replaced there. What it had stayed with the first client.
+foreach([true,false] as $paid) {
+    if($paid) { $old=$computer();$order($old,'accepted'); } else [$old]=$place();
+    $record=$underRecord($old,'answer');$now=$computer();$current='ep_'.bin2hex(random_bytes(16));
+    $answered($now,$record,'old_record');$answered($now,$current,'same_computer');
+    check(array_column($doubts($now,$current),'agent_id')===[$old],'with the first client the warning names it');
+    $p->exec("UPDATE agents SET client_id=4 WHERE id IN ($old,$now)");$p->exec("UPDATE bitdefender_match_decisions SET client_id=4 WHERE agent_id IN ($old,$now)");
+    check($with($now,$current)==='ok' && $doubts($now,$current)===[],'with the other client nothing is said about it');
+}
 // The same computer enrolled twice, as its owner confirmed. The newer enrollment went to another client; the order or place stayed with the first one.
 foreach([true,false] as $paid) {
     if($paid) $request($old=$computer()); else [$old]=$place();

@@ -256,7 +256,7 @@ ft_same('running', $check($row)['state'], "another computer's does not count");
 $clear();
 $rule = ['agent_id' => null, 'subject' => 'Example.Alert', 'target_ref' => '', 'request' => ['alert' => 'Example.Alert', 'customers' => [$customer(1)], 'client_ids' => [1]]];
 $answer = $ask('exclusion_add', $rule);
-ft_same(['done', 'Example.Alert was excluded. Milepost saw it at ' . substr($answer['row']['settled_at'], 0, 16) . ' UTC. When Bitdefender confirmed it is not known.'], [$answer['row']['state'], $answer['text']], 'excluded');
+ft_same(['done', 'Example.Alert was excluded. Milepost saw it at ' . substr($answer['row']['settled_at'], 0, 16) . ' UTC. Bitdefender gave no time of its own.'], [$answer['row']['state'], $answer['text']], 'excluded');
 ft_same(['alert', 'customers', 'correlation_id', 'actor'], array_keys($g->sent[0]['add']), 'the path is not ours to choose');
 $ref = $answer['row']['action_ref'];
 $g->hidden = true;

@@ -324,7 +324,7 @@ $has($told['alert'], ['on purpose (Dec 1, 09:58 UTC).'], [], 'the offline alert:
 $told = $clocks('{"progress":""}');
 $has($told['card'], ['Milepost saw it at Dec 1, 2026 10:05 UTC; when Bitdefender confirmed it is not known'], ['since'], 'without the time of the confirmation: read, and it says so');
 $has($told['still'], ['Milepost saw it at Dec 1, 2026 10:05 UTC; when Bitdefender confirmed it is not known'], ['since'], 'also with a request after it');
-foreach (['mail', 'again'] as $where) $has($told[$where], ['Milepost saw it at 2026-12-01 10:05 UTC. When Bitdefender confirmed it is not known.'], ['Bitdefender confirmed it at'], "also in: $where");
+foreach (['mail', 'again'] as $where) $has($told[$where], ['Milepost saw it at 2026-12-01 10:05 UTC. Bitdefender gave no time of its own.'], ['Bitdefender confirmed it at'], "also in: $where");
 $has($told['alert'], ['on purpose (Milepost saw it Dec 1, 10:05 UTC; when it was confirmed is not known).'], [], 'and in the offline alert');
 $pdo->prepare('UPDATE bitdefender_actions SET created_at=?, settled_at=?, result_json=?')->execute([$kept['created_at'], $kept['settled_at'], $kept['result_json']]);
 

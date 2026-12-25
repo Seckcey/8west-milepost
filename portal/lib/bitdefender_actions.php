@@ -260,7 +260,7 @@ function mp_bd_action_done(array $row, string $subject): string
 {
     [$at, $theirs] = mp_bd_action_confirmed($row);
     $at = substr($at, 0, 16) . ' UTC';
-    return sprintf(mp_bd_action_words($row)['done'], $subject) . '. ' . ($theirs ? "Bitdefender confirmed it at $at." : "Milepost saw it at $at. When Bitdefender confirmed it is not known.");
+    return sprintf(mp_bd_action_words($row)['done'], $subject) . '. ' . ($theirs ? "Bitdefender confirmed it at $at." : "Milepost saw it at $at. Bitdefender gave no time of its own.");
 }
 
 /**
