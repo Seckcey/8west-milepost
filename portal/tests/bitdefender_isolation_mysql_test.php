@@ -119,6 +119,16 @@ foreach ([   // old and new: [online, seen how many seconds ago or null], and wh
     'both online without a time' => [[true, null], [true, null], null],
     'seen at the same moment' => [[false, 500], [false, 500], null],
     'the old one is in use again' => [[true, 60], [false, 86400], 1],
+    // Uninstalled, installed again by hand, and the computer went off within the hour. Bitdefender goes on calling the removed one online.
+    'the removed one still called online without a time, the new one seen ten minutes ago and off' => [[true, null], [false, 600], null],
+    'the same with the last time of the removed one' => [[true, 1800], [false, 600], null],
+    'the same almost an hour after the new one was seen' => [[true, null], [false, 3500], null],
+    'the same, and Bitdefender has no time for the new one' => [[true, null], [false, null], null],
+    'the same with a time only for the removed one' => [[true, 1800], [false, null], null],
+    'the old one still online long after the new one was seen' => [[true, null], [false, 7200], 1],
+    'the new one online without a time, the old one seen ten minutes ago' => [[false, 600], [true, null], null],
+    'the new one online, no time for the old one' => [[false, null], [true, 60], null],
+    'seen at the same moment, one of them online' => [[false, 60], [true, 60], null],
 ] as $what => [$old, $new, $now2]) foreach (['same_computer', 'old_record'] as $answer) foreach ([true, false] as $hasList) foreach ([false, true] as $turned) {
     $two = [];
     foreach ([1 => $old, 2 => $new] as $n => [$online, $ago]) $two[] = ['endpoint_ref' => $ep($n), 'name' => 'PC-10', 'online_state' => $online ? 'online' : 'offline', 'observed_at' => $at(0), 'last_seen_at' => $ago === null ? null : $at($ago)];

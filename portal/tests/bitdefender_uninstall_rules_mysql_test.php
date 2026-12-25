@@ -234,6 +234,20 @@ foreach([true,false] as $paid) {
     check($doubts($last,$newest)===[],'but not what an enrollment has that is another client\'s by now');
     $p->exec("UPDATE agents SET client_id=1 WHERE id=$old");
 }
+// The same computer enrolled twice, as its owner confirmed. The newer enrollment went to another client; the order or place stayed with the first one.
+foreach([true,false] as $paid) {
+    if($paid) $request($old=$computer()); else [$old]=$place();
+    [$again,$binding]=$enrollsAgain($old);$request($again,$binding);
+    $p->exec("UPDATE customer_benefit_protection_intents SET gateway_outcome='refused',intent_revision=intent_revision+1 WHERE agent_id=$again".($paid?" OR agent_id=$old":''));
+    if($paid) $order($old,'accepted');
+    $record=$underRecord($again,'answer');$now=$computer();$current='ep_'.bin2hex(random_bytes(16));
+    $answered($now,$record,'old_record');$answered($now,$current,'same_computer');
+    check($doubts($now,$current)===[['agent_id'=>$again,'name'=>'Enrolled again','paid'=>$paid]],'the client of the order or place: the warning finds it by the physical computer');
+    $p->exec("UPDATE agents SET client_id=4 WHERE id IN ($again,$now)");$p->exec("UPDATE bitdefender_match_decisions SET client_id=4 WHERE agent_id IN ($again,$now)");
+    check($with($now,$current)==='ok' && $doubts($now,$current)===[],'another client: nothing is said about what the first one has');
+    $p->exec("UPDATE bitdefender_match_decisions SET decision='same_computer' WHERE agent_id=$now AND endpoint_ref='$record'");
+    check($with($now,$current)===($paid?'paid_order':'place_unclear'),'but once it is known to be the same computer, it still stands in the way of an uninstall');
+}
 $old=$computer();$first=$underRecord($old,'answer');$now=$computer();$answered($now,$first,'old_record');
 check($with($now,null)==='ok' && $doubts($now)===[],'a rejected record of a computer that had neither says nothing');
 // What another computer's staff called old is not that computer's.

@@ -206,7 +206,7 @@ $pdo->exec("UPDATE bitdefender_actions SET reason='modules_unreadable' WHERE id>
 $has($section(), ['Switch Device control off: not done.'], ['Switch Firewall off:', 'ask for the same one again'], 'a refusal for another reason is not about the earlier one');
 $pdo->exec("UPDATE bitdefender_actions SET reason='in_progress' WHERE id>$first");
 $pdo->exec("UPDATE bitdefender_actions SET settled_at=UTC_TIMESTAMP() - INTERVAL 31 DAY WHERE id=$first");
-$has($section(), ['Switch Device control off: not done.'], ['Switch Firewall off:', 'ask for the same one again'], 'nor after 30 days, when it holds nothing back any more');
+$has($section(), ['Switch Device control off: not done.', 'If you still want this one, ask for it again.'], ['Switch Firewall off:', 'ask for the same one again', 'ask for the same change again'], 'nor after 30 days, when it holds nothing back any more');
 $pdo->exec("DELETE FROM bitdefender_actions WHERE id>$first");
 $has($section(), ['Switch Firewall off: Milepost could not find out'], ['ask for the same one again', 'for up to 30 days'], 'then nobody is told to switch it off again');
 $pdo->prepare("UPDATE bitdefender_actions SET settled_at=UTC_TIMESTAMP(), result_json=? WHERE id=$first")->execute([json_encode(['completed_at' => gmdate('Y-m-d\TH:i:s\Z', time() - 31 * 86400)])]);
@@ -540,8 +540,19 @@ $records([1 => 10, 3 => 11], [], [1 => $online]);
 $has($section(), ['>Removed</span>'], ['id="bd-do-uninstall"'], 'the record that was uninstalled can stay online there for a while');
 $records([1 => 10, 2 => 10, 3 => 11], [1 => 86400], [2 => $online]);
 $has($section(), ['id="bd-do-uninstall"', 'name="record" value="' . $ref(2) . '"'], ['>Removed</span>', 'value="' . $ref(1) . '"'], 'both linked, the new one online: it is back, and everything is about the new record');
-// Our Agent looked two hours ago, Milepost read it only now, and Bitdefender has seen the computer an hour ago.
 $ended = $work('removal')['ended_at'];
+// Our Agent saw 30 minutes ago that it is gone. Someone installed it again by hand, Bitdefender saw the new record 10 minutes ago, and then
+// the computer went off. Bitdefender goes on calling the removed record online. Nothing goes to either until it can be told.
+$pdo->exec("UPDATE bitdefender_agent_work SET ended_at=UTC_TIMESTAMP() - INTERVAL 30 MINUTE WHERE kind='removal'");
+$still = ['online_state' => 'online', 'observed_at' => gmdate('Y-m-d\TH:i:s\Z'), 'last_seen_at' => null];
+$off = ['online_state' => 'offline', 'observed_at' => gmdate('Y-m-d\TH:i:s\Z')];
+foreach ([[1 => 10, 2 => 10, 3 => 11], [2 => 10, 1 => 10, 3 => 11]] as $order) {
+    $records($order, [2 => 600], [1 => $still, 2 => $off]);
+    $has($section(), ['more than one record of this computer'], ['id="bd-switch-', 'id="bd-do-uninstall"', 'id="bd-collect-logs"', '>Removed</span>'], 'removed, installed again by hand and off: it can not be told which one is current');
+    $same([], $g->asked, 'and Bitdefender is asked about neither');
+    foreach ([1, 2] as $n) foreach ([$module(), $uninstall(), $logs()] as $post) $refused(['record' => $ref($n)] + $post, 'more than one record of this computer', "nothing goes to record $n", 1);
+}
+// Our Agent looked two hours ago, Milepost read it only now, and Bitdefender has seen the computer an hour ago.
 $pdo->exec("UPDATE bitdefender_agent_work SET ended_at=UTC_TIMESTAMP() - INTERVAL 2 HOUR WHERE kind='removal'");
 $records([2 => 10, 3 => 11], [2 => 3600]);
 $has($section(), ['id="bd-do-uninstall"'], ['>Removed</span>'], 'a contact after our Agent looked counts');

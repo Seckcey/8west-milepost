@@ -127,7 +127,8 @@ function mp_bd_uninstall_earlier(PDO $pdo, int $agentId, ?string $ref): array
 /**
  * Computers of this client whose record staff called an old one of this computer, and that have a paid order or an included place, by
  * themselves or by an enrollment before. Each can be this computer, or another one that only had the same name. Milepost can't tell, so
- * it is no refusal: a person has to know. A computer that belongs to another client by now is not named here.
+ * it is no refusal: a person has to know. A computer that belongs to another client by now is not named here, and nothing is said
+ * about an order or a place of another client, also when it is for the same physical computer.
  *
  * @param list<int> $agents this computer and its other enrollments
  * @return list<array{agent_id:int,name:string,paid:bool}>
@@ -147,8 +148,8 @@ function mp_bd_uninstall_doubts(PDO $pdo, int $client, array $agents): array
         $computers = $read->fetchAll(PDO::FETCH_ASSOC);
         $paid = $place = false;
         foreach ($computers as $computer) {
-            $found = mp_bd_uninstall_places($pdo, (int)$computer['id']);
-            $paid = $paid || mp_bd_uninstall_paid($pdo, (int)$computer['id']);
+            $found = mp_bd_uninstall_places($pdo, (int)$computer['id'], $client);
+            $paid = $paid || mp_bd_uninstall_paid($pdo, (int)$computer['id'], $client);
             $place = $place || $found['held'] !== null || $found['unclear'] || $found['target'];
         }
         if ($paid || $place) $doubts[] = ['agent_id' => (int)$computers[0]['id'], 'name' => (string)($computers[0]['display_name'] ?: $computers[0]['hostname']), 'paid' => $paid];
@@ -168,20 +169,21 @@ function mp_bd_uninstall_installing(PDO $pdo, int $agentId): bool
 /**
  * Does a paid order protect this computer, under this or an earlier enrollment of the same physical one? What was accepted stays
  * paid: a new setup of the same order replaces the earlier one and may itself end in review.
+ * $client: only orders of this client, for the warning. What refuses an uninstall looks at all of them.
  */
-function mp_bd_uninstall_paid(PDO $pdo, int $agentId): bool
+function mp_bd_uninstall_paid(PDO $pdo, int $agentId, ?int $client = null): bool
 {
     // Static metadata read, inline so the tenancy guards can see it. Orders came with a migration of their own.
     if ($pdo->query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='customer_security_orders'")->fetchColumn() === false) return false;
-    if (tenant_query($pdo, "SELECT 1 FROM customer_security_orders o WHERE o.tenant_id = ? AND o.agent_id = ?
+    if (tenant_query($pdo, "SELECT 1 FROM customer_security_orders o WHERE o.tenant_id = ? AND o.agent_id = ? AND (? IS NULL OR o.client_id = ?)
         AND (o.state = 'accepted' OR (o.state = 'accepting' AND o.superseded_by_id IS NULL)) LIMIT 1",
-        [tenant_require(), $agentId])->fetchColumn() !== false) return true;
+        [tenant_require(), $agentId, $client, $client])->fetchColumn() !== false) return true;
     return mp_cbp_storage_ready($pdo) && tenant_query($pdo, "SELECT 1 FROM customer_security_orders o
         JOIN customer_physical_binding_aliases a ON a.tenant_id = o.tenant_id AND a.agent_id = o.agent_id AND a.agent_uid_sha256 = o.device_identity_sha256
         JOIN customer_physical_binding_aliases mine ON mine.tenant_id = a.tenant_id AND mine.binding_id = a.binding_id
-        WHERE o.tenant_id = ? AND mine.agent_id = ?
+        WHERE o.tenant_id = ? AND mine.agent_id = ? AND (? IS NULL OR o.client_id = ?)
           AND (o.state = 'accepted' OR (o.state = 'accepting' AND o.superseded_by_id IS NULL)) LIMIT 1",
-        [tenant_require(), $agentId])->fetchColumn() !== false;
+        [tenant_require(), $agentId, $client, $client])->fetchColumn() !== false;
 }
 
 /**
@@ -189,18 +191,19 @@ function mp_bd_uninstall_paid(PDO $pdo, int $agentId): bool
  *  - target: it is the new computer of a replacement that can still be installed, or was and is not finished;
  *  - held: the one place this enrollment holds as its client's, as mp_cprp_leaf_intent would find it, and whether it is confirmed;
  *  - unclear: anything else that may be a place, such as one of an earlier client or enrollment.
+ * $client: only records of this client, for the warning. What refuses an uninstall looks at all of them.
  *
  * @return array{target:bool,unclear:bool,held:?array<string,mixed>}
  */
-function mp_bd_uninstall_places(PDO $pdo, int $agentId): array
+function mp_bd_uninstall_places(PDO $pdo, int $agentId, ?int $client = null): array
 {
     $none = ['target' => false, 'unclear' => false, 'held' => null];
     if (!mp_cbp_storage_ready($pdo)) return $none;
     $intents = tenant_query($pdo, 'SELECT i.*, a.id AS current_alias FROM customer_benefit_protection_intents i
         LEFT JOIN customer_physical_binding_aliases a ON a.tenant_id = i.tenant_id AND a.binding_id = i.physical_binding_id
           AND a.agent_id = i.agent_id AND a.id = i.physical_binding_revision AND a.superseded_at IS NULL
-        WHERE i.tenant_id = ? AND (i.agent_id = ? OR i.physical_binding_id IN (SELECT m.binding_id FROM customer_physical_binding_aliases m
-            WHERE m.tenant_id = ? AND m.agent_id = ?))', [tenant_require(), $agentId, tenant_require(), $agentId])->fetchAll(PDO::FETCH_ASSOC);
+        WHERE i.tenant_id = ? AND (? IS NULL OR i.client_id = ?) AND (i.agent_id = ? OR i.physical_binding_id IN (SELECT m.binding_id FROM customer_physical_binding_aliases m
+            WHERE m.tenant_id = ? AND m.agent_id = ?))', [tenant_require(), $client, $client, $agentId, tenant_require(), $agentId])->fetchAll(PDO::FETCH_ASSOC);
     $moves = mp_cprp_storage_ready($pdo);
     $target = $unclear = $conflict = false;
     $held = $answered = [];

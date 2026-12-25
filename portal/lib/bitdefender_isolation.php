@@ -9,6 +9,8 @@ require_once __DIR__ . '/bitdefender_actions.php';
 require_once __DIR__ . '/bitdefender_cut_off.php';
 
 const MP_BD_ISOLATION_KINDS = ['isolate', 'reconnect'];
+/** Bitdefender can go on calling a computer online this many seconds after its program is gone. */
+const MP_BD_STILL_ONLINE = 3600;
 const MP_BD_ISOLATION_MOVED = 'By now Milepost links this computer to another record at Bitdefender. Look at it again before you do this.';
 
 function mp_bd_isolation_url(int $agentId): string
@@ -82,17 +84,20 @@ function mp_bd_isolation_record(PDO $pdo, string $slug, array $raw, array $agent
 }
 
 /**
- * After a new installation Bitdefender keeps the earlier record. Which of a computer's records is the one it has now, or null when that
- * can't be told: it has to be later than every other one by when Bitdefender saw them last, or by being the one that is online. Nothing
- * may speak against it. A time that Bitdefender doesn't give says nothing.
+ * After a new installation Bitdefender keeps the earlier record, and can go on calling it online for a while after its program is gone.
+ * Which of a computer's records is the one it has now, or null when that is not proven. It has to be proven against every other one:
+ *   - Bitdefender says when it last saw the other one. Without that, nothing is proven.
+ *   - It saw this one later, and the other one is not the only one it calls online.
+ *   - Or it gives no time for this one, but calls only this one online, more than MP_BD_STILL_ONLINE after it last saw the other one.
  *
  * @param list<array{ref:string,seen:int,online:int}> $records
  */
 function mp_bd_isolation_latest(array $records): ?string
 {
     $later = static function (array $a, array $b): bool {
-        $says = [$a['seen'] > 0 && $b['seen'] > 0 ? $a['seen'] <=> $b['seen'] : 0, ($a['online'] > 0) <=> ($b['online'] > 0)];
-        return max($says) > 0 && min($says) >= 0;
+        if ($b['seen'] === 0) return false;
+        if ($a['seen'] > 0) return $a['seen'] > $b['seen'] && ($a['online'] > 0 || $b['online'] === 0);
+        return $b['online'] === 0 && $a['online'] > $b['seen'] + MP_BD_STILL_ONLINE;
     };
     foreach ($records as $one) if (array_filter($records, static fn(array $other): bool => $other['ref'] !== $one['ref'] && !$later($one, $other)) === []) return $one['ref'];
     return null;
@@ -114,13 +119,13 @@ function mp_bd_isolation_ref(PDO $pdo, int $agentId): ?string
 
 /**
  * Has Bitdefender heard from one of these records after $since, when our Agent or Bitdefender said that the program was gone from
- * the computer with the record $target? Bitdefender can go on calling that one online for a while, so for it that alone counts only an hour later.
+ * the computer with the record $target? For that one, being called online counts only after MP_BD_STILL_ONLINE.
  *
  * @param list<array{ref:string,seen:int,online:int}> $records
  */
 function mp_bd_isolation_back(array $records, string $target, int $since): bool
 {
-    foreach ($records as $record) if ($record['seen'] > $since || $record['online'] > $since + ($record['ref'] === $target ? 3600 : 0)) return true;
+    foreach ($records as $record) if ($record['seen'] > $since || $record['online'] > $since + ($record['ref'] === $target ? MP_BD_STILL_ONLINE : 0)) return true;
     return false;
 }
 

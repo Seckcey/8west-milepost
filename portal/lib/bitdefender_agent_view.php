@@ -17,6 +17,8 @@ const MP_BD_AGENT_OTHER_CLIENT = 'By now this computer belongs to another client
 const MP_BD_AGENT_OTHER_SUCCESSOR = "What Milepost knows about paid orders and included protection has changed since you opened this page. Read it again before you uninstall Bitdefender.";
 /** The Gateway holds back a change of another module this long after one that nobody knows the outcome of. */
 const MP_BD_AGENT_MODULE_WAIT = 30 * 86400;
+/** A change that was refused because of an earlier one, once Milepost knows of none that can still be carried out. */
+const MP_BD_AGENT_MODULE_WAITED = 'Another change was still open at Bitdefender then, or an earlier one could still be carried out. If you still want this one, ask for it again.';
 const MP_BD_AGENT_STATES = ['enabled' => 'On', 'disabled' => 'Off', 'unknown' => 'Not known'];
 
 /** What a step does while nothing holds it up. */
@@ -467,7 +469,7 @@ function mp_bd_agent_modules_render(array $m): void
     ['known' => ['module' => $row, 'earlier_module' => $earlier], 'live' => $live] = $m;
     echo "    <h2>Modules</h2>\n";
     if ($earlier !== null) mp_bd_agent_module_result($earlier);
-    if ($row !== null) mp_bd_agent_module_result($row);
+    if ($row !== null) mp_bd_agent_module_result($row, $earlier !== null);
     if ($live === null) return;
     if ($live === []) {
         echo '    <p class="bd-help">The list of modules is here again when this is over.</p>', "\n";
@@ -502,14 +504,15 @@ function mp_bd_agent_modules_render(array $m): void
 <?php
 }
 
-/** The last change of a module, and what Bitdefender reported before and after it. */
-function mp_bd_agent_module_result(array $row): void
+/** The last change of a module, and what Bitdefender reported before and after it. $waits: an earlier one can still hold others back. */
+function mp_bd_agent_module_result(array $row, bool $waits = false): void
 {
+    $text = $row['state'] === 'refused' && $row['reason'] === 'in_progress' && !$waits ? mp_bd_action_words($row)['label'] . ': not done. ' . MP_BD_AGENT_MODULE_WAITED : mp_bd_action_text($row);
     if (mp_bd_action_open($row)) {
         echo '    <p class="bd-notice" role="status">', e(mp_bd_action_text($row)), "</p>\n";
         return;
     }
-    echo '    <p', $row['state'] === 'done' ? '' : ' class="bd-notice"', ' role="status">', e(mp_bd_action_text($row)), ' Asked for by ', e($row['requested_name']), ', ', e(mp_bd_agent_time($row['created_at'])), ".</p>\n";
+    echo '    <p', $row['state'] === 'done' ? '' : ' class="bd-notice"', ' role="status">', e($text), ' Asked for by ', e($row['requested_name']), ', ', e(mp_bd_agent_time($row['created_at'])), ".</p>\n";
     if (mp_bd_agent_module_waits($row)) echo "    <p class=\"bd-help\">If the list doesn't show this change, ask for the same one again: ", e(mp_bd_action_words($row)['label']), ". Until Bitdefender shows it, for up to 30 days, another module can be refused here, because this change may still be carried out.</p>\n";
     $result = json_decode((string)$row['result_json'], true);
     [$before, $after] = [$result['before']['modules'] ?? [], $result['after']['modules'] ?? []];
