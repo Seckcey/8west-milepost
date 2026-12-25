@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.13",
+  "version": "0.5.14",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -2289,7 +2289,9 @@
         "Needs attention",
         "Show threats",
         "Stop it from spreading",
-        "False alarm from Milepost?"
+        "False alarm from Milepost?",
+        "Westy's diagnosis",
+        "Ask Westy to investigate"
       ],
       "related": [
         "mp-bitdefender-protection",
@@ -2297,7 +2299,8 @@
         "mp-work-alert",
         "mp-needs-attention",
         "mp-bitdefender-cut-off",
-        "mp-bitdefender-exclude-alert"
+        "mp-bitdefender-exclude-alert",
+        "mp-bitdefender-westy"
       ],
       "anchor": "bitdefender-threats",
       "audience_label": "Technician or Administrator",
@@ -2306,7 +2309,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-24",
-        "commit": "ab6ee671e471510730058ec8b2424ebbd860559b"
+        "commit": "8ff498786a3ede868aaf9fffdb49ee32ce48a6c0"
       },
       "body": {
         "format": "blocks",
@@ -2330,10 +2333,10 @@
           {
             "type": "steps",
             "items": [
-              "Talk to the person at the computer (or their client contact) to check if they expected that program or activity.",
-              "Note the incident number at the top of the threat's page, plus the client and computer name.",
-              "An administrator can cut the computer off under **Stop it from spreading** (technicians can check) or exclude an Agent alert under **False alarm from Milepost?**. Open GravityZone to stop a program or close the incident.",
-              "Wait for Milepost's next background check, which usually comes within a few minutes, or open that client on **Threats** and use **Check now**. Reopening the threat's page also reads its live status from Bitdefender. After a fresh, successful check sees it closed in GravityZone, it leaves **Open**, the computer's row updates, and any matching threat alert closes by itself."
+              "Ask the person at the computer (or their client contact) if they expected that program or activity.",
+              "Note the incident number at the top of the page, plus the client and computer name.",
+              "Under **Westy's diagnosis**, press **Ask Westy to investigate** to have Westy inspect an online Windows computer. An administrator can cut it off under **Stop it from spreading** (technicians can check) or exclude an Agent alert under **False alarm from Milepost?**. Use GravityZone to stop a program or close the incident.",
+              "Wait a few minutes for the next check, or open the client on **Threats** and use **Check now**. Reopening the page also reads live status. Once a fresh, successful check sees it closed in GravityZone, it leaves **Open**, the computer's row updates, and any matching alert closes by itself."
             ]
           },
           {
@@ -2356,7 +2359,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Joined text of two approved changes: threats and detections, and cutting off and excluding from a threat page. Both checked against the Milepost code at ab6ee671. The rest is as approved for 4d7159f4."
+        "verdict": "The new step and link to Westy's diagnosis checked against the Milepost code. The other steps say the same as before, in fewer words."
       }
     },
     {
@@ -3038,6 +3041,122 @@
       "approval": {
         "approved_by": "opus-5.6",
         "verdict": "Every step, label, refusal and state checked against the Milepost code at 2580ef93: paid orders, included protection, what our Agent looks at. Tried in Milepost's help search."
+      }
+    },
+    {
+      "id": "mp-bitdefender-westy",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Ask Westy to investigate a Bitdefender threat",
+      "summary": "Ask Westy to inspect an online Windows computer for a Bitdefender threat, follow its progress, read each result and email, and handle common problems.",
+      "keywords": [
+        "EDR",
+        "incident",
+        "GravityZone",
+        "diagnosis",
+        "verdict",
+        "real attack",
+        "harmless",
+        "approval",
+        "2 hours",
+        "alert email",
+        "Earlier diagnoses"
+      ],
+      "ui_labels": [
+        "Westy's diagnosis",
+        "Computer",
+        "Choose a computer",
+        "Ask Westy to investigate",
+        "Ask again",
+        "Ask Westy again",
+        "Westy is on it.",
+        "You can close this page.",
+        "Ask first",
+        "Westy needs your OK for its next check.",
+        "Review and answer the check",
+        "See the checks",
+        "Stop",
+        "Checks",
+        "Email",
+        "Looks like a real attack",
+        "Needs a closer look",
+        "Westy thinks it is harmless",
+        "Set off by Milepost's own work",
+        "Westy thinks Milepost's own work set it off",
+        "Westy can't tell",
+        "In short",
+        "Next step",
+        "Everything Westy wrote",
+        "Earlier diagnoses",
+        "Not sent: no alert address is set.",
+        "Westy isn't available for this client now. Check Westy settings."
+      ],
+      "related": [
+        "mp-bitdefender-threats",
+        "mp-westy-chat",
+        "mp-westy-settings"
+      ],
+      "anchor": "bitdefender-westy",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 240,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-24",
+        "commit": "8ff498786a3ede868aaf9fffdb49ee32ce48a6c0"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What Westy does here, and what it never does.** Westy looks at the computer and tells you if the threat looks like a real attack and what to do next. It only looks and changes nothing. Technicians and administrators can both use it. This feature can be switched off. If you do not see **Westy's diagnosis** on a connected client's threat page, ask 8 West IT to turn it on."
+          },
+          {
+            "type": "paragraph",
+            "text": "**How to ask Westy.** Westy checks one online Windows computer at a time. Only one run can be open on a threat at once."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open the threat's page from **Threats**, **Computers**, or a threat alert.",
+              "Find **Westy's diagnosis** near the top of the page.",
+              "Check **Computer**. If Milepost matched one computer, its name is shown. Otherwise (no name, no match, or several computers), open **Computer** (**Choose a computer**) and pick an online Windows computer for this client.",
+              "Press **Ask Westy to investigate** (or **Ask Westy again** under **Ask again** after an earlier run). The card shows **Westy is on it.**"
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**While Westy works.** Westy runs up to 8 checks over a few minutes. The card updates on its own and shows **Computer**, **Asked by**, **Checks**, and what Westy is doing now (starting, waiting, running a check, waiting for an OK, or saving). If no OK is needed, the card says **You can close this page.** Westy asks for an OK before each check if your permission is **Ask first**, the client's Westy settings are **Ask first**, or the computer has an older Agent (marked **(asks for your OK before each check)**). Then keep the page open or come back: when Westy waits, the card shows **Westy needs your OK for its next check.** and **Review and answer the check** to answer it (other technicians see who it is waiting for). Only the person who asked or an administrator sees **Review and answer the check**, **See the checks**, and **Stop**. **Stop** ends the run, though a check already running still finishes. If Westy cannot finish within 2 hours, waiting time included, it stops and says so."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What each result means.** A finished run shows one of six results, **In short**, **Next step**, and **Everything Westy wrote** (or **Westy ended without a report.**). **Looks like a real attack** needs someone at once: the card says **Read the report now and act on it.** Then act on the computer and in GravityZone right away. **Needs a closer look** may be an attack: read the report and check the computer before closing. **Westy thinks it is harmless** is only an opinion, not proof: read why before closing. **Set off by Milepost's own work** means Milepost matched the command in its own jobs: read the report, then close in GravityZone. **Westy thinks Milepost's own work set it off** is not confirmed for everything in the threat: check before closing. **Westy can't tell** means the evidence is unclear: read what Westy found and check the computer yourself. If Milepost matched the command under another result, the card adds **Milepost ran the same command on this computer.** Up to five past runs stay under **Earlier diagnoses**, which flags any that said **Looks like a real attack**."
+          },
+          {
+            "type": "paragraph",
+            "text": "**The email.** Milepost emails your team's alert address when Westy finishes or could not finish (**Westy did not finish** and why), but not when someone presses **Stop** or if the feature is turned off. It has the result, client, computer, incident number and severity when known, what to do next, and a link to the threat, never the threat's details or Westy's report. Open the link to read the report. **Email** shows the send time in UTC, retries, failures, **Milepost can't tell if it was sent.**, or **Not sent: no alert address is set.**"
+          },
+          {
+            "type": "paragraph",
+            "text": "**When the button is not there.** If a run is open, wait or press **Stop**. For **Westy isn't available for this client now. Check Westy settings.** or **Westy is turned off or can't work on this computer.**, an administrator checks **Westy settings** and the client's Westy levels. If the computer is offline, wait until it is online, then reopen the page and ask again. If Westy needs a Windows computer with a current Milepost Agent, update the Agent on Windows or use GravityZone. For **Westy was asked a lot in a short time. Try again in a few minutes.**, wait and try again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When Westy did not finish.** For **A check waited 2 hours for approval.**, choose **Ask Westy again** and stay or return to answer each check. If the computer was busy for 2 hours, Bitdefender did not answer, or Westy did not finish within 2 hours, wait and choose **Ask Westy again**. For **Bitdefender says this threat is on another computer. Ask Westy again for that one.**, pick that computer. If the client is not connected, an administrator connects it first; if Bitdefender refuses to read threats, check the plan and access in GravityZone or ask an administrator or 8 West IT. For **Bitdefender no longer has this threat.**, check **Threats** or GravityZone. If the computer moved or was removed, check Milepost or GravityZone. If it was stopped or the person who asked can no longer use Milepost, choose **Ask Westy again**. If **Investigating threats was turned off.** or errors repeat, ask 8 West IT."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy can't do here.** Westy can be wrong, because an attacker can control text in a threat, so always check the evidence yourself. Nothing is repaired, stopped, or removed. The threat stays open in GravityZone until someone closes it there. Westy cannot check Mac or Linux computers, offline computers, or an unsupported Agent."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "Every step, label, result, reason and email rule read against the Milepost code of the pull request that adds it."
       }
     },
     {
