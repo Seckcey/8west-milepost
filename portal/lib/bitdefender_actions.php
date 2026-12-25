@@ -15,6 +15,7 @@ require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/bitdefender_deploy_store.php';
 require_once __DIR__ . '/bitdefender_customers.php';
 require_once __DIR__ . '/bitdefender_actions_wire.php';
+require_once __DIR__ . '/bitdefender_modules.php';
 require_once __DIR__ . '/mailer.php';
 
 /** Kind => feature: its switch in the configuration. label: what was asked. done: what came of it; %s is the subject's name. */
@@ -23,6 +24,11 @@ const MP_BD_ACTION_KINDS = [
     'reconnect' => ['feature' => 'isolation', 'label' => 'Reconnect to the network', 'done' => '%s was connected to the network again'],
     'exclusion_add' => ['feature' => 'exclusions', 'label' => 'Exclude an alert', 'done' => '%s was excluded'],
     'exclusion_remove' => ['feature' => 'exclusions', 'label' => 'Remove an exclusion', 'done' => 'This exclusion of %s was removed'],
+    // Which module, and on or off, comes from mp_bd_module_words().
+    'set_module' => ['feature' => 'modules', 'label' => 'Switch a module', 'done' => '%s: a module was switched'],
+    // Neither proves more: whether the program is gone, or which file it is, only our own Agent can tell.
+    'uninstall' => ['feature' => 'uninstall', 'label' => 'Uninstall Bitdefender', 'done' => "%s was taken off the client's list at Bitdefender, and Bitdefender made the uninstall task. A computer that is off gets the task later"],
+    'collect_logs' => ['feature' => 'logs', 'label' => "Collect Bitdefender's logs", 'done' => "Bitdefender finished collecting its logs on %s. Whether Milepost got the file is on the page of this computer"],
 ];
 /** Without a known outcome after this long, the email says so. */
 const MP_BD_ACTION_MAIL_AFTER_SECONDS = 900;
@@ -231,6 +237,7 @@ function mp_bd_action_audit(array $row): string
     $request = json_decode($row['request_json'], true, 16, JSON_THROW_ON_ERROR);
     $others = mp_bd_action_others($request);
     return ($row['client_id'] === null ? '' : 'client=' . (int)$row['client_id'] . ' ') . 'change=' . $row['kind'] . ' state=' . $row['state']
+        . (isset($request['module']) ? ' module=' . $request['module'] . ' to=' . ($request['enabled'] ? 'on' : 'off') : '')
         . ($row['reason'] === '' ? '' : ' reason=' . $row['reason']) . ($row['action_ref'] === '' ? '' : ' ref=' . $row['action_ref'])
         . (isset($request['alert']) ? ' alert=' . mp_bd_action_line($request['alert']) . ' for ' . count($request['client_ids']) . (count($request['client_ids']) === 1 ? ' client' : ' clients') . ($others === '' ? '' : " and $others") . ': ' . implode(',', $request['client_ids']) : '');
 }
@@ -242,12 +249,18 @@ function mp_bd_action_others(array $request): string
     return $n === 0 ? '' : ($n === 1 ? '1 other company' : "$n other companies");
 }
 
+/** The label and the words for one change, as in MP_BD_ACTION_KINDS. For a module they say which one, and on or off. */
+function mp_bd_action_words(array $row): array
+{
+    return $row['kind'] === 'set_module' ? mp_bd_module_words($row) : MP_BD_ACTION_KINDS[$row['kind']];
+}
+
 /** What came of a change that worked, as something of then: an email may be late, and by then somebody may have done the opposite. */
 function mp_bd_action_done(array $row, string $subject): string
 {
     [$at, $theirs] = mp_bd_action_confirmed($row);
     $at = substr($at, 0, 16) . ' UTC';
-    return sprintf(MP_BD_ACTION_KINDS[$row['kind']]['done'], $subject) . '. ' . ($theirs ? "Bitdefender confirmed it at $at." : "Milepost saw it at $at. When Bitdefender confirmed it is not known.");
+    return sprintf(mp_bd_action_words($row)['done'], $subject) . '. ' . ($theirs ? "Bitdefender confirmed it at $at." : "Milepost saw it at $at. Bitdefender gave no time of its own.");
 }
 
 /**
@@ -265,12 +278,12 @@ function mp_bd_action_confirmed(array $row): array
 /** Where one change stands, in one or two sentences. Escape it: the subject comes from a computer or from Bitdefender. */
 function mp_bd_action_text(array $row): string
 {
-    $kind = MP_BD_ACTION_KINDS[$row['kind']];
+    $kind = mp_bd_action_words($row);
     return match ($row['state']) {
         'done' => $row['reason'] === MP_BD_ACTION_ALREADY ? $row['subject'] . ' was already excluded for these clients. Nothing was changed.' : mp_bd_action_done($row, $row['subject']),
         // It takes a name only once, so a rule it did not list yet makes it refuse the next one.
-        'refused', 'failed' => $kind['label'] . ': not done. ' . ($row['kind'] === 'exclusion_add' && $row['reason'] === 'refused_by_bitdefender'
-            ? 'Bitdefender refused it. The exclusion may already be there: look at the list again in a few minutes.' : mp_bd_action_reason_text($row['reason'])),
+        'refused', 'failed' => $kind['label'] . ($row['reason'] === 'other_modules_changed' ? ': done, but not only that. ' : ': not done. ') . ($row['kind'] === 'exclusion_add' && $row['reason'] === 'refused_by_bitdefender'
+            ? 'Bitdefender refused it. The exclusion may already be there: look at the list again in a few minutes.' : mp_bd_action_reason_text($row['reason'], $row['kind'])),
         'unknown' => $kind['label'] . (mp_bd_action_open($row) ? ": it is not known yet whether this was done. Milepost keeps asking, and doesn't send it again."
             : ': Milepost could not find out whether this was done. ' . (isset(MP_BD_ACTION_REASONS[$row['reason']]) ? mp_bd_action_reason_text($row['reason']) : 'Look in GravityZone.')),
         default => $kind['label'] . ': on its way. Bitdefender has not confirmed it yet.' . ($row['reason'] === 'no_lookup' ? " Milepost can't get news about it right now." : ''),
@@ -278,8 +291,12 @@ function mp_bd_action_text(array $row): string
 }
 
 /** One sentence for each reason. One that Milepost does not know is never shown. */
-function mp_bd_action_reason_text(string $reason): string
+function mp_bd_action_reason_text(string $reason, string $kind = ''): string
 {
+    // A second uninstall would make Bitdefender delete its record for good, so the Gateway sends none.
+    if ($kind === 'uninstall' && $reason === 'already_so') return 'An uninstall was already sent, and what came of it is not known. A computer that was off may still do it. Look in GravityZone.';
+    // One that nobody knows the outcome of may still come, and another module would undo it. The Gateway takes only the same one again.
+    if ($kind === 'set_module' && $reason === 'in_progress') return MP_BD_ACTION_MODULE_WAITS;
     return MP_BD_ACTION_REASONS[$reason] ?? 'It was not accepted, and nothing was changed.';
 }
 
@@ -292,11 +309,13 @@ function mp_bd_action_line(string $text): string
 /** @param list<string> $clients their names. @return array{0:string,1:string} subject and body */
 function mp_bd_action_message(array $row, array $clients, string $baseUrl): array
 {
-    $kind = MP_BD_ACTION_KINDS[$row['kind']];
+    $kind = mp_bd_action_words($row);
     // Without news it may be done by now.
     [$first, $mark] = match ($row['state'] === 'running' && $row['reason'] === 'no_lookup' ? 'unknown' : $row['state']) {
         'done' => [mp_bd_action_done($row, mp_bd_action_line($row['subject'])), ''],
-        'failed' => ['This was not done. ' . mp_bd_action_reason_text($row['reason']), ' (not done)'],
+        // The module itself did change.
+        'failed' => $row['reason'] === 'other_modules_changed' ? ['This was done, but not only that. ' . mp_bd_action_reason_text($row['reason']), ' (other modules changed too)']
+            : ['This was not done. ' . mp_bd_action_reason_text($row['reason']), ' (not done)'],
         'running' => ['Bitdefender has taken this, but it is not done yet. The computer may be off. Milepost shows what comes of it.', ' (not done yet)'],
         default => ['Milepost could not confirm whether this was done. Look in Milepost or in GravityZone.', ' (not confirmed)'],
     };
@@ -308,7 +327,7 @@ function mp_bd_action_message(array $row, array $clients, string $baseUrl): arra
     ];
     $lines[] = '';
     $lines[] = "If nobody on your team did this, check who can sign in to Milepost as an administrator.";
-    if ($baseUrl !== '') $lines[] = rtrim($baseUrl, '/') . '/' . ($row['agent_id'] === null ? 'bitdefender_exclusions.php' : 'agent.php?id=' . (int)$row['agent_id']);
+    if ($baseUrl !== '') $lines[] = rtrim($baseUrl, '/') . '/' . ($row['agent_id'] === null ? 'bitdefender_exclusions.php' : (in_array($row['kind'], ['set_module', 'uninstall', 'collect_logs'], true) ? 'bitdefender_agent.php?id=' : 'agent.php?id=') . (int)$row['agent_id']);
     return ['Bitdefender: ' . $kind['label'] . $mark, implode("\n", $lines) . "\n"];
 }
 

@@ -30,7 +30,10 @@ remained unknown, so this UI acceptance does not establish new endpoint protecti
 | Check an already-requested installation | Computer panel, live installation review or approved receipt worker | Reads live provider evidence (never saved status); recovers and reconciles existing installations and creates no installation job |
 | Cut a computer off from the network or reconnect it | Active tenant admin | When switched on, open the **Network** card on a Windows computer's page (or **Stop it from spreading** on a threat page), check Bitdefender's live state, and press **Cut off from the network** (typing the computer's Bitdefender name for a server) or **Reconnect**. Technicians can open the page to check whether a computer is cut off. |
 | Exclude an alert from Milepost's Agent or remove an exclusion | Active tenant admin | When switched on (with **Threats** on for adding), open **Exclude this alert…** / **Exclude an alert…** on a threat page where Milepost's own Windows Agent started the flagged program, choose up to 100 connected clients, and press **Exclude this alert**; remove Milepost-shaped exclusions for this tenant's clients under **Excluded alerts**. Technicians can view **Excluded alerts**. |
-| Edit company/package/policy/license or MDR setup | Authorized GravityZone operator | GravityZone owns these settings; Milepost does not sell or edit them |
+| Switch a Bitdefender module on or off on one computer | Active tenant admin | When switched on, open **Bitdefender on this computer** on a Windows computer's page (under **Run**), check Bitdefender's live module list, and switch one of the seven changeable modules on or off (never Antimalware, Power user, web-protection parts, paid extras or any module on a server). |
+| Collect Bitdefender's logs from one computer | Active tenant admin | When switched on (with file transfer on and `bitdefender_agent_work` present), open **Bitdefender on this computer** on a Windows computer's page and press **Collect the logs**; Milepost's Agent prepares the folder, Bitdefender collects its logs, and Milepost's Agent copies the file back for the requesting administrator to download for 24 hours and deletes the copy on the computer. |
+| Uninstall Bitdefender from one computer | Active tenant admin | When switched on (with `bitdefender_agent_work` present), open **Bitdefender on this computer** on a Windows computer's page (or the link in a replacement section), review the checks (Windows workstations only, no paid order, and a recorded replacement first for an included place when moving is on), type the computer's Bitdefender name and press **Uninstall Bitdefender**; Milepost's Agent checks the computer itself to confirm **Removed**. |
+| Edit company, package, policy, license or MDR setup | Authorized GravityZone operator | GravityZone owns these settings; Milepost does not sell or edit them (switching a module on one workstation is separate) |
 | Stop a program or change an incident | Authorized GravityZone operator | Done in GravityZone; Milepost cannot stop a program or change an incident |
 
 **There is no automatic installation across a client's computers.** Client creation, mapping,
@@ -188,8 +191,9 @@ off (2)** followed by **Harbor - Windows - EDR on (3)**. A confirmed successor i
 when it appears in the live client catalogue. Until then the earlier packages are available.
 The install pages show the preparation notice only while that replacement is queued or submitted.
 Milepost retains up to 50 exact retired automatic names per client. Other manual and customer-order
-packages stay selectable. Installed computers keep their setup until reinstall, and installs already
-queued continue using their original package. GravityZone retains the earlier packages.
+packages stay selectable. Installed computers keep their setup unless someone changes a module on
+the computer or reinstalls Bitdefender, and installs already queued continue using their original
+package. GravityZone retains the earlier packages.
 
 The `bitdefender_edr_choice` audit entry records the actor, client, previous and new EDR mode,
 generation and whether a new package was queued. An explicit Off submission uses `edr_off_admin`.
@@ -516,7 +520,7 @@ The production entry (approved five-minute `8west` schedule):
 Ops manages this entry in its own file, `/etc/cron.d/milepost-bitdefender-status-refresh`. Check for it with `grep -r bitdefender_status_refresh /etc/cron.d/`; output goes to syslog under the tag `milepost-bitdefender-status-refresh`.
 Without the entry, Protection pages say "Not checked yet" or show older checks (and stop showing them after 24 hours), and the cron heartbeat check raises a heartbeat alarm.
 
-Every five minutes, the job first follows up open Bitdefender changes (cutting off, reconnecting and exclusions) within a 100-second budget per tenant, sends their emails to the tenant's alert address, and checks every 10 minutes whether settled isolated computers are still cut off. It then updates saved antivirus software summaries for up to 500 changed computers per tenant and asks Bitdefender for the due status answers, longest overdue first (incidents of at most 8 clients), at most 3 Bitdefender calls per second on average within a 4-minute run limit. With several allowlisted tenants, every run begins with the next tenant in turn so a tenant with many clients does not starve the others. It only reads from Bitdefender: it never sends a change again and never starts, repeats or changes an installation.
+Every five minutes, the job first follows up open Bitdefender changes (cutting off, reconnecting, exclusions, module changes, uninstalls and log collections) within a 100-second budget per tenant, sends their emails to the tenant's alert address, and checks every 10 minutes whether settled isolated computers are still cut off. Next, it spends up to 30 seconds per tenant starting removal checks on the computer for sent uninstalls, and up to 60 seconds per tenant advancing open log collections and removal checks (staying inside the 4-minute run limit with time left for one log-collection call to Bitdefender). It then updates saved antivirus software summaries for up to 500 changed computers per tenant and asks Bitdefender for the due status answers, longest overdue first (incidents of at most 8 clients), at most 3 Bitdefender calls per second on average within a 4-minute run limit. With several allowlisted tenants, every run begins with the next tenant in turn so a tenant with many clients does not starve the others. It never sends a change again, and never starts, repeats or changes an installation; the one change it can ask Bitdefender for is to collect the logs of a collection an administrator began, and everything else at Bitdefender it only reads.
 
 Each kind of answer is asked on its own interval (when its feature is enabled for the tenant):
 
@@ -527,7 +531,7 @@ Each kind of answer is asked on its own interval (when its feature is enabled fo
 
 When the current company list shows a client is not connected, Milepost records that without calling Bitdefender again for that client's computers, incidents, packages or plan. A question that fails is tried again after 5, 10, 20, then every 30 minutes. Failing questions show on their own pages; the job itself reports an error (exit code 1, shown by the heartbeat check) only when nothing at all was read for 30 minutes (or when a tenant pass fails), and then in every run until something is read again.
 
-Each normal run writes one line to syslog: `Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 incidents=0 failed_tenants=0`. `software` is the number of computers whose saved antivirus software summary was updated from Milepost inventory; `saved` is the number of status questions answered and saved; `failed` is the number of questions whose check or save failed; `skipped` is the number of due questions skipped (already running, checked recently, dropped, missing client or switched off); `calls` is the estimated number of Bitdefender API calls made (Gateway-only reads count as 0); `left` is the number of due questions left for the next run, because the 4-minute limit was reached or 8 clients had been asked for their incidents; `incidents` is the number of clients asked for their incidents; and `failed_tenants` is the number of tenants whose whole pass threw an error. When any Bitdefender changes are checked, settled or emailed during the run, `changes_checked=`, `changes_settled=` and `changes_mailed=` are added before `failed_tenants=` (only when non-zero). When threat alerts are on and any change during the run, `alerts_opened=`, `alerts_escalated=` and `alerts_resolved=` are added before `failed_tenants=` (only when non-zero). When the reader is off, the line is `Bitdefender status checks disabled.`; when the previous run still holds the lock, it is `Bitdefender status: the previous run is still working.`
+Each normal run writes one line to syslog: `Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 incidents=0 failed_tenants=0`. `software` is the number of computers whose saved antivirus software summary was updated from Milepost inventory; `saved` is the number of status questions answered and saved; `failed` is the number of questions whose check or save failed; `skipped` is the number of due questions skipped (already running, checked recently, dropped, missing client or switched off); `calls` is the estimated number of Bitdefender API calls made (Gateway-only reads count as 0); `left` is the number of due questions left for the next run, because the 4-minute limit was reached or 8 clients had been asked for their incidents; `incidents` is the number of clients asked for their incidents; and `failed_tenants` is the number of tenants whose whole pass threw an error. When any Bitdefender changes are checked, settled or emailed during the run, `changes_checked=`, `changes_settled=` and `changes_mailed=` are added before `failed_tenants=` (only when non-zero). When removal checks are started or open Agent work steps move during the run, `checks_begun=`, `checks_refused=`, `checks_failed=`, `work_moved=`, `work_ended=`, `work_failed=` and `work_left=` are added in the same way (only when non-zero). When threat alerts are on and any change during the run, `alerts_opened=`, `alerts_escalated=` and `alerts_resolved=` are added before `failed_tenants=` (only when non-zero). When the reader is off, the line is `Bitdefender status checks disabled.`; when the previous run still holds the lock, it is `Bitdefender status: the previous run is still working.`
 
 The production entry (five-minute schedule):
 
@@ -542,9 +546,30 @@ is on. Work from the new computer's live review panel; the old computer keeps it
 replacement section shows only what was recorded for the client (and company connection) the
 computer belongs to now.
 
-1. Remove Bitdefender from the old computer through the normal provider process first. A review
-   lasts 15 minutes, so removing Bitdefender from the old computer before recording the replacement
-   saves recording it twice.
+The order of the first two steps depends on whether `security_gateway.customer_uninstall_enabled`
+and `security_gateway.customer_uninstall_moves_enabled` are both on. The numbers below are this
+guide's. When both are on, the page itself counts: 1 record, 2 uninstall, 3 install, 4 finish.
+Quoted texts use the page's numbers.
+
+1. **Remove Bitdefender from the old computer, or record the replacement first.**
+   - **By hand (when uninstalling from Milepost for a move is off):** Remove Bitdefender on the old
+     computer yourself through the normal provider process first, and wait until Bitdefender no
+     longer shows it installed or licensed there. A recorded replacement lasts 15 minutes from when
+     the page to record it was opened, so removing Bitdefender before recording saves recording it
+     twice. Then continue at step 2.
+   - **In Milepost (when `customer_uninstall_enabled` and `customer_uninstall_moves_enabled` are
+     both on):** Record the replacement first (step 2 below), because Milepost's uninstall page
+     refuses to uninstall an included place until a replacement computer is recorded. Any admin or
+     technician who may install can record it; that installs nothing and starts the 15-minute clock
+     counted from when the page to record it was opened. Next, an **active tenant administrator**
+     uninstalls Bitdefender from the old computer in Milepost — once the replacement is recorded,
+     step 2 on the replacement section shows a link (**Uninstall Bitdefender from …**) for an
+     administrator, or "Ask an administrator to uninstall Bitdefender from … in Milepost." for a
+     technician (if Milepost can't uninstall it there, remove it on the old computer yourself). Wait
+     until the uninstall page says **Removed** and Bitdefender no longer shows the old computer
+     installed or licensed. If the 15 minutes run out while waiting, record the replacement again on
+     the new computer's page before step 3; anyone who may install can record it again, and whoever
+     records it last presses **Install replacement**.
 2. **Record replacement.** The customer has stated in the portal that the new computer is a different
    computer. As long as no replacement was recorded for this computer with its present client and
    company, **Record replacement** is under **Details, and replacing an old computer**, if the
@@ -554,13 +579,16 @@ computer belongs to now.
    finished replacement the panel shows only that result.
    Under **Old computer**, choose the computer it replaces (the choice starts blank), choose the
    package and press **Record replacement** (the form sends `INSTALL BITDEFENDER`, which the server
-   checks). This records the request only: nothing is installed or sent. The review lasts 15 minutes.
+   checks). This records the request only: nothing is installed or sent. The review lasts 15 minutes,
+   counted from when the page to record it was opened.
 3. **Install replacement on** followed by the computer's name. Once recorded, the replacement
    section appears directly on the review panel. It names the old computer ("Recorded: … replaces ….
-   Nothing is installed yet. Next is step 3.", or "Old computer: …" when it cannot be installed
-   yet), and its form names the package it will install ("Package for the moved protection: …", with
-   its modules and antivirus-removal behavior). The **Install replacement on** button is shown only
-   while any other installation could start, never beside an open question.
+   Nothing is installed yet. Next is step 3." when removing by hand, "Recorded: … replaces ….
+   Nothing is installed yet. Next is step 2." when uninstalling in Milepost is on, or "Old computer:
+   …" when it cannot be installed yet), and its form names the package it will install ("Package for
+   the moved protection: …", with its modules and antivirus-removal behavior). The **Install
+   replacement on** button is shown only while any other installation could start, never beside an
+   open question.
    A recorded replacement that cannot be installed says so on the page at once and has no button
    then: somebody else recorded it ("Only the staff member who recorded this replacement can install
    it. Nothing was sent."), its review is more than 15 minutes old ("The review of this replacement
@@ -955,19 +983,21 @@ is **Being cut off**, an administrator can already press **Reconnect** under "Ch
 **Which record at Bitdefender counts for a computer.** To act on a computer, Milepost looks up its
 Bitdefender record in the client's usable saved computer list, using only a proven link (a finished
 installation or a staff match answer, never a shared name alone). When Bitdefender keeps more than
-one proven record for a computer (for example after a reinstall), the one Bitdefender saw last
-counts; if two tie on last-seen time, Milepost refuses to guess and points to GravityZone. To
-decide whether a saved cut-off request still speaks for a computer (on its card, on a threat page
-and in offline alerts), Milepost checks in this order:
+one proven record for a computer (for example after a reinstall), Milepost picks the current record
+only when it is proven newer than every other linked record (see
+[Change a Bitdefender module on a computer](#change-a-bitdefender-module-on-a-computer)); otherwise
+Milepost refuses to guess and points to GravityZone. To decide whether a saved cut-off request still
+speaks for a computer (on its card, on a threat page and in offline alerts), Milepost checks in this
+order:
 
 1. **Staff's answer first:** if staff called that Bitdefender record an old record of this computer
    (without calling it this computer), it never counts, no matter what else is known or switched on.
    While staff match answers cannot be read, no saved request counts.
 2. **No usable computer list right now:** a saved request still counts, so a real cut-off is not
    forgotten while the client's computer list is missing or expired.
-3. **Usable computer list:** only the computer's current record counts, or — if two proven records
-   tie on last-seen time — any proven record still linked to the computer. A request for a record
-   that is no longer linked to this computer does not count.
+3. **Usable computer list:** only the computer's current record counts, or — when Milepost cannot
+   tell which proven record is current — any proven record still linked to the computer. A request
+   for a record that is no longer linked to this computer does not count.
 
 **Offline alerts.** Cutting a computer off takes Milepost's Agent offline. The offline alert sweep
 checks Milepost's own saved cut-off record (it asks Bitdefender nothing) and rewords the offline
@@ -1120,50 +1150,416 @@ background without resending and stops asking after 15 minutes (settling as unkn
 exclusion does not show in the list at Bitdefender." or "The exclusion is still in the list at
 Bitdefender.").
 
+## Change a Bitdefender module on a computer
+
+When `security_gateway.customer_modules_enabled` is on for a tenant, an active tenant administrator
+can switch one Bitdefender module at a time on or off on a Windows workstation. Only administrators
+can open this page; technicians and other roles do not see the card and receive HTTP 404 ("Computer
+not found.") from `bitdefender_agent.php`.
+
+**Where.** On a Windows computer's page (`agent.php`, under the **Run** tab), the **Bitdefender on
+this computer** card appears below **Bitdefender protection** (and **Network**, when isolation is
+on). It asks Bitdefender nothing on page load: it lists the enabled actions (or the latest still-open
+change or Agent work) and links through **Open Bitdefender on this computer** to
+`bitdefender_agent.php`. Opening `bitdefender_agent.php` loads at once and asks Bitdefender live
+("Asking Bitdefender about this computer. This can take a minute…", or **Show it** without
+JavaScript). **What is on is always Bitdefender's live answer** ("Bitdefender's answer at HH:MM UTC,
+for …."), never a saved status. While another change or Agent work on the page is under way, the
+list is hidden ("The list of modules comes back when the work on this page is over. The page updates
+by itself; you can leave it and come back."). While an uninstall is open at Bitdefender, and once
+Bitdefender or Milepost's Agent has confirmed it, the **Modules** section is hidden. If it ends
+without either confirming it, the section comes back.
+
+**What is shown.** Under **Modules**, the table lists all 16 Bitdefender modules in the Security
+Gateway's order with **State** (**On**, **Off** or **Not known**) and **Change**: Antimalware,
+Advanced threat control, Anti-exploit protection, Network attack defense, Firewall, Content control,
+Antiphishing, Traffic scan, User control, Device control, EDR sensor, Power user, Encryption, Update
+management, Integrity monitoring and Container protection. Only seven of them can be switched in
+Milepost: **Advanced threat control**, **Anti-exploit protection**, **Network attack defense**,
+**Firewall**, **Content control**, **Device control** and **EDR sensor**. Opening **Switch on…** or
+**Switch off…** shows what the computer gains or loses (switching **Firewall** off notes to check
+that Windows Firewall is on; switching **EDR sensor** off notes "Milepost then gets no more threats
+from this computer."; switching any module off notes "It stays off until someone switches it on
+again."), then **Switch `<Module>` on** or **Switch `<Module>` off**. Before sending, Milepost
+re-reads Bitdefender live (and the client's plan when switching **EDR sensor** on) and refuses
+without sending if the computer moved to another client, linked to another Bitdefender record,
+changed its Bitdefender name, or any module changed from what the person saw ("By now the modules at
+Bitdefender are not as you saw them. Nothing was sent. Look at them again before you change one.").
+Each drawn form carries a one-time key so submitting it again never sends the change twice.
+
+**Why some modules can't be changed here:**
+
+- **Antimalware:** "Milepost never changes this one. Without it the computer would have no
+  protection."
+- **Power user:** "With it on, the person at the computer could change protection settings. Change
+  it in GravityZone." Milepost blocks it even if the Security Gateway allows it.
+- **Antiphishing**, **Traffic scan** and **User control:** "This is a part of Bitdefender's web
+  protection. Change it in GravityZone."
+- **Encryption**, **Update management**, **Integrity monitoring** and **Container protection:**
+  "This is a paid extra, or not meant for this kind of computer. Change it in GravityZone."
+- **EDR sensor (switching on only):** Milepost reads the client's Bitdefender plan through the
+  provisioning identity. If the plan cannot be read, it says "Milepost doesn't know the client's
+  Bitdefender plan, so it can't tell whether EDR is included." If the plan is not **Secure Plus**,
+  **Secure Extra** or **Secure Unified**, it says "EDR can only be switched on here with the Secure
+  Plus, Secure Extra or Secure Unified plan. This client has another plan." Switching **EDR sensor**
+  off does not require reading the plan.
+- **State is Not known:** "Bitdefender doesn't say whether this is on."
+- **Gateway refusals:** If Bitdefender does not report all modules cleanly, Milepost blocks every
+  change ("This can't be changed safely. Bitdefender doesn't say everything about this computer's
+  modules, so a change could switch one off by mistake."). The Security Gateway can also mark one
+  module not changeable ("The Security Gateway doesn't allow a change of this module.") or disable
+  module changes for the tenant ("Changing modules is switched off at the Security Gateway for your
+  company."). The Security Gateway checks more when the change is sent, so a change that was offered
+  can still end as "…: not done. Bitdefender doesn't say everything about this computer's modules,
+  so a change could switch one off by mistake." Nothing was changed then.
+
+**Servers.** A computer counts as a server if either Bitdefender or Milepost's own operating system
+name says it is a server. Every changeable module is blocked on a server ("Modules are not changed
+on a server here, because Bitdefender may ask for a restart.").
+
+**What Bitdefender may change besides.** Every module review warns of two side effects:
+
+- "With this change Bitdefender also updates its agent on this computer to the newest version."
+- "The computer may ask for a restart."
+
+The Security Gateway receipt also records every module's state before and after the change. Once a
+change settles with both readings, Milepost shows "Bitdefender reported before and after: …." If any
+other module changed state without being asked, the page highlights **"Changed too, although nobody
+asked for it:** …. If that is not wanted, switch it back, here or in GravityZone." When the Gateway
+settles a change as `failed` for `other_modules_changed`, the result says "…: done, but not only
+that. Other modules changed too. Compare what was on before and after."
+
+**When the outcome is not known, and the 30-day hold.** While a module change is still open
+("…: it is not known yet whether this was done. Milepost keeps asking, and doesn't send it again."),
+Milepost holds every module button on the page ("Milepost does not know yet whether the change above
+was done. You can change a module again when it does." / "Waiting for the change above.") and never
+resends the request. The Gateway follows a computer change for up to 24 hours; Milepost stops asking
+after 25 hours and settles it as unknown ("…: Milepost could not find out whether this was done.").
+Because Bitdefender may still carry out that change later (for example when an offline computer
+comes back on), changing a different module would send an outdated module list and could undo it.
+Once an unknown module change settles, the page shows: "If the list doesn't show this change, ask
+for the same one again: `Switch <Module> on/off`. Until Bitdefender shows it, for up to 30 days,
+another module can be refused here, because this change may still be carried out."
+
+- The way out is to check the live list and, if the change is not shown, ask for the **same** change
+  again. If even the same change is refused, the earlier task is still waiting for the computer: try
+  again later, or stop it in GravityZone.
+- If an administrator asks for a **different** module during those 30 days and the Gateway refuses
+  it (`in_progress`), Milepost keeps showing the earlier unknown change above that refusal so the
+  administrator can see which exact change to repeat. Once the 30 days pass (or no earlier unknown
+  change is waiting), an old refusal shows "Another change was still open at Bitdefender then, or an
+  earlier one could still be carried out. If the list does not show this one and you still want it,
+  ask for it again."
+
+**When Bitdefender has two records of a computer.** When Bitdefender was installed again,
+Bitdefender keeps the earlier record beside the new one and can go on calling the earlier record
+online for up to an hour after its program is gone. For switching modules, collecting logs,
+uninstalling and cutting off/reconnecting, Milepost looks up the computer's proven linked records in
+the client's current saved computer list (`mp_bd_isolation_latest()` in
+`portal/lib/bitdefender_isolation.php`) and acts only on the single record proven to be the one the
+computer has now. One linked record beats another only when Bitdefender reports a last-seen time for
+the other record AND either:
+
+- Bitdefender last saw this record later than the other, and the other is not the only one
+  Bitdefender calls online; or
+- Bitdefender gives no last-seen time for this record, calls only this record online (not the
+  other), and its online contact time is more than 1 hour after the other record's last-seen time.
+
+A record is chosen only if it beats every other linked record of the computer. Whenever Milepost
+cannot prove which record is current, it does nothing and shows "Bitdefender has more than one
+record of this computer, and Milepost can not tell which one is current. Use GravityZone." Then
+GravityZone is the way.
+
+## Collect Bitdefender's logs from a computer
+
+When `security_gateway.customer_logs_enabled` is on for a tenant (with `file_transfer` on and
+`bitdefender_agent_work` present), an active tenant administrator can collect Bitdefender's support
+logs from a Windows computer under **Bitdefender's logs** on `bitdefender_agent.php`. The computer's
+Milepost Agent must support PowerShell jobs and file transfers. The person at the computer can go on
+working, and the administrator can leave the page once started: the page advances a requester's own
+collection every 10 seconds while open, and the five-minute status refresh job advances every open
+collection in the background.
+
+**Folder on the computer.** `C:\Program Files\8 West IT\BitdefenderLogs`. Milepost's Agent checks
+that `C:\Program Files`, `C:\Program Files\8 West IT` and `BitdefenderLogs` are ordinary folders
+(never links) and that `BitdefenderLogs` has protected permissions owned by and allowing only
+`SYSTEM` and `Administrators`. If an existing folder is a link or allows other users, Milepost
+leaves it alone and stops immediately so a person can check the computer. Each new collection
+empties, deletes and recreates `BitdefenderLogs` before Bitdefender runs.
+
+**Steps in order:**
+
+1. **Prepare the folder (Milepost's Agent):** Runs a fixed PowerShell script (queued via polling in
+   the requesting administrator's name and checked by SHA-256) that recreates
+   `C:\Program Files\8 West IT\BitdefenderLogs` empty and checks free disk space. If drive `C:` has
+   less than 1 GB free, the collection stops ("The computer has less than 1 GB of free space, and
+   logs could fill it.").
+2. **Collect logs (Bitdefender):** Milepost checks the computer live and sends one `collect_logs`
+   request through the Security Gateway (using a stable key for this step so it is never sent
+   twice). Bitdefender collects its logs into `BitdefenderLogs`. This can take several minutes.
+3. **Find the file (Milepost's Agent):** Runs a fixed script that rechecks the folder, finds the
+   newest ordinary file directly inside `BitdefenderLogs` (skipping links and subfolders), confirms
+   no program still holds it open, and returns its name and size. An empty file is retried; a file
+   over 100 MB stops here without copying.
+4. **Copy the file (Milepost's Agent / File transfer):** Starts a normal administrator `file_pull`
+   transfer in the requesting administrator's name to copy the file into Milepost's private transfer
+   storage.
+5. **Delete the copy on the computer (Milepost's Agent):** Once Milepost holds the verified file, a
+   fixed script deletes that exact file from `BitdefenderLogs` and the collection finishes ("Milepost
+   has the logs."). If the copy on the computer cannot be deleted (see **How long Milepost keeps
+   trying** below), the collection still finishes and shows "A copy is still on the computer,
+   because it could not be deleted: …. Delete it there, or collect the logs again: that empties the
+   folder."
+
+**Who can download, and for how long.** Only the administrator who asked for the logs can download
+the file, for **24 hours** from when the file transfer began ("You can download it until …. Then
+Milepost deletes it."). After 24 hours Milepost deletes the stored file ("Milepost had the logs and
+deleted them after 24 hours. Collect them again if you still need them."). Another administrator
+viewing the page sees "Only … can download it, until …. Ask … for the file, or collect the logs
+again yourself." If `file_transfer` is turned off while a file is waiting, it cannot be downloaded
+until file transfer is on again. If the same administrator starts a newer collection while an
+earlier file of theirs is still within its 24 hours (and file transfer is on), the earlier download
+button stays available ("The logs you collected before are still here too:").
+
+**When the computer is off, the file is too big, or the transfer fails:**
+
+- **Computer is off or offline:** Waiting for the computer is not a failed try. An offline
+  computer can still start a collection ("Bitdefender says that the computer is offline now, so it
+  begins when it is back."). On Agent steps, Milepost does not queue a job while the computer is
+  offline, and waits until it is back. On the Bitdefender step, if Bitdefender refuses because the
+  computer is offline, Milepost waits and asks again later. If the computer goes offline partway
+  through copying the file, Milepost waits for it to come back without using up a try or the
+  transfer-slot wait (see **How long Milepost keeps trying** below).
+- **File is too big:** The file transfer limit is **100 MB**. A larger file ends as "The file with
+  the logs is too big for Milepost to copy. The limit is 100 MB." Milepost leaves the file on the
+  computer and shows its exact path (`C:\Program Files\8 West IT\BitdefenderLogs\…`) and size with
+  "You can copy it yourself in a remote session. Copy it first: collecting the logs again deletes
+  this file from the computer."
+- **Transfer fails:** If another transfer is running, Milepost's transfer store is full, or file
+  transfer is off when copying begins, Milepost waits and tries again while the computer is online
+  before failing (see **How long Milepost keeps trying** below). An online failure partway through
+  copying is tried again. A refused file name, missing/unreadable file, cancelled transfer or
+  deactivated administrator ends immediately. Whenever a collection fails after our Agent found a
+  non-empty file, the file stays in `BitdefenderLogs` and the page gives its path and size so you
+  can copy it in a remote session before collecting again.
+
+**How long Milepost keeps trying.** A collection gives up **7 days** after it was started if it has
+not finished ("Milepost did not get the logs. It was not done within 7 days."). Within those 7 days:
+
+- **Computer off or busy:** The five-minute job looks again until the computer is back. Waiting for
+  the computer is not a failed try. Only a script that it had already begun and never answered
+  counts as one.
+- **Preparing, finding and copying:** Up to **3 attempts in all**, with the next runs of the
+  five-minute job, except unsafe folder links/permissions, low disk space, a refused file name, a
+  missing or unreadable file, a cancelled transfer or a deactivated administrator, which fail at
+  once.
+- **Asking Bitdefender:** When Bitdefender or the Gateway cannot be asked (or another change is in
+  progress or evidence is stale), up to **15 attempts**, one with each run of the five-minute job,
+  which is about 70 minutes. Once sent, Bitdefender's task receipt is followed for up to 25 hours
+  (the Gateway follows for 24 hours).
+- **All places for file transfers taken (or storage full, or file transfer off):** Milepost tries
+  again with each run of the five-minute job, for about **30 minutes** while the computer is online.
+- **Deleting the copy on the computer:** Up to **3 attempts in all**, and at most **24 hours** from
+  when that began. After 3 failed attempts the file can still be downloaded until its own 24 hours
+  are over. After 24 hours without deleting it (the computer stayed off), Milepost's own file has
+  expired by then. Both show the notice about the copy that is left.
+- Archiving the computer, moving it to another client, or removing the requester's administrator
+  role stops the collection at once.
+
+## Uninstall Bitdefender from a computer
+
+When `security_gateway.customer_uninstall_enabled` is on for a tenant (and `bitdefender_agent_work`
+is present), an active tenant administrator can ask Bitdefender to uninstall its agent from a
+Windows workstation under **Uninstall Bitdefender** on `bitdefender_agent.php`. Milepost never sends
+a second uninstall after one that was sent, or may have been sent, for this computer. One that was
+refused or failed can be asked for again.
+
+**What is checked first.** Both when the page loads and again live right before sending, Milepost
+checks the computer (including earlier or archived enrollments linked by Bitdefender records or
+physical bindings) and refuses to uninstall when any of these holds:
+
+- **Server or unknown Windows edition:** Only Windows desktop workstations are allowed ("Milepost
+  can't uninstall Bitdefender from a server yet. Ask 8 West if it has to be removed." or "Milepost
+  doesn't know yet whether this computer runs Windows for desktops or for servers. Keep it online
+  until its Windows version shows on its page. Then open this page again.").
+- **Open installation:** An installation on this computer is still open or unproven.
+- **Paid order:** A paid Secure Plus order protects this computer or an earlier enrollment of it
+  ("This computer has a paid Secure Plus order. The client may go on paying for it after an
+  uninstall, and Milepost can't end the order. Ask 8 West before you remove the protection.").
+- **Included place and replacement:**
+  - If this computer is the **new** computer of an open replacement, finish that replacement or wait
+    15 minutes for an unstarted record to expire first.
+  - If Milepost cannot tell for certain whether this computer holds an included place, or its
+    included place is not yet confirmed at the Security Gateway, uninstalling is refused.
+  - If this computer holds a confirmed included place and
+    `security_gateway.customer_uninstall_moves_enabled` is off, Milepost refuses ("This computer has
+    the client's included protection. Remove Bitdefender on the computer itself. The protection can
+    move to another computer only while Bitdefender still has its record of this one, and an
+    uninstall from here could delete that record. The installation page of the new computer shows
+    the next steps.").
+  - When `customer_uninstall_moves_enabled` is on, a replacement computer must be recorded first
+    (otherwise Milepost refuses with **Record replacement** instructions and a link to **Computers
+    of this client**). Uninstalling is also refused if that replacement's installation already
+    started or if the recorded replacement computer already received Bitdefender or a paid order
+    in another way.
+- **Live Gateway check or changed state:** Bitdefender must also allow the uninstall, and nothing
+  about the computer's client, Bitdefender record, Bitdefender name, paid orders, included place,
+  replacement or old-record warnings may change between opening the page and submitting ("What
+  Milepost knows about paid orders and included protection has changed since you opened this page.
+  Read it again before you uninstall Bitdefender. Nothing was sent.").
+
+**Warnings in the form and the typed name.** The form warns that Bitdefender will no longer protect
+the computer and nothing takes its place by itself, that the client's bill in Coastmark does not
+change (Coastmark counts computers in Milepost, not Bitdefender), and that an uninstall cannot be
+undone here (only reinstalled).
+
+- **Warning about a computer whose record staff called an old one:** If staff previously answered
+  **It is an old record** for a Bitdefender record of this computer, and another computer of this
+  same client (or an earlier enrollment of it) linked to that record has a paid Secure Plus order or
+  an included place, Milepost cannot tell whether both are the same physical computer or two
+  computers that merely shared a name. The form does not block automatically; instead it warns:
+  **"Staff called a record of … at Bitdefender an old one of this computer. It has a paid Secure
+  Plus order.** If both are the same computer, don't uninstall Bitdefender here. Ask 8 West first."
+  (or **"It has, or may have, the client's included protection."**). Verify whether both are the
+  same physical computer before continuing; if they are the same computer, stop and ask 8 West first
+  so the client is not left paying for an unprotected computer or losing an included place. (Entries
+  of other clients are never named here.)
+- **Typed name:** To submit, the administrator must type the computer's exact name at Bitdefender
+  (letter case does not matter; spaces at the ends are trimmed) under **Type the computer's name to
+  confirm:** and press **Uninstall Bitdefender**. A mismatch sends nothing ("The name you typed is
+  not …. Nothing was sent.").
+
+**How removal is confirmed.** Once sent, the page shows two separate lines — **At Bitdefender:** and
+**On the computer:** — because Bitdefender's answer and the computer itself can disagree:
+
+- **Bitdefender** may confirm that it removed the computer from the client's list and created the
+  uninstall task (an offline computer still gets that task later), or Bitdefender **may never
+  confirm** the uninstall (its receipt settles as unknown after 24–25 hours) and **can go on listing
+  the computer** for a while.
+- **Milepost's Agent decides "Removed".** Without waiting for Bitdefender to confirm, the
+  five-minute status refresh job starts a read-only PowerShell check on the computer for any sent,
+  unknown or done uninstall (within 30 days). Our Agent looks for the Bitdefender Endpoint Security
+  registry key (64-bit and 32-bit views) and the `EPSecurityService` and `EPIntegrationService`
+  services — never taking an unreadable check as removed. While Bitdefender is still installed (or a
+  check fails temporarily), Milepost checks again every 5 minutes during the first hour, then every
+  hour, for up to 7 days, waiting automatically while the computer is offline. When our Agent finds
+  neither the key nor either service, the check ends as **Removed** with the time the computer
+  finished the check.
+
+**What each heading on the page means:**
+
+- **Being uninstalled:** Milepost is sending the request or Bitdefender is still running it, and our
+  Agent has not found the program gone yet.
+- **Removed:** Milepost's Agent looked on the computer and did not find Bitdefender there any more,
+  and Milepost has a current list of this client's computers from Bitdefender with no newer sighting
+  of this computer's name since.
+- **Was removed:** Milepost's Agent found Bitdefender gone, **but** either Milepost has no current
+  list of this client's computers from Bitdefender ("Milepost has no current list of this client's
+  computers at Bitdefender, so it can't tell whether Bitdefender was installed again since."), or
+  Bitdefender has seen an unlinked computer with this name since ("Bitdefender has seen a computer
+  with this name since. If Bitdefender was installed here again, link that record on the page of
+  this computer."). If a linked record of this computer is seen by Bitdefender again (or called
+  online more than 1 hour after removal for the uninstalled record), or Bitdefender is installed
+  again from Milepost, the earlier uninstall no longer applies.
+- **Removal not confirmed yet:** Bitdefender's request is no longer `sending`/`running` (for example
+  it is `done` or `unknown`), our Agent has not found Bitdefender gone yet, and Milepost is still
+  checking (either Bitdefender's receipt is still open or our Agent's check is still open).
+- **Removal not confirmed:** **Final.** Milepost has stopped checking — Bitdefender's receipt is no
+  longer open and our Agent never confirmed removal (for example, 7 days ran out, the requester
+  stopped being an administrator, or the Agent could not run the check). **A person must look on the
+  computer itself** to verify whether Bitdefender is still installed. If Bitdefender did not confirm
+  it either, the page says "Neither Bitdefender nor Milepost's Agent could confirm that Bitdefender
+  is gone." If Bitdefender confirmed its side, the page says "Treat this computer as unprotected
+  from now on."
+- **No heading, but "Uninstall Bitdefender: not done. …":** the uninstall was refused or failed.
+  When the checks still allow it, the form is there again and an administrator can ask once more.
+
+**What comes next:**
+
+- **Ordinary computer:** Once the page says **Removed** (or after you confirm on the computer that
+  it is gone), use **Install Bitdefender again** if the computer needs protection again. Remember
+  that Coastmark billing does not change until the computer itself is removed from Milepost.
+- **Included place with a recorded replacement:** Wait until the page says **Removed** (or confirm
+  on the computer), then follow the link to **the replacement on …** on the new computer's
+  installation page. Whoever recorded the replacement presses **Install replacement** there (if the
+  15-minute review has expired or the installation failed, record the replacement again first —
+  anyone who may install can do that). While Bitdefender itself has not confirmed the uninstall, it
+  may still list the old computer for a while and refuse **Install replacement**; try again later.
+  Once the new computer shows **Protected**, press **Finish replacement** there — only then does the
+  included protection move.
+- **Included place without a replacement recorded:** The uninstalled computer cannot get the
+  client's included protection back; open the installation page of the new computer and press
+  **Record replacement**.
+
 ## What is written down and emailed
 
-Every cut-off, reconnect, exclusion add and exclusion removal is written to `bitdefender_actions`
-before Milepost sends anything to the Security Gateway. No installer links, keys or raw provider
-error texts are stored.
+Every cut-off, reconnect, exclusion add, exclusion removal, module change, uninstall and Bitdefender
+log-collection request is written to `bitdefender_actions` before Milepost sends anything to the
+Security Gateway. Every log collection and post-uninstall removal check also has one row in
+`bitdefender_agent_work` recording its step, reason, job and transfer references, and (for logs) the
+file name and byte size. These tables hold no installer links, keys, log file contents or raw
+provider error texts. The log file itself is only in Milepost's private transfer storage, for 24
+hours.
 
-**Audit entries.** Each change writes two entries to the audit log:
+**Audit entries.** Changes and Agent work write these entries to the audit log:
 
-- **`bitdefender_change_asked`** (with the person): written when the administrator submits the
-  change, before Milepost calls the Security Gateway. It records the administrator's user ID and
-  request address, the computer ID (for computer changes), the client ID (when a Milepost client
-  applies), `change=` (`isolate`, `reconnect`, `exclusion_add` or `exclusion_remove`),
-  `state=sending`, and for exclusions the alert name and client IDs (plus any unmapped company
-  count).
+- **`bitdefender_change_asked`** (with the person): written before Milepost calls the Security
+  Gateway (for `collect_logs`, when the collection reaches the Bitdefender step). It records the
+  administrator's user ID and request address (no address when the background job sends a log
+  collection; `bitdefender_logs_asked` has it), the computer ID (for computer changes), the client
+  ID (when a Milepost client applies), `change=` (`isolate`, `reconnect`, `exclusion_add`,
+  `exclusion_remove`, `set_module`, `uninstall` or `collect_logs`), `state=sending`, for `set_module`
+  `module=<name> to=<on|off>`, and for exclusions the alert name and client IDs (plus any unmapped
+  company count).
 - **`bitdefender_change_result`** (without a person): written once, in the same transaction that
-  settles the row, with no user ID and no request address. Settlement may happen later in the
-  background job or when another person opens a page, while `bitdefender_change_asked` already
-  records who asked and from where. It carries the same identifiers plus the final `state=`
-  (`done`, `failed`, `refused` or `unknown`), `reason=` (if any) and `ref=` (receipt or rule
-  reference, if any).
+  settles the `bitdefender_actions` row, with no user ID and no request address. Settlement may
+  happen later in the background job or when another person opens a page, while
+  `bitdefender_change_asked` already records who asked and from where (no address when the
+  background job sends a log collection; `bitdefender_logs_asked` has it). It carries the same
+  identifiers plus the final `state=` (`done`, `failed`, `refused` or `unknown`), `reason=` (if any)
+  and `ref=` (receipt or rule reference, if any).
+- **`bitdefender_logs_asked`** (with the person): written when an administrator starts a log
+  collection (before the collection may wait for the computer or Bitdefender), recording the
+  administrator's user ID, request address, computer ID, `client=` and `work=`. (A post-uninstall
+  removal check writes no separate asked entry because the uninstall already wrote
+  `bitdefender_change_asked`.)
+- **`queue_job`** (with the requesting administrator): written each time Milepost's Agent queues one
+  of the fixed PowerShell scripts, with `type=powershell via=poll job=<id> bitdefender_step=<step>`
+  (`prepare`, `find`, `clean` or `check`).
+- **File transfer entries:** copying and downloading a collected log file write Milepost's standard
+  transfer entries (`file_transfer_request`, `file_transfer_result`, `file_transfer_download`, and
+  `file_transfer_refused` if refused) in the requesting administrator's name, with transfer ID,
+  `direction=pull`, outcome, byte size, SHA-256 and remote path.
 
 **One email to the tenant's alert address.** The five-minute status refresh job sends at most one
-plain-text email per change to the tenant's configured alert email recipients (nothing is sent if
-no recipients are configured). No email is sent for a refused request (nothing was changed) or
-for an exclusion that was already covered (nothing changed). For every other change, the job claims
-and sends the email once the change settles — or after 15 minutes if the change is still open (so
-the team is told even while a computer is off or the outcome is unconfirmed). Failed sends are
-retried up to 3 times.
+plain-text email per `bitdefender_actions` row to the tenant's configured alert email recipients
+(nothing is sent if no recipients are configured). No email is sent for a refused request (nothing
+was changed), for an exclusion that was already covered (nothing changed), or for a log collection
+that failed before asking Bitdefender. Our Agent's own steps (`bitdefender_agent_work`: folder
+preparation, file transfer, cleanup and removal check) do not send separate emails. For every other
+change, the job claims and sends the email once the change settles — or after 15 minutes if the
+change is still open (so the team is told even while a computer is off or the outcome is
+unconfirmed). Sending is tried up to 3 times in all.
 
 The email subject is `Bitdefender: <action>` (`Cut off from the network`, `Reconnect to the
-network`, `Exclude an alert` or `Remove an exclusion`), with ` (not done)` when failed,
+network`, `Exclude an alert`, `Remove an exclusion`, `Switch <Module> on`, `Switch <Module> off`,
+`Uninstall Bitdefender` or `Collect Bitdefender's logs`), with ` (other modules changed too)` when a
+module change failed for `other_modules_changed`, ` (not done)` when failed for any other reason,
 ` (not done yet)` when still running, or ` (not confirmed)` when unknown or news is unavailable.
-The body states the outcome, what was asked for, the client or clients (or "not known in Milepost"),
-who asked for it, when it was asked for, the warning "If nobody on your team did this, check who
-can sign in to Milepost as an administrator.", and a link to the computer page or **Excluded
-alerts**.
+The body states the outcome (for `uninstall`, Bitdefender's side; for `collect_logs`, that
+Bitdefender finished collecting and that the computer's page shows whether Milepost got the file),
+what was asked for, the client or clients (or "not known in Milepost"), who asked for it, when it
+was asked for, the warning "If nobody on your team did this, check who can sign in to Milepost as an
+administrator.", and a link to `bitdefender_agent.php` (for module changes, uninstalls and log
+collections), `agent.php` (for cut-off and reconnect) or **Excluded alerts** (for exclusions).
 
 **Which time each text shows.** Milepost keeps three clocks distinct in UTC and names which one it
 is showing:
 
 - **Asked (`created_at`):** when the administrator submitted the request. Shown in the email
   (`Asked for at: <time> UTC`), on a repeated submission of the same form ("This form was already
-  sent at <time> UTC, and nothing was sent again."), on a computer or threat page for an
-  unsuccessful or unknown request ("Asked for at <time> UTC."), and in an unconfirmed offline alert
+  sent at <time> UTC, and nothing was sent again."), on a computer, threat or agent-action page
+  ("Asked for by …, …." or "Asked for at <time> UTC."), and in an unconfirmed offline alert
   ("Offline — someone asked Bitdefender to cut it off from the network (<time> UTC), not
   confirmed.").
 - **Confirmed by Bitdefender (`completed_at` on the Gateway receipt):** when Bitdefender confirmed
@@ -1174,13 +1570,16 @@ is showing:
 - **Seen by Milepost (`settled_at`):** when Milepost saw that the change had taken effect, used
   whenever there is no Bitdefender confirmation time (always for exclusions, which have no receipt,
   and for any computer change settled without `completed_at`). Every text says so explicitly:
-  "Milepost saw it at <time> UTC. When Bitdefender confirmed it is not known." in the done message
-  and email, "Cut off from the network (Milepost saw it at <time> UTC; when Bitdefender confirmed it
-  is not known)" on the card and page, and "Offline — cut off from the network on purpose (Milepost
-  saw it <time> UTC; when it was confirmed is not known)." in the offline alert.
+  "Milepost saw it at <time> UTC. Bitdefender gave no time of its own." in the done message and
+  email, "Cut off from the network (Milepost saw it at <time> UTC; when Bitdefender confirmed it is
+  not known)" on the card and page, and "Offline — cut off from the network on purpose (Milepost saw
+  it <time> UTC; when it was confirmed is not known)." in the offline alert.
 
 Live page reads separately label the current check time ("Bitdefender's answer at HH:MM UTC." on
-`bitdefender_isolate.php` and "Read from Bitdefender at HH:MM UTC." on `bitdefender_exclusions.php`).
+`bitdefender_isolate.php`, "Bitdefender's answer at HH:MM UTC, for …." on `bitdefender_agent.php`,
+and "Read from Bitdefender at HH:MM UTC." on `bitdefender_exclusions.php`). Post-uninstall removal
+confirmation separately shows when Milepost's Agent finished its check on the computer ("Removed.
+Milepost's Agent looked on … and did not find Bitdefender there any more.").
 
 ## Switching cutting off and excluding alerts on and off
 
@@ -1226,6 +1625,83 @@ leaves read-only follow-up working as long as the reader (`security_gateway.enab
 - Offline alerts keep showing the cut-off message for computers that remain cut off in Milepost's
   record until Bitdefender confirms they are reconnected or the record no longer counts.
 
+## Switching modules, logs and uninstall on and off
+
+Prerequisites: `security_gateway.enabled` is on, `security_gateway.customer_companies_enabled` is
+boolean `true`, `security_gateway.customer_tenant_slugs` lists the allowed tenants,
+`portal/db/migrations/2026-12-24_bitdefender_actions.sql` is applied, the dedicated actions
+credentials (`security_gateway.customer_actions_key_id` and
+`security_gateway.customer_actions_hmac_secret`) are set in `config.php` without reusing any other
+channel's key or secret, and the five-minute status refresh cron
+(`/etc/cron.d/milepost-bitdefender-status-refresh`) is running.
+
+Additional prerequisites for specific features:
+
+- Switching **EDR sensor** on also needs the provisioning identity
+  (`security_gateway.customer_provisioning_enabled` and its credentials) so Milepost can read the
+  client's Bitdefender plan. Without it, EDR can still be switched off, and switching it on is
+  refused.
+- **Collecting logs** also needs `file_transfer.enabled` on (default `true` when omitted) and a
+  private `file_transfer.storage_dir` outside the application and document roots.
+- **Uninstalling an included place** also needs `customer_protection.enabled` and
+  `customer_protection.replacement_enabled` on so a replacement computer can be recorded first.
+
+Switch on in this order:
+
+1. **Apply the migration:** apply `portal/db/migrations/2026-12-24_bitdefender_agent_work.sql`
+   through the normal migration release. It adds `bitdefender_agent_work` and changes no existing
+   table, trigger or switch. **Without `bitdefender_agent_work`, only modules are offered:**
+   Milepost hides logs and uninstall even if their switches are `true`, because logs need that table
+   and an uninstall could never be checked on the computer.
+2. **Security Gateway first:** enable the matching modules, logs and/or uninstall switches on the
+   Security Gateway for the tenant, and verify the dedicated actions HMAC identity is allowed to use
+   them.
+3. **Verify `file_transfer` (if enabling logs):** confirm `file_transfer.enabled` is boolean `true`
+   or left out and `file_transfer.storage_dir` is present, writable and private.
+4. **Enable each switch on its own in `config.php`** (under `security_gateway`, all default `false`
+   and literal boolean `true` only):
+   - `customer_modules_enabled`: switch a Bitdefender module on or off on one workstation.
+   - `customer_logs_enabled`: collect Bitdefender's logs from one computer.
+   - `customer_uninstall_enabled`: uninstall Bitdefender from one workstation (without an included
+     place).
+   - `customer_uninstall_moves_enabled`: also allow uninstalling a workstation that holds a client's
+     included place once a replacement computer is recorded. **Turn this on only after a supervised
+     test proves Bitdefender still answers for the removed computer's record**, because the Security
+     Gateway moves an included place only while it can read that record. By itself it does nothing
+     while `customer_uninstall_enabled` is `false`.
+
+Switch off in the opposite order: set the switch(es) in `config.php` to `false` before turning off
+the Security Gateway's side. Each switch can be turned off on its own. Turning off
+`customer_uninstall_moves_enabled` alone stops uninstalling computers with an included place (the
+replacement steps return to removing by hand first) while ordinary workstation uninstalls stay on.
+
+**What still works while a switch is off.** Turning off `customer_modules_enabled`,
+`customer_logs_enabled` or `customer_uninstall_enabled` hides that section and stops new requests of
+that kind (with all three off, the card on `agent.php` is hidden and `bitdefender_agent.php` returns
+HTTP 404). As long as the reader (`security_gateway.enabled`, `customer_companies_enabled` and
+`customer_tenant_slugs`) and the Security Gateway remain on:
+
+- The five-minute status refresh job keeps checking every open `set_module`, `uninstall` and
+  already-sent `collect_logs` request (using the reader key, never resending), settles it, writes
+  `bitdefender_change_result` to the audit log, and sends its one email to the tenant's alert
+  address (including the 15-minute notice for still-open requests).
+- For any uninstall already sent, the job still starts and runs the removal check on the computer
+  until our Agent confirms `removed` or settles as `not_confirmed`.
+- For an open log collection whose request was **already sent** to Bitdefender before
+  `customer_logs_enabled` was turned off, the job still checks Bitdefender, finds the file, fetches
+  it (while `file_transfer` is on) and deletes the copy on the computer — though the **Bitdefender's
+  logs** section stays hidden until `customer_logs_enabled` is on again. An open collection that had
+  **not** yet asked Bitdefender does not send a new `collect_logs` request while
+  `customer_logs_enabled` is off; it keeps trying to ask until its attempts run out and ends as
+  failed (see **How long Milepost keeps trying** under
+  [Collect Bitdefender's logs from a computer](#collect-bitdefenders-logs-from-a-computer)).
+- Turning off `file_transfer.enabled` while `customer_logs_enabled` stays on blocks new log
+  collections and pauses downloading already-fetched files until file transfer is turned back on; an
+  open collection that reaches copying waits while the computer is online until its wait runs out
+  and then fails, leaving the file on the computer with its path shown (see **How long Milepost
+  keeps trying** under
+  [Collect Bitdefender's logs from a computer](#collect-bitdefenders-logs-from-a-computer)).
+
 ## Troubleshooting and rollback
 
 | Symptom | Next action |
@@ -1253,15 +1729,27 @@ leaves read-only follow-up working as long as the reader (`security_gateway.enab
 | "Bitdefender no longer lists this threat for this client." | On one threat page: "Bitdefender no longer lists this threat for this client. It may have been closed or removed in GravityZone. Go back to Threats to see what is open now." Appears when Bitdefender no longer returns that incident under the client's GravityZone company (for example, the incident was closed or removed in GravityZone, or the client's company connection changed). **Technician:** Go back to **Threats** and press **Check now** for that client to refresh the saved list, and check GravityZone for the incident number if history is needed. If an alert for that incident is still open on **Alerts**, close it once confirmed (a current, uncut list refresh from the same GravityZone company also closes it). **Operator:** If this happens for active incidents, verify the client's GravityZone company connection on **Client setup**. |
 | "No matching computer known in Milepost" / "open threat has no alert" | On **Threats** and one threat page: "No matching computer known in Milepost" (under Bitdefender's computer name or "A computer without a name"), "Bitdefender does not name the computer", or on one threat page "N computers. GravityZone names them under incident N." (or "Several computers. GravityZone names them under incident N." / "1 computer. GravityZone names it under incident N."). When narrowed to an unlinked computer: "Milepost doesn't know which Bitdefender record belongs to …, so it can't say which threats are on it." On **Needs attention**: "1 open threat has no alert, because its computer isn't linked in Milepost or it is on several computers." (or "N open threats have no alert, because their computers aren't linked in Milepost or they are on several computers."), or when the client's computers could not be read: "1 open threat has no alert yet, because Milepost could not read its client's computers from Bitdefender. Milepost keeps trying." (or "N open threats have no alert yet, because Milepost could not read their clients' computers from Bitdefender. Milepost keeps trying."). **Technician:** Open the threat from **Protection → Threats** (or **Show threats** on **Needs attention**) to review it right away. For a single managed computer, open the client in **Protection → Computers** and answer **Is this the same computer?** with **It is this computer** (or **Link this computer** on the computer page) so Milepost links its record; a shared name alone never links a threat or opens an alert. Handle unmanaged or multi-computer threats in GravityZone. **Operator:** Confirm the client's `computers` list is refreshing in syslog tag `milepost-bitdefender-status-refresh`, because linking uses the saved computer list alongside `incidents` (and while Milepost cannot read staff match answers, no threat is placed on a computer). |
 | "The alert of 1 open threat is on the wrong computer." | On **Needs attention**: "The alert of 1 open threat is on the wrong computer. Its Bitdefender record is an old one or belongs to another computer now. The alert does not move by itself." (or "The alerts of N open threats are on the wrong computers. Their Bitdefender records are old ones or belong to other computers now. The alerts do not move by themselves."). Appears when staff answered **It is an old record** for that Bitdefender record or that record belongs to another computer, and stays on **Needs attention** until the threat is dealt with, even after the wrong alert is closed. **Technician:** Look at the threat with **Show threats**, handle it for the right computer (an administrator can cut the computer off in Milepost when isolation is switched on, or use GravityZone to isolate a computer, stop a program or change the incident), and close the wrong alert on **Alerts**. No second alert opens for this incident. |
-| "Milepost does not know which record at Bitdefender is this computer. Link it on its page first, or use GravityZone." / "Bitdefender has more than one record of this computer, and Milepost can not tell which one is current. Use GravityZone." / "Milepost has no current list of this client's computers at Bitdefender. It asks every few minutes. Until then, use GravityZone." | **Administrator / Technician:** Milepost acts only on one proven Bitdefender record from a current saved computer list. Link the computer on its page (or answer **Is this the same computer?** in **Protection → Computers**), wait a few minutes for the list refresh, or cut the computer off in GravityZone. If the page says "By now Milepost links this computer to another record at Bitdefender. Look at it again before you do this." or "The computer has another name at Bitdefender by now. Open the page again and check that it is the right one.", reload the page and verify the computer before submitting again. **Operator:** Check syslog tag `milepost-bitdefender-status-refresh` to confirm that client's `computers` list is refreshing. |
+| "Milepost does not know which record at Bitdefender is this computer. Link it on its page first, or use GravityZone." / "Bitdefender has more than one record of this computer, and Milepost can not tell which one is current. Use GravityZone." / "Milepost has no current list of this client's computers at Bitdefender. It asks every few minutes. Until then, use GravityZone." | **Administrator / Technician:** Milepost acts only on one proven Bitdefender record from a current saved computer list. Link the computer on its page (or answer **Is this the same computer?** in **Protection → Computers**), wait a few minutes for the list refresh, or handle the computer in GravityZone. If the page says "By now Milepost links this computer to another record at Bitdefender. Look at it again before you do this.", "By now Milepost links this computer to another record at Bitdefender. Nothing was sent. Look at it again before you do this.", "By now this computer belongs to another client. Nothing was sent. Look at it again before you do this." or "The computer has another name at Bitdefender by now. Open the page again and check that it is the right one.", reload the page and verify the computer before submitting again. **Operator:** Check syslog tag `milepost-bitdefender-status-refresh` to confirm that client's `computers` list is refreshing. |
 | "Can't tell" / "It does not say whether this computer is cut off. Look in GravityZone." / "Bitdefender doesn't say whether this computer is cut off." | **Administrator / Technician:** Bitdefender did not report whether the computer is isolated, so Milepost does not call it **Not cut off**. Check the computer in GravityZone before deciding whether to cut it off or reconnect it. |
 | "Being cut off" / "The computer has not picked it up yet. It may be turned off or offline." / "Cut off from the network: it is not known yet whether this was done. Milepost keeps asking, and doesn't send it again." | **Administrator / Technician:** Wait while Milepost checks the receipt; an offline computer may take the cut-off when it comes back on. While a computer is **Being cut off**, an administrator can use **Reconnect** under "Changed your mind?" if needed. If the page says "Milepost can't get news about it right now.", wait and reload; if it settles with "Cut off from the network: Milepost could not find out whether this was done." (followed by "Bitdefender did not confirm it in time." or "Look in GravityZone."), check the computer in GravityZone. **Operator:** Check syslog tag `milepost-bitdefender-status-refresh` for `changes_checked=`, `changes_settled=` and `changes_mailed=`, and check Security Gateway reachability and receipt logs. |
-| "Bitdefender says that it failed on the computer." / "Someone stopped it in GravityZone." / "Bitdefender is still working on another change of this computer." | **Administrator / Technician:** On failure or cancellation in GravityZone, check the computer in GravityZone before trying again. When another change is already in progress on the computer, wait for it to finish and reload the page. If the page says "Bitdefender says it is so already.", reload to see the current state. |
-| "Bitdefender doesn't allow it. Milepost's key at Bitdefender may not do this, or the client's plan doesn't include it." / "It is switched off at the Security Gateway for your company." | **Administrator:** Handle the computer or exclusion in GravityZone until access is fixed. **Operator:** Confirm the matching isolation or exclusions switch is on at the Security Gateway for the tenant, confirm `customer_actions_key_id` and `customer_actions_hmac_secret` match the Gateway's dedicated actions identity, and check the Gateway's Bitdefender API key permissions and the client's GravityZone plan. |
-| "Milepost could not read this from Bitdefender just now. Try again in a moment." / "Milepost could not read the exclusions from Bitdefender just now. This does not mean that there are none." | **Administrator / Technician:** Press **Try again** (or reload after "Milepost could not read this from Bitdefender just now. Reload the page to try again."). The same applies to "Milepost could not read from Bitdefender whether this computer is cut off. Nothing was sent. Try again.", "Milepost could not read this threat from Bitdefender just now. Nothing was changed. Open this page again in a moment." and "Milepost could not read the exclusions from Bitdefender. Nothing was changed. Try again.". A failed read of **Excluded alerts** never means there are no exclusions. Use GravityZone if you need to act right away. **Operator:** Check Security Gateway reachability, timeouts (up to 50 seconds for one computer, 85 seconds for exclusions, 90 seconds for a change) and Bitdefender rate limits. |
+| "Bitdefender says that it failed on the computer." / "Someone stopped it in GravityZone." / "Another change of this computer is still open at Bitdefender, or may still be carried out. Try again later." | **Administrator / Technician:** On failure or cancellation in GravityZone, check the computer in GravityZone before trying again. When another change is already open on the computer, wait for it to finish and reload the page. If the page says "Bitdefender says it is so already.", reload to see the current state. |
+| "Bitdefender doesn't allow it. Milepost's key at Bitdefender may not do this, or the client's plan doesn't include it." / "It is switched off at the Security Gateway for your company." / "Changing modules is switched off at the Security Gateway for your company." | **Administrator:** Handle the computer or exclusion in GravityZone until access is fixed. **Operator:** Confirm the matching isolation, exclusions, modules, logs or uninstall switch is on at the Security Gateway for the tenant, confirm `customer_actions_key_id` and `customer_actions_hmac_secret` match the Gateway's dedicated actions identity, and check the Gateway's Bitdefender API key permissions and the client's GravityZone plan. |
+| "Milepost could not read this from Bitdefender just now. Try again in a moment." / "Milepost could not read the exclusions from Bitdefender just now. This does not mean that there are none." | **Administrator / Technician:** Press **Try again** (or reload after "Milepost could not read this from Bitdefender just now. Reload the page to try again."). The same applies to "Milepost could not read from Bitdefender whether this computer is cut off. Nothing was sent. Try again.", "Milepost could not read from Bitdefender how this computer is now. Nothing was sent. Try again.", "Milepost could not read this threat from Bitdefender just now. Nothing was changed. Open this page again in a moment." and "Milepost could not read the exclusions from Bitdefender. Nothing was changed. Try again.". A failed read of **Excluded alerts** never means there are no exclusions. Use GravityZone if you need to act right away. **Operator:** Check Security Gateway reachability, timeouts (up to 50 seconds for one computer, 85 seconds for exclusions, 90 seconds for a change) and Bitdefender rate limits. |
 | "Exclude an alert: not done. Bitdefender refused it. The exclusion may already be there: look at the list again in a few minutes." / "The exclusion does not show in the list at Bitdefender." / "The exclusion is still in the list at Bitdefender." | **Administrator:** Open **Excluded alerts** again after a few minutes to check Bitdefender's live list, or verify the rule in GravityZone. Bitdefender accepts a rule name only once, so a newly created rule that had not appeared yet can cause a refusal; Milepost stops polling an unsettled exclusion after 15 minutes without resending it. |
 | "Milepost's own Agent did not start a program that set off an alert here, as far as Bitdefender says. Milepost can exclude only alerts from programs that its Agent started. For anything else, use GravityZone." / "Milepost's own Agent set off an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule can't have. Use GravityZone for it." (or "may have set off") / "A program named EightWestAgent.exe, like Milepost's own Agent, runs here from another folder. Treat this threat as a real one." (or with "Milepost excludes nothing here.") / "Bitdefender doesn't give the folder of every program named EightWestAgent.exe here. One may be another program with that name. If so, treat this threat as a real one: an exclusion would not stop that program's alerts, but it would hide this alert whenever Milepost's own Agent sets it off, for every client you choose." / "Milepost can't tell whether its own Agent started a program that set off an alert here: Bitdefender's answer about this threat doesn't say everything. Look in GravityZone." | **Administrator:** Milepost excludes only complete, valid alert names on programs started by `C:\Program Files\8 West IT\Agent\EightWestAgent.exe`. If `EightWestAgent.exe` runs from another folder, or Bitdefender does not give the folder of every program named `EightWestAgent.exe` in the threat and one was another program, treat the threat as a real one and do not exclude it (the rule would not stop that program's alerts, but would hide the alert whenever Milepost's own Agent sets it off for the chosen clients). If Milepost can't tell (because parts of Bitdefender's answer are missing or it does not say what started a program), look in GravityZone. Review other alerts and unusable alert names in GravityZone. |
 | "It is also for a client that is not in Milepost. Remove it in GravityZone." / "This exclusion was not made in the way Milepost makes them. Remove it in GravityZone." | **Administrator:** Milepost removes only rules under **Alerts from Milepost's own Agent** whose clients are all in this Milepost tenant (a refused removal shows "This exclusion is also for a client that is not in Milepost. Nothing was changed. Remove it in GravityZone."). Change or remove other rules in GravityZone. |
+| "Milepost does not know yet whether the change above was done. You can change a module again when it does." / "Another change of this computer is still open at Bitdefender, or an earlier change of a module may still be carried out. If Milepost could not find out what came of that one, ask for the same change again. If that is not accepted either, it is still waiting for the computer: try again later, or stop it in GravityZone." | **Administrator:** While the earlier module change is still open, wait for Milepost to settle it (up to 25 hours). Once settled as unknown, look at the live module list; if the earlier change is not shown, ask for the **same** module change again (shown above the refusal). If even the same change is refused, the task is still waiting for the computer: try again later, or stop it in GravityZone. |
+| "Changed too, although nobody asked for it:" / "Other modules changed too. Compare what was on before and after." | **Administrator:** Compare the before-and-after module states shown on the page. If the extra change is not wanted, switch that module back on this page or in GravityZone. |
+| "Modules are not changed on a server here, because Bitdefender may ask for a restart." / "This can't be changed safely. Bitdefender doesn't say everything about this computer's modules, so a change could switch one off by mistake." / "By now the modules at Bitdefender are not as you saw them. Nothing was sent. Look at them again before you change one." | **Administrator:** Change modules on a server in GravityZone during a maintenance window. When Bitdefender does not report every module's state cleanly, use GravityZone so no module is switched off by mistake. If modules changed while the page was open, review the refreshed list before submitting again. |
+| "Milepost doesn't know the client's Bitdefender plan, so it can't tell whether EDR is included." / "EDR can only be switched on here with the Secure Plus, Secure Extra or Secure Unified plan. This client has another plan." | **Administrator:** Check the client's Bitdefender plan in GravityZone (upgrade the plan there if EDR is needed). **Operator:** Confirm `security_gateway.customer_provisioning_enabled` and its credentials are configured for the tenant and that the Security Gateway serves the client subscription route. |
+| "File transfer is switched off in Milepost. Without that Milepost can't get the logs." / "File transfer is switched off in Milepost. The file can't be downloaded until it is on again." / "Milepost's Agent on this computer is too old to send files. Without that Milepost can't get the logs." / "Milepost's Agent has not said yet that it can send files. Without that Milepost can't get the logs." | **Administrator:** Update the computer's Milepost Agent (and wait for it to check in) if the Agent is too old or has not reported file transfer yet. **Operator:** Check `file_transfer.enabled` and `file_transfer.storage_dir` in `config.php` (private directory outside the application and document roots). |
+| "The file with the logs is too big for Milepost to copy. The limit is 100 MB." / "Milepost did not get the logs. The file did not arrive completely." / "Milepost did not get the logs. It was not done within 7 days." / "A copy is still on the computer, because it could not be deleted:" | **Administrator:** When the page names a file under `C:\Program Files\8 West IT\BitdefenderLogs`, copy it in a remote session **before** pressing **Collect the logs again** (a new collection empties that folder). If the copy on the computer could not be deleted, delete it on the computer or run another collection to empty the folder. For 7-day timeouts or repeated transfer failures, verify the computer is online and check **Activity** / **Recent commands** on the computer's page. **Operator:** Check syslog tag `milepost-bitdefender-status-refresh` for `work_moved=`, `work_ended=`, `work_failed=` and `work_left=`, and check file-transfer storage space and active transfer slots. |
+| "Milepost did not get the logs. The folder for the logs leads to another place, so Milepost does not use it. Look at it on the computer." / "Milepost did not get the logs. Other people can use the folder for the logs, so Milepost does not use it. Look at it on the computer." / "Milepost did not get the logs. The computer has less than 1 GB of free space, and logs could fill it." | **Administrator:** Inspect `C:\Program Files\8 West IT\BitdefenderLogs` on the computer itself: remove any link/junction or unexpected folder permissions — only `SYSTEM` and `Administrators` may own or have allow rights on it, and it must not inherit any. The simplest way is to delete the folder when nothing in it is needed, because Milepost makes it again. Otherwise free up at least 1 GB on drive `C:`, then collect the logs again. |
+| "Milepost had the logs and deleted them after 24 hours. Collect them again if you still need them." / "Only … can download it, until …. Ask … for the file, or collect the logs again yourself." | **Administrator:** Collected log files are kept for 24 hours and can be downloaded only by the administrator who asked for them. Press **Collect the logs again** (or ask the named administrator while the 24-hour window is still open). |
+| "This computer has a paid Secure Plus order. The client may go on paying for it after an uninstall, and Milepost can't end the order. Ask 8 West before you remove the protection." / "Milepost can't uninstall Bitdefender from a server yet. Ask 8 West if it has to be removed." / "Milepost doesn't know yet whether this computer runs Windows for desktops or for servers. Keep it online until its Windows version shows on its page. Then open this page again." | **Administrator:** Do not remove protection on a paid-order computer without coordinating order cancellation with 8 West. Remove Bitdefender on a server in GravityZone if approved. For an unknown Windows edition, keep the computer online until its full Windows edition appears on its page, then reload. |
+| "This computer has the client's included protection, and it can't get it back after an uninstall. First record which computer takes its place: open the installation page of the new computer and press Record replacement. Then open this page again. If you can't record it there, ask 8 West." / "This computer has the client's included protection. Remove Bitdefender on the computer itself. The protection can move to another computer only while Bitdefender still has its record of this one, and an uninstall from here could delete that record. The installation page of the new computer shows the next steps." / "This computer has the client's included protection, but Bitdefender has not confirmed it yet. Without that, the protection could never move to another computer. Milepost checks by itself. Open this page again in an hour. If it still says this, ask 8 West." / "Milepost can't tell for certain whether this computer has the client's included protection. If someone asked for it in the last 15 minutes, wait and open this page again. Otherwise ask 8 West to check it before you remove anything." | **Administrator:** Follow the message: record the replacement computer first when uninstall moves are on, remove Bitdefender by hand on the old computer when `customer_uninstall_moves_enabled` is off, wait an hour for included-protection confirmation (or 15 minutes for a recent request), or ask 8 West if the message persists. If the page says "What Milepost knows about paid orders and included protection has changed since you opened this page. Read it again before you uninstall Bitdefender. Nothing was sent.", reload and review again before confirming. |
+| "Removal not confirmed" / "Neither Bitdefender nor Milepost's Agent could confirm that Bitdefender is gone." / "Not confirmed. It was not done within 7 days. Look on the computer itself." / "Milepost already asked Bitdefender to uninstall it, and never asks twice. Look in GravityZone." | **Administrator:** **Removal not confirmed** is final; Milepost is no longer checking, and sends no second uninstall after one that was sent or may have been sent. Look on the computer itself to see whether Bitdefender is still installed, check GravityZone, and remove it there or on the computer if needed. **Operator:** Check syslog tag `milepost-bitdefender-status-refresh` for `checks_begun=`, `checks_refused=`, `checks_failed=` and `work_*`, and confirm `bitdefender_agent_work` exists. |
+| "Was removed" / "Bitdefender has seen a computer with this name since. If Bitdefender was installed here again, link that record on the page of this computer." / "Milepost has no current list of this client's computers at Bitdefender, so it can't tell whether Bitdefender was installed again since." | **Administrator:** Milepost's Agent confirmed removal earlier, but either a computer with this name appeared in Bitdefender afterward (link that record on the computer's page if Bitdefender was reinstalled) or the client's saved computer list is not current right now (wait for the next status refresh or press **Check now** in **Protection → Computers**). |
 
 Common states and reasons for interrupted or unclear installations:
 
@@ -1310,6 +1798,13 @@ To stop cutting computers off or excluding alerts without a rollback, set
 up and settled by the status refresh job as long as the reader stays on. See
 [Switching cutting off and excluding alerts on and off](#switching-cutting-off-and-excluding-alerts-on-and-off).
 
+To stop changing modules, collecting logs or uninstalling without a rollback, set
+`security_gateway.customer_modules_enabled`, `security_gateway.customer_logs_enabled`,
+`security_gateway.customer_uninstall_enabled` and/or
+`security_gateway.customer_uninstall_moves_enabled` to `false`. Already-open requests and Agent
+removal checks still finish as long as the reader stays on. See
+[Switching modules, logs and uninstall on and off](#switching-modules-logs-and-uninstall-on-and-off).
+
 To roll back the portal by hand:
 
 1. Switch off `security_gateway.customer_companies_enabled` and `security_gateway.deploy_enabled`.
@@ -1321,7 +1816,8 @@ To roll back the portal by hand:
 4. Run `deploy.sh --rollback`.
 5. Leave the three tables and three triggers from
    `portal/db/migrations/2026-12-22_bitdefender_install_recovery.sql` and the tables
-   `bitdefender_saved_status`, `bitdefender_saved_software` and `bitdefender_actions` in place.
+   `bitdefender_saved_status`, `bitdefender_saved_software`, `bitdefender_actions` and
+   `bitdefender_agent_work` in place.
 6. Turn SNMP network monitoring on again after the rollback, with the choices recorded before.
 
 Computers in `pending_verification` stay reserved until the newer version is back. A computer that

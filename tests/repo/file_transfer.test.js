@@ -173,7 +173,10 @@ test('transfer creation belongs only to the transfer library and its canonical p
     }
   }
   for (const dir of ['lib', 'public', 'cron']) walk(dir);
-  assert.deepEqual(callers, ['public/file_transfer_api.php']);
+  assert.deepEqual(callers, ['lib/bitdefender_agent_work.php', 'public/file_transfer_api.php']);
+  // The first only asks for one file, in one place. Only the page of the transfers sends, cancels or hands out bytes.
+  assert.deepEqual(read('portal/lib/bitdefender_agent_work.php').match(/\bft_(?:begin_push|request_pull|complete_push|append_browser_chunk|cancel|open_download)\s*\([^;]*/g),
+    ["ft_request_pull($pdo, (int)$row['agent_id'], (int)$row['requested_by'], $path)] + mp_bd_agent_work_wait($now, '', 10)"]);
   assert.match(read('portal/lib/job_rt_claim.php'), /file_push[\s\S]{0,220}polling_required/);
   assert.match(read('portal/lib/realtime.php'), /file_push','file_pull'[\s\S]{0,70}'delivered'=>false/);
   assert.match(read('portal/lib/endpoint_shell_alert.php'), /\$viaRealtime[\s\S]{0,180}file_pull[\s\S]{0,130}polling_result_required/);

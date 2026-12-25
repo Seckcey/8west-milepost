@@ -122,6 +122,7 @@ function mp_screens(): array
         ['bitdefender_group.php', '', 'bitdefender.php'],
         ['bitdefender_threat.php', '', 'bitdefender.php'],
         ['bitdefender_isolate.php', '', 'bitdefender.php'],
+        ['bitdefender_agent.php', '', 'bitdefender.php'],
         ['bitdefender_exclude.php', '', 'bitdefender.php'],
         ['bitdefender_exclusions.php', '', 'bitdefender.php'],
         // Westy.
