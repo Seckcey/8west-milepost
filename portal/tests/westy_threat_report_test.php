@@ -10,9 +10,9 @@ $lines = westy_threat_instructions();
 $all = implode("\n", $lines);
 wtr_check(array_is_list($lines) && $lines === array_filter($lines, 'is_string') && !str_contains($all, "\u{2014}") && strlen($all) < 7000, 'a list of short lines');
 foreach (array_keys(westy_threat_checks()) as $check) wtr_check(str_contains($all, "$check: "), "names the check $check");
-foreach (['threat, threat_steps, threat_steps_more', 'milepost_activity', 'described to you, never quoted', 'do not guess what the command does', 'on the page of the threat', '"something else"', '"(user)"', 'SAME COMMAND AS', 'SAME BEGINNING AS', 'not_read', 'left_out', '8 probes', 'denied', "Verdict: ", "In short: ", "Next step: "] as $words) wtr_check(str_contains($all, $words), "explains $words");
+foreach (['threat, threat_steps, threat_steps_more', 'milepost_activity', 'described to you, never quoted', 'do not guess what the command does', 'on the page of the threat', '"something else"', '"(user)"', 'SAME COMMAND AS', 'SAME BEGINNING AS', 'not_read', 'left_out', 'dropped_by_milepost', 'a path is never accepted', '8 probes', 'denied', "Verdict: ", "In short: ", "Next step: "] as $words) wtr_check(str_contains($all, $words), "explains $words");
 preg_match_all('/\[\{"check".*?\}\]/', $all, $m);
-wtr_check(count($m[0]) === 2 && westy_threat_check_compile($m[0][0]) !== null && westy_threat_check_compile($m[0][1]) !== null, 'its own examples are allowed');
+wtr_check(count($m[0]) === 2 && westy_threat_check_compile($m[0][0], []) !== null && westy_threat_check_compile($m[0][1], ['n3' => ['path' => 'C:\a.exe', 'user' => '']]) !== null, 'its own examples are allowed');
 
 /* ── The head of a report ── */
 $head = "Verdict: ours\nIn short: A script did it.\nNext step: Close it.\n\nThe details.\nVerdict: attack";

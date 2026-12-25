@@ -222,7 +222,7 @@ check(array_slice($fields, 0, 3) === ['problem', 'device', 'threat'] && in_array
 $places = [];
 foreach (preg_split('/\R/', implode("\n", array_map(static fn(mixed $one): string => is_string($one) ? $one : json_encode($one), $turn['untrusted_data']['fields']))) as $line) if (str_contains($line, THREAT_MARK)) $places[strstr(ltrim($line), ':', true)] = true;
 ksort($places);
-check(array_diff(array_keys($places), ['Name', 'What happened', 'name', 'path']) === [] && str_contains($turn['untrusted_data']['fields']['threat_steps'], 'command: something else with no folder; options: -c')
+check(array_diff(array_keys($places), ['Name', 'What happened', 'name', 'path (can be checked)']) === [] && str_contains($turn['untrusted_data']['fields']['threat_steps'], 'command: something else with no folder; options: -c')
     && !str_contains($GLOBALS['queue_provider_requests'][0]['user'], 'RECENT ALERTS') && !str_contains($GLOBALS['queue_provider_requests'][0]['system'], THREAT_MARK), 'and it stands only where a name may: ' . implode(', ', array_keys($places)));
 check(!str_contains(json_encode($turn['instructions']), THREAT_MARK) && !str_contains(json_encode($turn['instructions']), 'send an ordinary script instead'), 'and never as an instruction');
 check(array_filter($leaks(), static fn(string $at): bool => !in_array($at, ['westy_threat_diagnoses.threat'], true)) === [], 'no other column and no log holds what the attacker wrote');
@@ -247,11 +247,13 @@ check(str_contains($GLOBALS['queue_provider_requests'][1]['user'], 'Your last an
 $claim = $poll();
 check($claim !== null && $claim['approval_required'] === false, 'the check is delivered to the computer');
 check($tick() === true && count(westy_diag_probes_for($p, $sid)) === 2, 'nothing new is asked while it runs');
-$finish(3, $claim, stdout: '{"check":"startup","from":"actual synthetic answer","unusual_first":[]}');
+$finish(3, $claim, stdout: json_encode(['check' => 'startup', 'from' => 'FOREIGNTEXT', 'starts_by_itself' => [['where' => 'Run, one user', 'runs' => 'cmd.exe in ProgramData', 'FOREIGNTEXT' => 'FOREIGNTEXT'], ['where' => 'FOREIGNTEXT', 'runs' => 'cmd.exe ' . 'FOREIGNTEXT']], 'deep' => [[['x' => 'FOREIGNTEXT']]]]));
 $say(['done' => true, 'report' => "Verdict: harmless\nIn short: Nothing was found.\nNext step: Close it.\nSynthetic details."]);
 $GLOBALS['queue_provider_requests'] = [];
 $tick();
-check(str_contains($GLOBALS['queue_provider_requests'][0]['user'], 'actual synthetic answer'), 'the result of the check reaches the next turn');
+$fields = json_decode($GLOBALS['queue_provider_requests'][0]['user'], true)['untrusted_data']['fields'];
+check(str_contains(json_encode($fields), 'cmd.exe in ProgramData') && !str_contains(json_encode($fields), 'FOREIGNTEXT') && str_contains(json_encode($fields), 'dropped_by_milepost'),
+    'the result of the check reaches the next turn, and what the computer added to it does not');
 $now = $row($id);
 check($now['state'] === 'done' && $now['reason'] === '' && $now['threat'] === null && $now['open_key'] === null && $now['finished_at'] !== null, 'the report ends it, and the threat is gone');
 check(count($mails) === 1 && $now['mail_state'] === 'sent' && $now['mail_at'] !== null && $mails[0][0] === ['alerts@example.invalid'] && !str_contains(json_encode($mails), THREAT_MARK), 'one email goes out in the same pass');
@@ -265,6 +267,16 @@ check(array_column(westy_threat_computers($p, 1), 'id') === [1, 3, 4] || count(w
 check($leaks() === [], 'after the end nothing the attacker wrote is left anywhere');
 $id2 = $ask(10);
 check($id2 > $id && count(westy_threat_rows($p, 1, $ref(10))) === 2, 'it can be asked again');
+
+/* ---- A file of the threat: the AI names the entry, and Milepost knows the path. --------------------------------------- */
+$details = bd_test_incident_detail([], bd_test_incident(11), ['nodes' => [bd_test_incident_node(1, ['path' => 'C:\\Users\\sam\\Downloads\\a.exe']), bd_test_incident_node(2, ['path' => ''])]]);
+$files = westy_threat_files($details);
+$turn = static fn(string $script): array => diag_threat_turn(['hypothesis' => 'x', 'probe_script' => $script, 'explanation' => 'x', 'done' => false, 'report' => null], $files);
+$own = westy_threat_check_script('file', ['entry' => 'n1'] + $files['n1']);
+check($turn('[{"check":"file","entry":"n1"}]')['turn']['probe_script'] === $own && !str_contains($own, 'sam') && westy_threat_check_identity($own) === 'threat:file', 'an entry of the threat becomes the check of its file, without the name of the person');
+foreach (['[{"check":"file","entry":"n2"}]', '[{"check":"file","entry":"n3"}]', '[{"check":"file","path":"C:\\\\Users\\\\Public\\\\a.exe"}]', $own, westy_threat_check_script('file', ['entry' => 'n1', 'path' => 'C:\\Windows\\a.exe', 'user' => '']), $checkBytes] as $no) {
+    check($turn($no) === ['ok' => false, 'error' => 'invalid threat check', 'turn' => null], 'refused before anything is written: ' . substr($no, 0, 60));
+}
 
 /* ---- Nothing but Milepost's own checks can ever run: gate, reservation, claim, approval. ------------------------------ */
 $investigation = static function (int $n) use ($p, $reset, $ask, $say, $tick, $row, $harmless): array {

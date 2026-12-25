@@ -23,7 +23,7 @@ const WESTY_THREAT_CHECK_ANSWER = 3800;
 function westy_threat_checks(): array
 {
     return [
-        'file' => 'One file or folder on a local drive, by its full path: size, times, SHA-256, signature, where it was downloaded from. Where a path you were shown says (user), write (user) too, and Milepost finds the folder.',
+        'file' => 'The file of one entry of the threat, by the id of that entry: size, times, SHA-256, signature, where it was downloaded from. Only for entries that say "path (can be checked)".',
         'startup' => 'What starts by itself: Run keys, Startup folders, sign-in settings, debuggers and WMI events, each described.',
         'tasks' => 'Scheduled tasks, those that run something unusual first, each described, and tasks added in the last 30 days.',
         'services' => 'Services that run from outside the Windows folder, and services and drivers installed in the last 30 days, each described.',
@@ -37,17 +37,27 @@ function westy_threat_checks(): array
     ];
 }
 
-/** The exact script of one check. Only "file" takes a path. */
-function westy_threat_check_script(string $check, ?string $path = null): string
+/**
+ * The exact script of one check. Only "file" is about something: one file of westy_threat_files(), with the id of its entry.
+ * @param ?array{entry:string,path:string,user:string} $file
+ */
+function westy_threat_check_script(string $check, ?array $file = null): string
 {
     if (!isset(westy_threat_checks()[$check])) throw new InvalidArgumentException('There is no check with this name.');
-    if ($check !== 'file') {
-        if ($path !== null) throw new InvalidArgumentException('Only the check "file" takes a path.');
-        return westy_threat_check_build($check);
-    }
-    if ($path === null) throw new InvalidArgumentException('The check "file" needs a path.');
+    if (($check === 'file') !== ($file !== null)) throw new InvalidArgumentException('The check "file" needs a file, and no other check takes one.');
+    if ($file === null) return westy_threat_check_build($check);
+    ['entry' => $entry, 'path' => $path, 'user' => $user] = $file;
     westy_threat_check_path($path);
-    return '$path=' . endpoint_shell_literal($path) . "\n" . westy_threat_check_build('file');
+    // A path in the folder of a user always says whose folder it is, or the file of another person could be read instead.
+    if (preg_match('/\An[1-9][0-9]{0,8}\z/', $entry) !== 1 || preg_match('/\A(?:[0-9a-f]{16})?\z/', $user) !== 1
+        || (preg_match('~\A[a-z]:\\\\users\\\\\(user\)(?:\\\\|\z)~i', $path) === 1) !== ($user !== '')) throw new InvalidArgumentException('This is no file of a threat.');
+    return "\$entry='$entry';\$path=" . endpoint_shell_literal($path) . ";\$user='$user'\n" . westy_threat_check_build('file');
+}
+
+/** The mark of a user's folder: it finds the folder again on the computer, and the name itself is neither kept nor sent. */
+function westy_threat_user(string $folder): string
+{
+    return substr(hash('sha256', mb_convert_case($folder, MB_CASE_LOWER_SIMPLE, 'UTF-8')), 0, 16);
 }
 
 /** Refuses every path that is not plainly one file or folder on a drive of the computer itself. */
@@ -65,8 +75,8 @@ function westy_threat_check_path(string $path): void
 /** 'threat:<check>' when these bytes are exactly a script that Milepost writes itself, else null. */
 function westy_threat_check_identity(string $script): ?string
 {
-    if (preg_match('/\A\$path=\'((?:[^\'\n]|\'\')*)\'\n/', $script, $m) === 1) {
-        try { return hash_equals(westy_threat_check_script('file', str_replace("''", "'", $m[1])), $script) ? 'threat:file' : null; }
+    if (preg_match('/\A\$entry=\'(n[1-9][0-9]*)\';\$path=\'((?:[^\'\n]|\'\')*)\';\$user=\'([0-9a-f]*)\'\n/', $script, $m) === 1) {
+        try { return hash_equals(westy_threat_check_script('file', ['entry' => $m[1], 'path' => str_replace("''", "'", $m[2]), 'user' => $m[3]]), $script) ? 'threat:file' : null; }
         catch (InvalidArgumentException) { return null; }
     }
     foreach (array_keys(westy_threat_checks()) as $check) {
@@ -75,21 +85,26 @@ function westy_threat_check_identity(string $script): ?string
     return null;
 }
 
-/** The script for [{"check":"..","path":".."}], or null when it is something else. Throws when it is that form but not allowed. */
-function westy_threat_check_compile(mixed $probeScript): ?string
+/**
+ * The script for [{"check":".."}] or [{"check":"file","entry":"n3"}], or null when it is something else. Throws when it is that form
+ * but not allowed. No path is ever taken from the AI: it can only name an entry of $files, the list of this threat.
+ * @param array<string,array{path:string,user:string}> $files westy_threat_files()
+ */
+function westy_threat_check_compile(mixed $probeScript, array $files): ?string
 {
     $asked = is_string($probeScript) ? json_decode(trim($probeScript), true, 8) : $probeScript;
     if (!is_array($asked)) return null;
     $list = array_is_list($asked) ? $asked : [$asked];
     if (array_filter($list, static fn(mixed $entry): bool => is_array($entry) && array_key_exists('check', $entry)) === []) return null;
     if ($list !== $asked || count($list) !== 1) throw new InvalidArgumentException('Ask for one check at a time, as a list with one entry.');
-    $entry = $list[0];
-    if (!is_string($entry['check']) || !isset(westy_threat_checks()[$entry['check']])) throw new InvalidArgumentException('There is no check with this name.');
-    if (!endpoint_shell_keys($entry, $entry['check'] === 'file' ? ['check', 'path'] : ['check'])) {
-        throw new InvalidArgumentException($entry['check'] === 'file' ? 'The check "file" needs a path and nothing else.' : 'Only the check "file" takes a path.');
+    $one = $list[0];
+    if (!is_string($one['check']) || !isset(westy_threat_checks()[$one['check']])) throw new InvalidArgumentException('There is no check with this name.');
+    if (!endpoint_shell_keys($one, $one['check'] === 'file' ? ['check', 'entry'] : ['check'])) {
+        throw new InvalidArgumentException($one['check'] === 'file' ? 'The check "file" needs an entry and nothing else.' : 'Only the check "file" takes an entry.');
     }
-    if ($entry['check'] === 'file' && !is_string($entry['path'])) throw new InvalidArgumentException('The path must be a text.');
-    return westy_threat_check_script($entry['check'], $entry['path'] ?? null);
+    if ($one['check'] !== 'file') return westy_threat_check_script($one['check']);
+    if (!is_string($one['entry']) || !isset($files[$one['entry']])) throw new InvalidArgumentException('This threat has no entry with this id and a file that can be checked.');
+    return westy_threat_check_script('file', ['entry' => $one['entry']] + $files[$one['entry']]);
 }
 
 function westy_threat_check_build(string $check): string
@@ -112,20 +127,134 @@ const WESTY_THREAT_CHECK_BYTES = 9000;
 const WESTY_THREAT_PS_SHORT = ['ForEach-Object' => '%', 'Where-Object' => '?', 'Select-Object' => 'select', 'Sort-Object' => 'sort', 'Group-Object' => 'group', 'Get-CimInstance' => 'gcim', 'Get-ChildItem' => 'gci', '-ErrorAction SilentlyContinue' => '-ea 0', '-OperationTimeoutSec' => '-ot', '-LiteralPath' => '-lit', '[void]$notes.Add(' => 'Note(',
     '$mentions' => '$ml', '$options' => '$ol', '$places' => '$pl', '$known' => '$kl', '$files' => '$fl', '$clock' => '$cl', '$hosts' => '$hl'];
 
-/** What a check answered, before it is stored and any AI reads it. Anything but the answer of a check is an error text, which can quote a command. */
-function westy_threat_answer(string $output): string
+/**
+ * What a check answered, before it is stored and any AI reads it. Whoever controls the computer controls this text, so it is read by
+ * the form of the check that was asked for. What has no place in that form is dropped and counted, never repeated.
+ */
+function westy_threat_answer(string $output, string $check): string
 {
-    $data = json_decode(trim($output), false, 32);
-    if (!is_object($data) || !isset(westy_threat_checks()[is_string($data->check ?? null) ? $data->check : ''])) return 'The check gave no answer that Milepost can read.';
-    return json_encode(westy_threat_answer_part($data), JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+    $form = westy_threat_forms()[$check] ?? null;
+    $data = json_decode(trim($output), true, 16);
+    if ($form === null || !is_array($data) || ($data['check'] ?? null) !== $check) return 'The check gave no answer that Milepost can read.';
+    $lists = array_keys(array_filter($form, static fn(mixed $one): bool => is_array($one) && array_is_list($one)));
+    $dropped = 0;
+    $out = westy_threat_form($data, ['now_utc' => 'time', 'left_out' => array_fill_keys($lists, 'number')] + $form, $dropped, ['check', 'not_read']);
+    $notes = is_array($data['not_read'] ?? null) ? array_slice(array_values($data['not_read']), 0, 8) : [];
+    $out = ['check' => $check, 'now_utc' => $out['now_utc'] ?? null, 'not_read' => array_map(static fn(mixed $note): string => westy_threat_note($check, $note), $notes)] + $out;
+    if (isset($out['left_out'])) $out['left_out'] = (object)$out['left_out'];
+    if ($dropped > 0) $out['dropped_by_milepost'] = $dropped;
+    return json_encode($out, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
 }
 
-function westy_threat_answer_part(mixed $value): mixed
+/** The fields of $data that $form has. $known: read elsewhere, so not counted as dropped. */
+function westy_threat_form(array $data, array $form, int &$dropped, array $known = []): array
 {
-    if (is_string($value)) return westy_threat_hide($value);
-    if (is_array($value)) return array_map(westy_threat_answer_part(...), $value);
-    if (is_object($value)) foreach (get_object_vars($value) as $key => $one) $value->{$key} = westy_threat_answer_part($one);
-    return $value;
+    $out = [];
+    foreach ($data as $key => $value) {
+        if (in_array($key, $known, true)) continue;
+        $as = $form[$key] ?? null;
+        // Where Windows had nothing to tell, PowerShell writes null or {}.
+        if ($as !== null && ($value === null || ($value === [] && !is_array($as)))) { $out[$key] = null; continue; }
+        if (is_array($as) && is_array($value)) {
+            if (!array_is_list($as)) { $out[$key] = westy_threat_form($value, $as, $dropped); continue; }
+            if (array_is_list($value)) {
+                $out[$key] = [];
+                foreach ($value as $n => $row) if (is_array($row) && $n < 60) $out[$key][] = westy_threat_form($row, $as[0], $dropped); else ++$dropped;
+                continue;
+            }
+        }
+        // The signature is a sentence of ours, or a row.
+        if ($key === 'signature' && is_string($value)) $as = 'not checked: not a program|not checked: its certificate names a server Milepost does not know';
+        $value = is_string($as) ? westy_threat_form_value($value, $as) : null;
+        if ($value === null) ++$dropped; else $out[$key] = $value;
+    }
+    return $out;
+}
+
+/** One value in the form number, yes/no, time, "text 60", "path 160", or a pattern that all of it must fit. Else null. */
+function westy_threat_form_value(mixed $value, string $as): mixed
+{
+    if ($as === 'number') return is_int($value) && $value >= 0 ? $value : null;
+    if ($as === 'yes/no') return is_bool($value) ? $value : null;
+    if ($as === 'number|folder' && is_int($value)) return westy_threat_form_value($value, 'number');
+    if (!is_string($value)) return null;
+    if ($as === 'time') $as = WESTY_THREAT_TIME;
+    if (preg_match('/\A(text|path) ([0-9]+)\z/', $as, $m) !== 1) return strlen($value) <= WESTY_THREAT_CHECK_ANSWER && preg_match('~\A(?:' . $as . ')\z~u', $value) === 1 ? $value : null;
+    // The only text that the computer chooses itself: names.
+    $value = (string)preg_replace('/\p{C}+/u', ' ', mb_scrub($value, 'UTF-8'));
+    if ($m[1] === 'path') $value = (string)preg_replace('~' . WESTY_THREAT_USER_FOLDER . '~iu', '$1(user)', $value);
+    if (mb_strlen($value) > (int)$m[2] + 3) $value = mb_substr($value, 0, (int)$m[2]) . '...';
+    return westy_threat_hide($value);
+}
+
+/** What could not be read: the name of the part and the reason, both from our own lists. */
+function westy_threat_note(string $check, mixed $note): string
+{
+    preg_match_all("/\b(?:Part|(Log)) '([^']+)'/", westy_threat_check_bodies()[$check], $m, PREG_SET_ORDER);
+    $parts = ['The folder', 'Tasks', 'Local accounts', 'Everything', ...array_map(static fn(array $one): string => trim("$one[1] $one[2]"), $m)];
+    $note = is_string($note) ? $note : '';
+    if ($note === 'A Startup folder is behind a link') return $note;
+    foreach ($parts as $part) if (str_starts_with($note, "$part: ")) {
+        return "$part: " . (preg_match('~\A(?:' . WESTY_THREAT_REASONS . ')\z~', $why = substr($note, strlen($part) + 2)) === 1 ? $why : 'another error');
+    }
+    return 'Something else: another error';
+}
+
+const WESTY_THREAT_TIME = '\d{4}-\d\d-\d\d \d\d:\d\d:\d\d';
+const WESTY_THREAT_REASONS = 'only partly read(?:, it took too long)?|not read, there is a link beside the file|\d{1,6} keys could not be opened|no list from Windows|a domain controller has none|Windows allows only limited scripts here|the answer was too long'
+    . '|(?:UnauthorizedAccess|Security|PSSecurity|CommandNotFound|ItemNotFound|DriveNotFound|FileNotFound|DirectoryNotFound|PathTooLong|IO|Cim|CimJob|Management|COM|EventLog|EventLogNotFound|EventLogReading|EventLogInvalidData|EventLogProviderDisabled'
+    . '|ParameterBinding|Runtime|MethodInvocation|MethodException|PropertyNotFound|GetValueInvocation|InvalidOperation|InvalidCast|PSInvalidCast|PSInvalidOperation|PSArgument|PSNotSupported|Argument|ArgumentNull|ArgumentOutOfRange|NullReference|IndexOutOfRange'
+    . '|NotSupported|PlatformNotSupported|NotImplemented|Format|Overflow|Cryptographic|Win32|Timeout|OperationCanceled|TypeInitialization|PrincipalNotFound|GroupNotFound|UserNotFound|AccessDenied)(?:Exception)?';
+
+/**
+ * The form of every answer. "text" and "path" are names that the computer chooses, up to that many characters. All others are
+ * numbers, times and words of our own lists. A row in brackets is a list of such rows.
+ */
+function westy_threat_forms(): array
+{
+    static $forms = null;
+    if ($forms !== null) return $forms;
+    $words = static fn(array $list): string => '(?:' . implode('|', array_map(static fn(string $one): string => preg_quote($one, '~'), $list)) . ')';
+    $exe = '(?:' . str_replace(' ', '|', WESTY_THREAT_PROGRAMS) . ')\.exe';
+    $known = "(?:$exe|something else)";
+    $place = $words([...array_keys(westy_threat_list(WESTY_THREAT_PLACES)), 'in another folder']);
+    $kind = '(?:a \.(?:' . WESTY_THREAT_FILES . ') file|a file of another kind)';
+    $many = static fn(string $one): string => "$one(?:, $one)*";
+    $option = '(?:' . $words([...array_keys(westy_threat_list(WESTY_THREAT_PS_OPTIONS)), ...array_map(static fn(string $one): string => "-$one", explode(' ', WESTY_THREAT_OPTIONS))]) . '|\d{1,6} others)';
+    $part = "(?:$known $place|options: " . $many($option) . '|also names: ' . $many($exe) . '|files: ' . $many('a \.(?:' . WESTY_THREAT_FILES . ") file $place")
+        . '|mentions: ' . $many($words(array_keys(westy_threat_list(WESTY_THREAT_MENTIONS)))) . '|web addresses: \d{1,6})';
+    $one = "(?:$part(?:; $part)*|nothing(?: that is on a list)?|something else|$kind|a COM handler)";
+    $described = "$one(?: \| $one)*";
+    $who = '(?:Windows|another account|a group)?';
+    $running = '(?:Running|Stopped|Paused|(?:Start|Stop|Continue|Pause) Pending|Unknown)?, (?:Auto|Manual|Disabled|Boot|System|Unknown)?';
+    $times = ['times' => 'number', 'first' => 'time', 'last' => 'time'];
+    return $forms = [
+        'file' => ['entry' => 'n[1-9]\d{0,8}', 'result' => 'read|a folder|could not be reached|not there now: moved, removed or in quarantine|the folder of this user is not there now|not on a fixed local drive, not opened|a link or a cloud file, or behind one: not opened',
+            'bytes' => 'number', 'made' => 'time', 'changed' => 'time', 'hidden' => 'yes/no', 'newest' => [['name' => 'text 100', 'made' => 'time', 'changed' => 'time', 'bytes' => 'number|folder']],
+            'says_it_is' => ['company' => 'text 80', 'product' => 'text 80', 'original_name' => 'text 80', 'version' => 'text 40'], 'downloaded' => 'from [A-Za-z0-9.-]{1,100}|yes, from an address that is not shown', 'sha256' => '[0-9a-f]{64}|not made: over 200 MB',
+            'signature' => ['status' => 'Valid|UnknownError|NotSigned|HashMismatch|NotTrusted|NotSupportedFileFormat|Incompatible', 'signer' => 'text 160', 'part_of_windows' => 'yes/no']],
+        'startup' => ['users_not_signed_in' => 'number', 'starts_by_itself' => [['where' => '(?:Run|RunOnce|Policies\\\\Explorer\\\\Run), (?:all users|one user)|Startup folder, changed (?:' . WESTY_THREAT_TIME . ")?|Sign-in setting (?:Shell|Userinit), changed|Loaded into every program|Runs instead of $known|WMI event", 'runs' => $described, 'times' => 'number']]],
+        'tasks' => ['tasks' => 'number', 'run_only_windows_programs' => 'number', 'com_handlers_in_the_microsoft_folder_not_listed' => 'number',
+            'unusual_first' => [['runs' => $described, 'as' => $who, 'state' => '(?:Ready|Running|Disabled|Queued|Unknown)?', 'made' => '(?:\d{4}-\d\d-\d\dT\d\d:\d\d)?', 'in_the_microsoft_folder' => 'yes/no']],
+            'added_last_30_days' => [['at' => 'time', 'in_the_microsoft_folder' => 'yes/no', 'by' => $who]]],
+        'services' => ['services' => 'number', 'in_the_windows_folder' => 'number', 'other_services' => [['runs' => $described, 'as' => $who, 'state' => $running, 'times' => 'number']],
+            'installed_last_30_days' => [['at' => 'time', 'runs' => $described, 'kind' => 'driver|service', 'as' => $who]]],
+        'programs' => ['running' => 'number', 'windows_own' => 'number', 'programs' => [['id' => 'number', 'name' => 'text 60', 'path' => 'path 160', 'runs' => $described, 'characters' => 'number', 'started_by' => 'text 76', 'at' => 'time', 'same' => 'number']]],
+        'connections' => ['open' => [['program' => 'text 60', 'address' => '[0-9A-Fa-f:.]{2,45}(?:%[0-9]{1,10})?', 'port' => 'number', 'state' => 'Established|SynSent', 'outside' => 'yes/no', 'count' => 'number']], 'listening' => [['program' => 'text 60', 'port' => 'number']]],
+        'new_files' => ['finished' => 'yes/no', 'folders_read' => 'number', 'folders_not_opened' => 'number', 'links_and_cloud_files_skipped' => 'number', 'found' => 'number', 'newest_at_most_3_per_folder' => [['path' => 'path 190', 'made' => 'time', 'changed' => 'time', 'bytes' => 'number']]],
+        'powershell_log' => ['times_started' => 'number', 'windows_found_suspicious' => [['at' => 'time', 'process' => 'number', 'file' => "no file|$kind $place", 'characters' => 'number', 'script' => $described]],
+            'commands' => [['last' => 'time', 'times' => 'number', 'characters' => 'number', 'runs' => $described]], 'started_the_way_milepost_does' => [['last' => 'time', 'times' => 'number', 'characters' => 'number']]],
+        'sign_ins' => ['remote_desktop' => [['user' => 'text 60', 'from' => 'text 60'] + $times], 'signed_in' => [['user' => 'text 80', 'how' => 'at the screen(?:, offline)?|Remote Desktop', 'from' => 'text 60'] + $times],
+            'failed_events_read' => 'number', 'failed' => [['user' => 'text 80', 'from' => 'text 60', 'logon_type' => '\d{0,3}'] + $times]],
+        'accounts' => ['domain_controller' => 'yes/no', 'local_accounts' => [['name' => 'text 60', 'on' => 'yes/no', 'last_sign_in' => 'time', 'pw_set' => 'time']], 'administrators' => [['name' => 'text 80', 'kind' => '[\p{L} ]{1,20}, (?:Local|ActiveDirectory|AzureAD|MicrosoftAccount|Unknown)|member']],
+            'changes_last_30_days' => [['at' => 'time', 'what' => 'account (?:made|switched on|removed)|pw reset|added to a (?:domain|local|universal) group', 'account' => 'text 90', 'group' => 'text 60', 'by' => 'text 60']]],
+        'protection' => ['services' => [['name' => 'EP(?:Security|Protected|Integration|Update)Service|EPRedline|WinDefend|WdNisSvc|Sense|mpssvc|wscsvc|EventLog|another service of Bitdefender', 'state' => $running]],
+            'antivirus' => [['name' => '(?i:bitdefender|defender|norton|mcafee|sophos|eset|avast|avg|kaspersky|trend micro|webroot|malwarebytes|crowdstrike|sentinel)|another product', 'on' => 'yes/no', 'up_to_date' => 'yes/no']],
+            'firewall' => [['network' => 'Domain|Private|Public', 'on' => 'True|False|NotConfigured']], 'defender' => ['mode' => '(?:Normal|Passive Mode|SxS Passive Mode|EDR Block Mode|Not running)?', 'real_time' => 'yes/no', 'tamper_protection' => 'yes/no', 'signatures' => 'time'],
+            'defender_does_not_scan' => [['what' => "$kind or a folder $place|the program $known $place|every file like this: $kind", 'times' => 'number']],
+            'defender_last_30_days' => [['at' => 'time', 'what' => 'found|acted on|real-time protection switched off|scanning switched off', 'name' => 'text 90', 'where' => "(?i:file|containerfile|process|cmdline|amsi|regkey|runkey|service|taskscheduler|webfile|behavior) $place"]],
+            'logs_cleared_last_30_days' => [['at' => 'time', 'log' => '(?i:Security|System|Application|Windows PowerShell|Microsoft-Windows-PowerShell/Operational)|another log']]],
+    ];
 }
 
 /**
@@ -208,14 +337,14 @@ function westy_threat_check_bodies(): array
         // An attacker can put any address in, so the signature is only checked when every one of them is a known issuer.
         'file' => <<<'PS'
 Part 'The file' {
-$r.path=$path;$r.result='read'
+$r.entry=$entry;$r.result='read'
 if((New-Object IO.DriveInfo $path.Substring(0,1)).DriveType -ne 'Fixed'){$r.result='not on a fixed local drive, not opened';return}
-if($path -match '^([A-Z]:\\Users\\)\(user\)(\\.+)$'){
-$in=$matches[1];$end=$matches[2]
-$all=@(foreach($d in [IO.Directory]::GetDirectories($in)){try{if(Plain "$d$end"){"$d$end"}}catch{}})
-$r.in_the_folders_of_users=$all.Count
-if(!$all){$r.result='not there now in the folder of any user, or behind a link';return}
-$path=$all[0]}
+$sha=[Security.Cryptography.SHA256]::Create()
+function Hex($b){[BitConverter]::ToString($b).Replace('-','').ToLower()}
+if($user){
+$in=$path.Substring(0,8);$end=$path.Substring(15);$path=''
+foreach($d in [IO.Directory]::GetDirectories($in)){if((Hex $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($d.Substring(9).ToLowerInvariant()))).StartsWith($user)){$path="$d$end"}}
+if(!$path){$r.result='the folder of this user is not there now';return}}
 try{$ok=Plain $path}catch{
 $x=$_.Exception;if($x.InnerException){$x=$x.InnerException}
 $r.result=if($x -is [IO.FileNotFoundException] -or $x -is [IO.DirectoryNotFoundException]){'not there now: moved, removed or in quarantine'}else{'could not be reached'};return}
@@ -238,7 +367,7 @@ if($f.Length -gt 200MB){$r.sha256='not made: over 200 MB';return}
 $program=$false;$safe=$false
 $s=[IO.File]::Open($path,'Open','Read','ReadWrite,Delete')
 try{
-$r.sha256=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($s)).Replace('-','').ToLower()
+$r.sha256=Hex $sha.ComputeHash($s)
 $s.Position=0;$h=New-Object byte[] 4096;$n=$s.Read($h,0,4096)
 $program=$n -gt 512 -and $h[0] -eq 77 -and $h[1] -eq 90
 if($program){

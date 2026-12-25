@@ -17,12 +17,12 @@ require_once __DIR__ . '/westy_diag_lock.php';
 require_once __DIR__ . '/westy_threat.php';
 
 /** The answer of the planner in a threat investigation. The model names a check, and Milepost writes the script. */
-function diag_threat_turn(mixed $data):array
+function diag_threat_turn(mixed $data,array $files):array
 {
     $script=null;
     if(is_array($data)&&($data['done']??null)===false&&is_string($asked=$data['probe_script']??null)){
-        // A booked answer comes back with the script already in it.
-        try{$script=westy_threat_check_compile($asked)??(westy_threat_check_identity($asked)===null?null:$asked);}
+        // Only Milepost writes the script of a check. Copied word for word it could still hold a path of the model's own.
+        try{$script=westy_threat_check_compile($asked,$files);if($script===null&&westy_threat_check_identity($asked)!==null)throw new InvalidArgumentException('A check is asked for by its name.');}
         catch(InvalidArgumentException){return ['ok'=>false,'error'=>'invalid threat check','turn'=>null];}
         // Its length is Milepost's own business, not one of the model.
         if($script!==null)$data['probe_script']='threat check';
@@ -136,7 +136,7 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
         }
         $body = (string)($job['output'] ?? '');
         // Stored as every AI and person may read it: the planner, the reviewer and the page all take it from there.
-        if (westy_threat_for_session($pdo,$sid)!==null) { require_once __DIR__.'/westy_threat_checks.php'; $body=westy_threat_answer($body); }
+        if (westy_threat_for_session($pdo,$sid)!==null) { require_once __DIR__.'/westy_threat_checks.php'; $body=westy_threat_answer($body,substr((string)westy_threat_check_identity((string)$exec['script']),7)); }
         if ($job['status'] !== 'done' || $job['exit_code'] === null || (int)$job['exit_code'] !== 0) {
             $body = '[job status: ' . $job['status'] . ', exit code: ' . ($job['exit_code'] ?? 'unknown') . "]\n" . $body;
         }
@@ -473,10 +473,12 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         if ($threat!==null && $asked && microtime(true)>=($session['ai_until']??INF)) return 'The next turn waits for the next minute. Nothing was sent.';
         if ($threat!==null && !westy_threat_may_ask($pdo,$sid,$uid)) return 'Westy may not work on this threat at the moment. Nothing was sent.';
 
+        $norm=null;
         if($attempt===0&&isset($adaptive['turn'])){
             $r=['ok'=>true,'data'=>$adaptive['turn']];
         }elseif(isset($booked['turn'])){
-            $r=['ok'=>true,'data'=>$booked['turn']];
+            // It was read when it was booked, and the script in it is Milepost's.
+            $r=['ok'=>true];$norm=['ok'=>true,'error'=>null,'turn'=>$booked['turn']];
             $booked=null;
         }else{
             $cases = [];
@@ -507,11 +509,11 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             $r = ai_staff_complete($pdo,'planner',$prompt,$turn,westy_diag_schema(),$aiSelection);
             $asked=true;
             if($threat!==null&&!isset($r['ai_staff_refusal'])){
-                $norm=empty($r['ok'])?null:diag_threat_turn($r['data']??null);
+                $norm=empty($r['ok'])?null:diag_threat_turn($r['data']??null,$case['files']??[]);
                 $again=$norm!==null&&!$norm['ok']&&!$corrected;
                 if($again){
                     $corrected=true;
-                    $note=trim(($note??'')."\nYour last answer was not usable, so nothing ran. Ask for exactly one check in the given form, with only the allowed keys and a full local path for \"file\", or finish with done=true and the report.");
+                    $note=trim(($note??'')."\nYour last answer was not usable, so nothing ran. Ask for exactly one check in the given form, with only the allowed keys and for \"file\" the id of an entry whose path can be checked, or finish with done=true and the report.");
                 }
                 westy_threat_book($pdo,$sid,$uid,$agentId,$norm===null?'no answer':($norm['ok']?'answer':'unusable answer'),
                     $again||$norm===null||$norm['ok']?['attempt'=>$attempt,'corrected'=>$corrected,'note'=>$note,'turn'=>$norm['turn']??null]:null);
@@ -539,7 +541,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             if($wait!==null)return $wait;
             return 'Westy is unavailable right now — the session was closed. Start a new one in a minute.';
         }
-        $norm = $threat !== null ? diag_threat_turn($r['data'] ?? null) : westy_diag_turn_normalize($r['data'] ?? null);
+        $norm ??= $threat !== null ? diag_threat_turn($r['data'] ?? null, $case['files'] ?? []) : westy_diag_turn_normalize($r['data'] ?? null);
         if (empty($norm['ok'])) {
             $wait=westy_diag_provider_failure($pdo,$session,$uid,$canRetryProvider,'malformed');
             audit($uid, $agentId, $step, 'session=' . $sid . ' error: malformed turn (' . mb_substr((string)$norm['error'], 0, 200) . ')');

@@ -31,7 +31,7 @@ function westy_threat_fit(array $lines, int $max): array
 /**
  * @param array<string,string> $ours the entries that run a script of Milepost, and which. Such a script can hold a customer's secrets, so
  *        it is named and not even described.
- * @return array{threat:string,threat_steps:string,threat_steps_more:string}
+ * @return array{threat:string,threat_steps:string,threat_steps_more:string,files:array} files stays on the server: no AI gets it
  */
 function westy_threat_copy(array $details, array $ours = []): array
 {
@@ -58,13 +58,37 @@ function westy_threat_copy(array $details, array $ours = []): array
     // Room for the last line, which says how much is missing.
     [$more, $left] = westy_threat_fit($left, WESTY_THREAT_FIELD - 100);
     if ($left !== []) $more = ltrim($more . "\n" . count($left) . ' more entries are not shown here.');
-    return ['threat' => $threat, 'threat_steps' => $first, 'threat_steps_more' => $more];
+    return ['threat' => $threat, 'threat_steps' => $first, 'threat_steps_more' => $more, 'files' => westy_threat_files($details)];
+}
+
+/**
+ * The files of this threat that can be looked at on the computer, by the id of their entry: only where the AI was shown the whole path.
+ * The name of a user's folder is replaced by its mark (westy_threat_user), so the check finds the folder of that person and no other.
+ * @return array<string,array{path:string,user:string}>
+ */
+function westy_threat_files(array $details): array
+{
+    $files = [];
+    foreach ($details['nodes'] as $node) {
+        if (!in_array($node['kind'], ['process', 'file'], true)) continue;
+        $path = $node['path'];
+        $user = '';
+        if (preg_match('~' . WESTY_THREAT_USER_FOLDER . '~iu', $path, $m) === 1) {
+            $user = westy_threat_user(substr($m[0], strlen($m[1])));
+            $path = $m[1] . '(user)' . substr($path, strlen($m[0]));
+        }
+        if ($path !== westy_threat_path($node['path'], 260)) continue;
+        try { westy_threat_check_script('file', ['entry' => (string)$node['id'], 'path' => $path, 'user' => $user]); } catch (InvalidArgumentException) { continue; }
+        $files[$node['id']] = ['path' => $path, 'user' => $user];
+    }
+    return $files;
 }
 
 /** The entries as text: those that raised the alarm, what led to them, what came from them, then the rest. @return list<string> */
 function westy_threat_entries(array $details, array $ours = []): array
 {
     $nodes = array_column($details['nodes'], null, 'id');
+    $files = westy_threat_files($details);
     $parents = $children = [];
     foreach ($details['links'] as ['from' => $from, 'to' => $to]) {
         if (!isset($nodes[$from], $nodes[$to]) || $from === $to) continue;
@@ -91,7 +115,7 @@ function westy_threat_entries(array $details, array $ours = []): array
         $facts = ["$id {$node['kind']}" . ($node['trigger'] ? ' RAISED THE ALARM' : '')];
         if (isset($parents[$id])) $facts[] = 'comes from: ' . implode(', ', array_slice(array_keys($parents[$id]), 0, 5));
         if ($node['at'] !== null) $facts[] = 'at: ' . gmdate('Y-m-d H:i:s', (int)strtotime($node['at']));
-        foreach (['name' => $name, 'path' => westy_threat_path($node['path'], 260), 'started by' => westy_threat_path($node['parent'], 260), 'user' => westy_threat_line($node['user'], 80),
+        foreach (['name' => $name, isset($files[$id]) ? 'path (can be checked)' : 'path' => westy_threat_path($node['path'], 260), 'started by' => westy_threat_path($node['parent'], 260), 'user' => westy_threat_line($node['user'], 80),
             'address' => $node['address'] === '' ? '' : westy_threat_address($node['address']), 'registry key' => $node['registry_path'] === '' ? '' : westy_threat_key($node['registry_path']),
             'registry value' => $node['registry_value'] === '' ? '' : westy_threat_value($node['registry_value']),
             'registry data' => $node['registry_data'] === '' ? '' : westy_threat_describe($node['registry_data']) . '; ' . mb_strlen($node['registry_data']) . ' characters'] as $label => $value) {
