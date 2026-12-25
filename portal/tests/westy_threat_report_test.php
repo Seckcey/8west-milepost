@@ -6,7 +6,7 @@ $checks = 0;
 function wtr_check(bool $ok, string $what): void { global $checks; if (!$ok) { fwrite(STDERR, "FAIL: $what\n"); exit(1); } $checks++; }
 
 /* ── The instructions ── */
-$lines = westy_threat_instructions();
+$lines = westy_threat_instructions(29);
 $all = implode("\n", $lines);
 wtr_check(array_is_list($lines) && $lines === array_filter($lines, 'is_string') && !str_contains($all, "\u{2014}") && strlen($all) < 9500, 'a list of short lines');
 foreach (array_keys(westy_threat_checks()) as $check) wtr_check(str_contains($all, " $check: ") === !in_array($check, WESTY_THREAT_CHECKS_OFF, true), "names the check $check only while it is on");
@@ -14,7 +14,13 @@ wtr_check(!str_contains($all, 'Most threats'), 'and nothing makes it expect one 
 foreach (['Before you advise to isolate', 'its network scan', '"SAME TEXT IN"', 'Convincing signs of an attack always count more', 'never makes a threat harmless', "Westy's startup entry", 'never make the verdict ours', 'shown by "SAME COMMAND AS"', 'you have not checked it', WESTY_THREAT_BLOCKED, WESTY_THREAT_MAYBE_BLOCKED, 'Do not ask for that check again', "can't be checked at the moment"] as $words) wtr_check(str_contains($all, $words), "explains $words");
 foreach (['threat, threat_steps, threat_steps_more', 'milepost_activity', 'described to you, never quoted', 'do not guess what the command does', 'on the page of the threat', '"something else"', '"(user)"', 'SAME COMMAND AS', 'SAME BEGINNING AS', 'not_read', 'left_out', 'dropped_by_milepost', 'a path is never accepted', '8 probes', 'denied', "Verdict: ", "In short: ", "Next step: "] as $words) wtr_check(str_contains($all, $words), "explains $words");
 preg_match_all('/\[\{"check".*?\}\]/', $all, $m);
-wtr_check(count($m[0]) === 2 && westy_threat_check_allowed(westy_threat_check_compile($m[0][0], [])) && westy_threat_check_compile($m[0][1], ['n3' => ['path' => 'C:\a.exe', 'user' => '']]) !== null, 'its own examples are allowed');
+wtr_check(count($m[0]) === 2 && westy_threat_check_allowed(westy_threat_check_compile($m[0][0], []), 29) && westy_threat_check_compile($m[0][1], ['n3' => ['path' => 'C:\a.exe', 'user' => '']]) !== null, 'its own examples are allowed');
+wtr_check(!str_contains($all, 'Ask for these first'), 'nothing about a test');
+$GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => 29];
+$trial = implode("\n", westy_threat_instructions(29));
+foreach (array_keys(westy_threat_checks()) as $check) wtr_check(str_contains($trial, " $check: "), "the test computer has the check $check");
+wtr_check(str_contains($trial, 'Ask for these first, in this order, one at a time') && str_contains($trial, implode(', ', WESTY_THREAT_CHECKS_OFF)) && !str_contains($trial, "can't be checked at the moment") && strlen($trial) < 10500 && implode("\n", westy_threat_instructions(30)) === $all, 'and runs them first, and no other computer does');
+unset($GLOBALS['CONFIG']);
 
 /* ── The head of a report ── */
 $head = "Verdict: ours\nIn short: A script did it.\nNext step: Close it.\n\nThe details.\nVerdict: attack";

@@ -120,11 +120,18 @@ function westy_threat_check_compile(mixed $probeScript, array $files): ?string
     return westy_threat_check_script('file', ['entry' => $one['entry']] + $files[$one['entry']]);
 }
 
-/** Whether this script is a check that may run at all now. */
-function westy_threat_check_allowed(string $script): bool
+/** The checks that are off for this computer. One computer of our own can try them, to see what its antivirus does: security_gateway.threat_checks_trial_agent_id. @return list<string> */
+function westy_threat_checks_off(int $agentId): array
+{
+    $trial = $GLOBALS['CONFIG']['security_gateway']['threat_checks_trial_agent_id'] ?? null;
+    return is_int($trial) && $trial > 0 && $trial === $agentId ? [] : WESTY_THREAT_CHECKS_OFF;
+}
+
+/** Whether this script is a check that may run at all now on this computer. */
+function westy_threat_check_allowed(string $script, int $agentId): bool
 {
     $name = westy_threat_check_identity($script);
-    return $name !== null && !in_array(substr($name, 7), WESTY_THREAT_CHECKS_OFF, true);
+    return $name !== null && !in_array(substr($name, 7), westy_threat_checks_off($agentId), true);
 }
 
 /**

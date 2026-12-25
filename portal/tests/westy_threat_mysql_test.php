@@ -292,6 +292,9 @@ $probes = westy_diag_probes_for($p, $sid);
 check(count($probes) === 1 && $probes[0]['decision'] === 'denied' && $probes[0]['job_id'] === null && str_contains($probes[0]['result_excerpt'], 'only use the checks from the list'), 'a check that is off never gets to the computer');
 $session = westy_diag_session_get($p, 1, $sid);
 check(westy_autonomy_effective($p, $session, 'C0', null, westy_threat_check_script('services'))['level'] === 'off' && westy_autonomy_effective($p, $session, 'C0', null, $checkBytes)['level'] !== 'off', 'and nobody can allow it');
+$GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => 4] + $raw;
+check(westy_autonomy_effective($p, $session, 'C0', null, westy_threat_check_script('services'))['level'] === 'off', 'nor does the setting for another computer');
+$GLOBALS['CONFIG']['security_gateway'] = $raw;
 $propose($check, 'ordinary');
 $tick();
 $claim = $poll();
@@ -312,6 +315,31 @@ $mails = [];
 $say(['done' => true, 'report' => "Verdict: unclear\nIn short: Synthetic.\nNext step: Look."]);
 $tick();
 check(count($mails) === 1 && str_contains($mails[0][2], 'Checks: 1 done, 1 blocked by the antivirus, 1 maybe blocked') && str_contains($mails[0][2], "blocked one of Westy's checks and may have blocked 1 more. What they"), 'and the email says it too');
+
+/* ---- One computer of our own may try the checks that are off. ----------------------------------------------------------- */
+$reset();
+$GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => 3] + $raw;
+$id = $ask(12);
+$GLOBALS['queue_provider_requests'] = [];
+$propose('[{"check":"services"}]', 'ordinary');
+$tick();
+$sid = (int)$row($id)['session_id'];
+$sent = $GLOBALS['queue_provider_requests'][0];
+check(str_contains($sent['system'] . $sent['user'], 'Ask for these first, in this order'), 'Westy is asked to run them first');
+$claim = $poll();
+check($claim !== null && westy_diag_probes_for($p, $sid)[0]['script'] === westy_threat_check_script('services'), 'one that is off elsewhere gets to this computer');
+$session = westy_diag_session_get($p, 1, $sid);
+$tasks = westy_threat_check_script('tasks');
+check(westy_autonomy_effective($p, $session, 'C0', null, $tasks)['level'] !== 'off' && westy_autonomy_effective($p, $session, 'C0', null, 'Get-Date')['level'] === 'off', 'the others too, and still nothing else');
+$GLOBALS['CONFIG']['security_gateway'] = $raw;
+check(westy_autonomy_effective($p, $session, 'C0', null, $tasks)['level'] === 'off', 'without the setting it is off at once');
+$GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => 3] + $raw;
+$finish(3, $claim, 1, null, "\nAt line:1 char:1\r\n+ if(\$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){'{ ...\r\n+ " . str_repeat('~', 69) . "\r\nThis script contains malicious content and has been blocked by your antivirus software.\r\n\n");
+$propose('[{"check":"tasks"}]', 'ordinary');
+$tick();
+$probes = westy_diag_probes_for($p, $sid);
+check(count($probes) === 2 && str_ends_with($probes[0]['result_excerpt'], WESTY_THREAT_BLOCKED) && $probes[1]['decision'] === 'denied' && $probes[1]['job_id'] === null, 'after a blocked one none like it goes out');
+$GLOBALS['CONFIG']['security_gateway'] = $raw;
 
 /* ---- Milepost's own work: on the chosen computer, and for a wide threat on all of this client and of no other. ---------- */
 $reset();
@@ -337,17 +365,18 @@ $threat = static fn(string $kind = 'extended', ?string $command = null): array =
 $there = $ran($foreign, $ownScript, $at);
 $abroad = $ran($foreigners['tenant'], $ownScript, $at);
 $late = $ran(4, $ownScript, '2026-12-23 09:00:00');
-$almost = $ran(4, $ownScript . ' ', $at);
+$almost = $ran(4, ' ' . $ownScript, $at);
 $found = westy_threat_activity($p, 3, $threat());
 check($found['matched_job_id'] === null && preg_match("/job (?:$there|$abroad|$late|$almost)\b/i", $found['text']) === 0, 'another client, another time and another script are not found');
 $other4 = $ran(4, $ownScript, $at);
 $found = westy_threat_activity($p, 3, $threat());
 check($found['matched_job_id'] === $other4 && str_contains($found['text'], "Milepost's job $other4 on computer 4.") && !str_contains($found['text'], "Job $there"), 'the script of another computer of the client is found, and named with it: ' . $found['text']);
 check(westy_threat_activity($p, 3, $threat('endpoint'))['matched_job_id'] === null, 'a threat on one computer is only compared with that one');
-$cut = substr($encoded($ownScript . str_repeat('x', 200)), 0, 210) . '…';
+$cut = substr($encoded($ownScript . str_repeat('x', 200)), 0, 210);
 $begins = $ran(4, $ownScript . str_repeat('x', 200), $at);
 $found = westy_threat_activity($p, 3, $threat('extended', $cut));
-check($found['matched_job_id'] === null && str_contains($found['text'], "Job $begins on ") && str_contains($found['text'], 'SAME BEGINNING AS n1'), 'a cut one by its beginning, which is no proof');
+check($found['matched_job_id'] === null && str_contains($found['text'], "Job $begins on ") && str_contains($found['text'], 'SAME BEGINNING AS n1'), 'one that was cut without a mark by its beginning, which is no proof');
+check(westy_threat_activity($p, 3, $threat('extended', "{$cut}…")) === $found, 'and the same with a mark');
 foreach ([[3, 'variant=core version=1.30.0', $at], [4, 'variant=msi', $at], [4, 'variant=msi', '2026-12-23 09:00:00'], [$foreign, 'variant=core version=9.9.9', $at], [$foreigners['tenant'], 'variant=core version=9.9.8', $at], [3, 'variant=core version=1.31.0', '2026-12-21 09:05:00']] as [$agent, $detail, $time]) {
     [$tenant] = $clientOf($agent);
     $p->prepare("INSERT INTO audit_log(tenant_id,agent_id,action,detail,created_at) VALUES(?,?,'agent_update',?,?)")->execute([$tenant, $agent, $detail, $time]);
