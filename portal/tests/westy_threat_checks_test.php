@@ -129,7 +129,8 @@ if ($shell === '') echo "NOTE no PowerShell here: what the checks answer was not
 else {
     $run = static function (string $script) use ($shell): string {
         $file = sys_get_temp_dir() . '/wtc-' . bin2hex(random_bytes(6)) . '.ps1';
-        file_put_contents($file, $script);
+        // PowerShell outside Windows has no "gcim", and its "sort" is another program.
+        file_put_contents($file, "if(\$PSVersionTable.PSVersion.Major -gt 5 -and !\$IsWindows){Set-Alias gcim Get-CimInstance;Set-Alias sort Sort-Object}\n" . $script);
         $said = (string)shell_exec(escapeshellarg($shell) . ' -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' . escapeshellarg($file));
         unlink($file);
         return trim($said);
