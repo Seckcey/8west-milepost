@@ -385,7 +385,7 @@ $ddl = [
        westy_diag_probes carries no tenant_id (it inherits tenancy through its session) and is
        deliberately NOT stubbed. */
     "CREATE TABLE westy_diag_sessions (id INT AUTO_INCREMENT PRIMARY KEY,
-        tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+        tenant_id INT NOT NULL DEFAULT 1, status VARCHAR(20) NOT NULL DEFAULT 'done', closed_at DATETIME NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_alert_workflows (id CHAR(36) PRIMARY KEY,
         tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE agents (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
@@ -441,6 +441,9 @@ $ddl = [
     // These Westy settings have dedicated migration tests. The owner sweep needs their tenant IDs.
     "CREATE TABLE westy_tenant_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_tenant_sponsors (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_threat_diagnoses (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1, state VARCHAR(10) NOT NULL DEFAULT 'done',
+        reason VARCHAR(20) NOT NULL DEFAULT '', session_id INT NULL, open_key VARCHAR(64) NULL, threat TEXT NULL, late TEXT NULL, mail_state VARCHAR(12) NOT NULL DEFAULT '',
+        next_at DATETIME NULL, finished_at DATETIME NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_recipe_overrides (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE automation_standing_policy (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE automation_standing_policy_history (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -1468,6 +1471,11 @@ $pdo->exec("INSERT INTO svc_outbox
     (31,3,301,0,3,NULL,NULL,NULL),
     (32,3,302,3,3,NULL,NULL,NULL),
     (33,3,303,0,3,NULL,'2025-01-01 00:00:00',NULL)");
+$pdo->exec("INSERT INTO westy_diag_sessions (id,tenant_id,status) VALUES (3101,3,'awaiting_approval'),(3102,3,'active'),(3103,1,'active')");
+$pdo->exec("INSERT INTO westy_threat_diagnoses (id,tenant_id,state,session_id,open_key,threat,mail_state) VALUES
+    (3101,3,'working',3101,'3:a','what an attacker wrote',''),(3102,3,'waiting',NULL,'3:b',NULL,''),(3103,1,'working',3103,'1:a','of another tenant',''),
+    (3104,3,'done',NULL,NULL,NULL,'pending'),(3105,3,'done',NULL,NULL,NULL,'sent'),(3106,1,'done',NULL,NULL,NULL,'pending'),(3107,3,'done',NULL,NULL,NULL,'sending')");
+$pdo->exec("UPDATE westy_threat_diagnoses SET late='a late answer' WHERE id IN (3101,3103)");
 $pdo->exec("INSERT INTO westy_provider_health
     (tenant_id,provider,model,surface,health_state,consecutive_failures,first_failure_at,
      last_failure_at,last_occurred_at,last_failure_event_id) VALUES
@@ -1581,6 +1589,7 @@ t('lifecycle suspend: every changed surface reports an exact nonzero count',
     && $suspendResult['network_profile_leases_cleared'] === 1
     && $suspendResult['svc_outbox_dead_lettered'] === 1
     && $suspendResult['westy_failure_outbox_dead_lettered'] === 1
+    && $suspendResult['westy_threats_stopped'] === 2
     && $suspendResult['jobs_expired'] === 3
     && $suspendResult['tool_invocations_expired'] === 3
     && $suspendResult['patch_targets_failed'] === 3
@@ -1729,6 +1738,10 @@ t('lifecycle suspend: only this tenant\'s unsent Westy failures are dead-lettere
     && (int)$westy33['attempts'] === 0 && $westy33['last_error'] === ''
     && (int)$westy34['attempts'] === 0 && $westy34['dead_lettered_at'] === null
     && $westy34['last_error'] === '');
+$threats = $pdo->query("SELECT CONCAT_WS('|',id,state,reason,IFNULL(open_key,'-'),IFNULL(threat,'-'),IFNULL(late,'-'),mail_state,finished_at IS NOT NULL) FROM westy_threat_diagnoses WHERE id BETWEEN 3101 AND 3107 ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+t('lifecycle suspend: open investigations of threats end, their copy is deleted and no late email goes out, for this tenant only',
+    $threats === ['3101|stopped|stopped|-|-|-||1', '3102|stopped|stopped|-|-|-||1', '3103|working||1:a|of another tenant|a late answer||0', '3104|done||-|-|-||0', '3105|done||-|-|-|sent|0', '3106|done||-|-|-|pending|0', '3107|done||-|-|-|unknown|0']
+    && $pdo->query('SELECT GROUP_CONCAT(status ORDER BY id) FROM westy_diag_sessions WHERE id BETWEEN 3101 AND 3103')->fetchColumn() === 'aborted,active,active');
 t('lifecycle suspend: status and audit committed with the reclaim',
     $pdo->query("SELECT status FROM tenants WHERE id=3")->fetchColumn() === 'suspended'
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_suspend'")->fetchColumn() === 1);
@@ -1765,7 +1778,7 @@ $zeroReactivationCounts = true;
 foreach (['agents_reclaimed','enrollment_keys_disabled','alert_deliveries_skipped',
           'network_alert_deliveries_skipped','network_alert_policies_disabled',
           'network_rule_deliveries_skipped','network_rule_alerts_resolved','network_rule_policies_disabled',
-          'svc_outbox_dead_lettered','westy_failure_outbox_dead_lettered',
+          'svc_outbox_dead_lettered','westy_failure_outbox_dead_lettered','westy_threats_stopped',
           'network_poll_runs_cancelled','network_scan_runs_cancelled',
           'network_interface_runs_cancelled','network_lldp_runs_cancelled','network_profile_leases_cleared',
           'jobs_expired','tool_invocations_expired','patch_targets_failed','patch_rollouts_halted','patch_schedules_disabled'] as $countKey) {
@@ -2492,7 +2505,7 @@ $legacyOptionalCountsZero = true;
 foreach ([
     'network_alert_deliveries_skipped', 'network_alert_policies_disabled',
     'network_rule_deliveries_skipped', 'network_rule_alerts_resolved', 'network_rule_policies_disabled',
-    'westy_failure_outbox_dead_lettered',
+    'westy_failure_outbox_dead_lettered', 'westy_threats_stopped',
     'network_poll_runs_cancelled', 'network_scan_runs_cancelled',
     'network_interface_runs_cancelled', 'network_lldp_runs_cancelled','network_profile_leases_cleared',
 ] as $countKey) {

@@ -157,14 +157,14 @@
 .bd-detections~.bd-help{margin-top:16px}
 @media(max-width:860px){.bd-threats tr{grid-template-columns:auto minmax(0,1fr);column-gap:20px}.bd-threats td{grid-column:1/-1}.bd-threats td[data-label="Blocked"]{grid-column:1}.bd-threats td[data-label="Status"]{grid-column:2}.bd-threats td:first-child small{display:inline;margin:0 0 0 8px}.bd-threats .tag{white-space:normal}.bd-detections td[data-label="Result"]{order:-1}.bd-detections td[data-label="Result"]::before{content:none}}
 .bd-computer-directory .bd-row-threats{display:inline-block;margin-top:6px;font-size:13px;font-weight:600}
-#bd-threat{padding:20px;overflow-wrap:anywhere}
-#bd-threat h2{font-size:19px;line-height:1.35;font-weight:650;margin:0}
-#bd-threat>*+h2{margin-top:16px}
-#bd-threat h3{font-size:16px;font-weight:650;margin:28px 0 6px}
-#bd-threat>.bd-help{margin:10px 0 0}
-#bd-threat>.bd-notice{margin:16px 0 0}
-#bd-threat>.bd-notice:first-child{margin-top:0}
-@media(min-width:601px){#bd-threat .bd-facts>div{display:grid;grid-template-columns:180px minmax(0,1fr)}#bd-threat .bd-facts dd{text-align:left}}
+:is(#bd-threat,#westy-threat){padding:20px;overflow-wrap:anywhere}
+:is(#bd-threat,#westy-threat) h2{font-size:19px;line-height:1.35;font-weight:650;margin:0}
+:is(#bd-threat,#westy-threat)>*+h2{margin-top:16px}
+:is(#bd-threat,#westy-threat) h3{font-size:16px;font-weight:650;margin:28px 0 6px}
+:is(#bd-threat,#westy-threat)>.bd-help{margin:10px 0 0}
+:is(#bd-threat,#westy-threat)>.bd-notice{margin:16px 0 0}
+:is(#bd-threat,#westy-threat)>.bd-notice:first-child{margin-top:0}
+@media(min-width:601px){:is(#bd-threat,#westy-threat) .bd-facts>div{display:grid;grid-template-columns:180px minmax(0,1fr)}:is(#bd-threat,#westy-threat) .bd-facts dd{text-align:left}}
 #bd-threat>:is(.btn-ghost,noscript){margin-top:12px}
 .bd-story{font-size:14px;line-height:1.6;max-width:80ch}
 .bd-unfold,.bd-found{list-style:none;margin:12px 0 0;padding:0}
@@ -190,7 +190,7 @@
 .bd-found li{padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
 .bd-found li:last-child{border-bottom:0}
 .bd-found small{display:block;margin-top:3px}
-@media(max-width:600px){#bd-threat{padding:16px}.bd-node{--bd-step:8px;padding:12px}.bd-node-head small{margin-left:0;flex-basis:100%}.bd-command-box{flex-direction:column}.bd-command{width:100%;box-sizing:border-box}.bd-node dl>div{grid-template-columns:minmax(0,1fr);gap:0}}
+@media(max-width:600px){:is(#bd-threat,#westy-threat){padding:16px}.bd-node{--bd-step:8px;padding:12px}.bd-node-head small{margin-left:0;flex-basis:100%}.bd-command-box{flex-direction:column}.bd-command{width:100%;box-sizing:border-box}.bd-node dl>div{grid-template-columns:minmax(0,1fr);gap:0}}
 .bd-package>h3,.bd-workspace .bd-notice,.bd-choose p{overflow-wrap:anywhere}
 .bd-choose label.check span{min-width:0;overflow-wrap:anywhere}
 .bd-choose fieldset{min-width:0;margin:18px 0;padding:0;border:0}
@@ -204,6 +204,20 @@
 #bd-threat .card>p:last-child{margin-bottom:0}
 #bd-exclusions .bd-package>.bd-facts:last-child{margin-bottom:0}
 #bd-exclusions details>form{margin-top:12px}
+/* Westy's diagnosis. What a model wrote keeps its lines and never widens the page. */
+#westy-threat .tag{white-space:normal}
+#westy-threat>p>.tag{font-size:14px;padding:4px 10px}
+#westy-threat [data-westy-now].alert a{display:inline-block;padding:6px 0;font-weight:650}
+#westy-threat .bd-install-details>summary{display:list-item;cursor:pointer}
+#westy-threat-older li>details[open]{border-left:3px solid var(--line);padding-left:14px}
+#westy-threat-older li>details>summary{cursor:pointer}
+#westy-threat-older li>details>p{margin:10px 0 0}
+#westy-threat-older h3{font-size:14px;margin:18px 0 4px}
+#westy-threat>:is(p,dl):not(.sr-only){margin:14px 0 0}
+#westy-threat>.bd-facts{margin:16px 0}
+#westy-threat form{margin-top:16px}
+#westy-threat form :is(p,label){margin:0;font-size:14px}
+.westy-report{margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere}
 #bd-agent .bd-package>p:first-child,#bd-modules p.bd-help{margin-top:0}
 #bd-modules p.bd-help{margin-bottom:0}
 @media(max-width:600px){#bd-modules tr{grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:4px 12px}#bd-modules td:last-child{grid-column:1/-1}#bd-modules td:is([data-label="Module"],[data-label="State"])::before{content:none}}

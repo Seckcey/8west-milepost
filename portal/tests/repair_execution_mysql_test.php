@@ -63,6 +63,8 @@ if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
     // staff scope, so fixture_other_process() runs the hook with the scope set aside.
     $rt=file_get_contents($root.'/lib/realtime.php');
     $rt=str_replace("\$p = rt_presence_one(\$agentId, \$tenantId);", "if (isset(\$GLOBALS['queue_presence_hook'])) { \$hook=\$GLOBALS['queue_presence_hook']; unset(\$GLOBALS['queue_presence_hook']); fixture_other_process(\$hook); } return \$GLOBALS['queue_online'] ?? true;\n    \$p = rt_presence_one(\$agentId, \$tenantId);",$rt);
+    // One question about several computers: only a test that asks for it gets an answer without the server.
+    $rt=str_replace("    \$res = rt_call('GET', '/internal/presence', [], \$query);","    if (isset(\$GLOBALS['queue_presence_all'])) { (\$GLOBALS['queue_presence_all'])(\$ids); return array_fill_keys(\$ids, ['online' => \$GLOBALS['queue_online'] ?? true]); }\n    \$res = rt_call('GET', '/internal/presence', [], \$query);",$rt);
     file_put_contents($root.'/lib/realtime.php',$rt);
     $ai=file_get_contents($root.'/lib/ai.php');
     $ai=str_replace('return ai_stub_complete($schema);',"if (isset(\$GLOBALS['queue_provider_requests'])) \$GLOBALS['queue_provider_requests'][]=['system'=>\$system,'user'=>\$user]; if (isset(\$GLOBALS['queue_provider_hook'])) { \$hook=\$GLOBALS['queue_provider_hook']; unset(\$GLOBALS['queue_provider_hook']); fixture_other_process(\$hook); } return \$GLOBALS['queue_provider_reply'] ?? ai_stub_complete(\$schema);",$ai);

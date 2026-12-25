@@ -288,6 +288,10 @@ $computed = [
         'MP_ASSISTANT_CARRIED_ACTION' => ['the human decision covering a changed Assistant configuration',
             'lib/ai_assistant_notice.php', "~const MP_ASSISTANT_CARRIED_ACTION\\s*=\\s*'([a-z_]+)'\\s*;~", ['assistant_approval_carried']],
     ],
+    'lib/westy_diag_driver.php' => [
+        '$step' => ['a step of a diagnosis: beside the call of the AI in an investigation of a threat, else the call itself',
+            'lib/westy_diag_driver.php', "~\\\$step\\s*=\\s*\\\$threat\\s*===\\s*null\\s*\\?\\s*'([a-z_]+)'\\s*:\\s*'([a-z_]+)'\\s*;~", ['assistant_diag', 'assistant_diag_note']],
+    ],
     'lib/westy_admin_actions.php' => [
         "\$action['audit']" => ['the fixed settings registry supplies the audit action',
             'lib/westy_admin_actions.php', "~'westy_admin_[a-z_]+',\\s*'([a-z_]+)'\\]~",

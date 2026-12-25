@@ -12,7 +12,7 @@ register_shutdown_function(static function () use ($root): void {
     }
     rmdir($root);
 });
-foreach (['tenancy','westy_routes','westy_automatic_queue','automation_alert_age','westy_autonomy','westy_workflow_policy',
+foreach (['tenancy','westy_routes','westy_automatic_queue','automation_alert_age','westy_autonomy','westy_threat','westy_threat_checks','westy_threat_describe','westy_workflow_policy',
     'westy_probe_policy','westy_adaptive','repair_execution','repair_settlement','endpoint_terminal_policy','endpoint_shell_policy','westy_sponsor','westy_stop',
     'westy_alert_queue','westy_queue_policy','westy_workflow','westy_self_recovery','terminal_grant','westy_workflow_learning','westy_lesson_sources','westy_workflow_continuation','westy_automatic_retry',
     'westy_repair_continuation','westy_takeback','westy_capability_policy','westy_untrusted','ai_staff','script_catalog','repair_recipes','westy_case_check_parser','svc_notify',

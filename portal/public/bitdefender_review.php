@@ -73,7 +73,7 @@ if ($fragment) {
     header('X-Milepost-Fragment: bitdefender-review');
 } else {
     layout_header('Protection', $user, false, true);
-    echo '<link rel="stylesheet" href="assets/css/bitdefender.css?v=18"><div class="bd-workspace"><p><a href="'
+    echo '<link rel="stylesheet" href="assets/css/bitdefender.css?v=19"><div class="bd-workspace"><p><a href="'
         . e(mp_bd_workspace_url('computers', $clientId)) . '">← Computers</a></p><h1>Protection</h1>';
 }
 if ($failed) echo '<section id="client-installation" class="bd-package"><p role="alert" class="alert">The live Bitdefender report could not be read. Open it again in a moment.</p></section>';

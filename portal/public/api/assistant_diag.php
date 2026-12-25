@@ -69,6 +69,13 @@ if (!westy_diag_dependencies_ready()) {
 
 $pdo = db();
 $tid = tenant_require();
+// The minute job drives the investigation of a threat. Looking at it changes nothing and needs no lock, so it also works while
+// the job waits for an AI. No AI answers here while the queue lock keeps the alert work waiting.
+$threatSession = in_array($_POST['action'] ?? '', ['poll', 'deny', 'followup'], true) && westy_threat_for_session($pdo, (int)($_POST['session_id'] ?? 0)) !== null;
+if ($threatSession && $_POST['action'] === 'poll') {
+    $session = diag_owned_session($pdo, $tid, (int)$_POST['session_id'], $uid, $role);
+    diag_snapshot($pdo, $tid, $uid, (int)$session['id'], null);
+}
 // Same lock order as the background worker and queue API: tenant queue, then agent/session.
 $queueLock = $readOnlySnapshot ? null : diag_lock($pdo, 'queue');
 if (!$readOnlySnapshot && $queueLock === null) json_err('Westy is updating this team’s queue. Try again in a moment.', 409);
@@ -87,6 +94,7 @@ $actionLock = $readOnlySnapshot ? null : diag_lock($pdo, (($_POST['action'] ?? '
     : 'session:' . (int)($_POST['session_id'] ?? 0));
 if (!$readOnlySnapshot && $actionLock === null) json_err('Westy is already updating this session. Refresh in a moment.', 409);
 register_shutdown_function(static function () use ($pdo, $actionLock): void { diag_unlock($pdo, $actionLock); });
+if ($threatSession) diag_unlock($pdo, $queueLock);
 
 /* ── Shared helpers ──────────────────────────────────────────────────────────────────────────── */
 
@@ -301,6 +309,10 @@ case 'approve':
         audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' approve refused: stored script failed its hash check');
         json_err('The stored script failed its integrity check. Abort this session and start a new one.', 409);
     }
+    // The investigation of a threat can have ended, or its computer moved, while the card was open.
+    if (westy_threat_for_session($pdo, $sid) !== null && !westy_autonomy_probe_enabled($pdo, $session, $probe)) {
+        json_err('This check is no longer allowed for the threat. No command was sent. Open the threat to see where it stands.', 409);
+    }
     if (!westy_diag_probe_decide($pdo, $probeId, $sid, 'approved', $stored)) {
         json_err('That probe was already decided — reload the session.', 409);
     }
@@ -345,8 +357,10 @@ case 'deny':
     }
     westy_diag_session_set_open($pdo, $tid, $sid, 'active');
     // The probes table is the durable decision record (spec §1); the loop continues with the
-    // denial narrated, so the model proposes something else or concludes. The provider turn is
+    // denial narrated, so the model proposes something else or concludes. For a threat the minute job goes on, and the
+    // saved decision tells the model. The provider turn is
     // the rate-counted row — deny itself never consumes budget before it.
+    if ($threatSession) diag_snapshot($pdo, $tid, $uid, $sid, null);
     $agent = diag_load_agent($pdo, $tid, $agentId) ?: ['id' => $agentId];
     $err   = diag_advance($pdo, $tid, $uid, $session, $agent,
         'The technician DENIED that probe script — do not propose it again. Propose a different probe (read-only preferred), or finish with done=true and your report.');
@@ -402,7 +416,7 @@ case 'followup':
     $agent = diag_load_agent($pdo, $tid, $agentId) ?: ['id' => $agentId];
     $turn  = westy_diag_followup_turn(
         $session, westy_diag_probes_for($pdo, $sid), $prior,
-        westy_diag_device_context($agent, diag_agent_alerts($pdo, $agentId)), $question);
+        westy_diag_device_context($agent, $threatSession ? null : diag_agent_alerts($pdo, $agentId)), $question);
     $r = ai_provider_complete(westy_diag_followup_system_prompt(), $turn, westy_diag_followup_schema(), ai_resolve_selection([]));
     if (empty($r['ok'])) {
         $why = mp_westy_failure_scrub_detail(trim((string)($r['error'] ?? '')) !== '' ? (string)$r['error'] : 'Provider call failed.');

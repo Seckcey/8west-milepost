@@ -6,7 +6,7 @@ require __DIR__.'/fixtures/ai_role_transports.php';
 $lib=sys_get_temp_dir().'/milepost-s15-'.bin2hex(random_bytes(8));
 mkdir($lib.'/tenant_ai',0700,true);
 $files=['ai.php','ai_assistant_routing.php','ai_staff.php','tenancy.php','automation_approval.php','westy_credentials.php','endpoint_terminal_policy.php',
-    'endpoint_terminal_alert.php','westy_autonomy.php','westy_recipe_allow.php','script_catalog_pins.php','westy_workflow_policy.php','westy_probe_policy.php','westy_adaptive.php',
+    'endpoint_terminal_alert.php','westy_autonomy.php','westy_threat.php','westy_threat_checks.php','westy_threat_describe.php','westy_recipe_allow.php','script_catalog_pins.php','westy_workflow_policy.php','westy_probe_policy.php','westy_adaptive.php',
     'endpoint_shell_policy.php','westy_sponsor.php','westy_stop.php','repair_execution.php','repair_settlement.php','execution_review.php','script_runs.php','westy_untrusted.php','tenant_ai/tenant_ai_contract.php',
     'tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php','tenant_ai/tenant_ai_runner.php'];
 $stubs=['bootstrap.php','endpoint_terminal.php','westy_alert_queue.php'];

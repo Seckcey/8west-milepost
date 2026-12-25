@@ -7,6 +7,7 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+$startedAt = microtime(true);
 $mpHeartbeat = null;
 if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
     require_once __DIR__ . '/../lib/cron_heartbeat.php';
@@ -193,7 +194,23 @@ try {
         .' takeback_unbound='.$takeback['unbound'].' resume_expired='.$takeback['expired']
         . ' tenants=' . $result['attempted'] . ' failed=' . $result['failed'] . ' start_failed=' . $startFailures
         . ' held=' . $heldSessions . ' intake_refused=' . $intakeRefused . ' intake_blocked=' . $intakeBlocked."\n");
-    $exitCode=$startFailures>0||$heldSessions>0||$intakeBlocked>0?1:$result['exit_code'];
+    // Investigations of Bitdefender threats come after all alert work and share this minute's last seconds, so that their
+    // checks follow each other without waiting for the next minute. Nothing in here can change the outcome above.
+    $threat=['passes'=>0,'errors'=>0];
+    if (is_file(__DIR__ . '/../lib/westy_threat.php')) {
+        try {
+            require_once __DIR__ . '/../lib/westy_threat.php';
+            require_once __DIR__ . '/../lib/bitdefender_threats.php';
+            $gateway = cfg('security_gateway', []);
+            $threat = westy_threat_run($pdo, is_array($gateway) ? $gateway : [], $startedAt + 50);
+        } catch (Throwable $e) {
+            ++$threat['errors'];
+            error_log('[milepost] Westy threat work unavailable ('.get_class($e).')');
+        }
+        if ($threat['passes'] > 1 || $threat['errors'] > 0)
+            fwrite(STDOUT, 'Westy threats: passes='.$threat['passes'].' errors='.$threat['errors']."\n");
+    }
+    $exitCode=$startFailures>0||$heldSessions>0||$intakeBlocked>0||$threat['errors']>0?1:$result['exit_code'];
     $mpHeartbeat?->finish($exitCode); exit($exitCode);
 } catch (Throwable $e) {
     fwrite(STDERR, "Westy workflow stopped: prerequisites or delivery need operator review.\n");

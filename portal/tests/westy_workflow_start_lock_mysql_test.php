@@ -25,7 +25,7 @@ copy(__DIR__ . '/../lib/westy_self_recovery.php', $fixtureRoot . '/westy_self_re
 copy(__DIR__ . '/../lib/terminal_grant.php', $fixtureRoot . '/terminal_grant.php');
 copy(__DIR__ . '/../lib/westy_diag_lock.php', $fixtureRoot . '/westy_diag_lock.php');
 copy(__DIR__.'/fixtures/tenant_context_memo.php',$fixtureRoot.'/tenancy.php');
-foreach (['ai.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php','endpoint_terminal_alert.php','westy_adaptive.php','westy_autonomy.php','westy_untrusted.php'] as $dependency) {
+foreach (['ai.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php','endpoint_terminal_alert.php','westy_adaptive.php','westy_autonomy.php','westy_threat.php','westy_threat_checks.php','westy_threat_describe.php','westy_untrusted.php'] as $dependency) {
     file_put_contents($fixtureRoot . '/' . $dependency, '<?php');
 }
 $created = false;

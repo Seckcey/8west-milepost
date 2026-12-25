@@ -56,6 +56,21 @@ function s4m_patch_action(PDO $pdo,string $root,string $action,string $kb=''):ar
         return $reply;
     });
 }
+function s4m_diag_post(PDO $pdo,string $root,array $post):S4mResponse
+{
+    $file=$root.'/public/api/assistant_diag.php';
+    if(!is_dir(dirname($file)))mkdir(dirname($file),0700,true);
+    // The controller's own functions exist already after the first request of this process.
+    $source=preg_replace_callback('/^function (\w+)\([\s\S]*?^\}\n/m',static fn(array $m):string=>function_exists($m[1])?'':$m[0],str_replace("\r\n","\n",file_get_contents(__DIR__.'/../public/api/assistant_diag.php')));
+    file_put_contents($file,strtr($source,[
+        'json_out('=>'s4m_json_out(','json_err('=>'s4m_json_err(','register_shutdown_function('=>'s4m_on_shutdown(']));
+    return s4m_post($pdo,static function()use($file,$post):S4mResponse{
+        $_POST+=$post;$GLOBALS['s4m_shutdown']=[];
+        try{require $file;}catch(S4mResponse $response){return $response;}
+        finally{foreach($GLOBALS['s4m_shutdown'] as $callback)$callback();unset($GLOBALS['s4m_shutdown']);}
+        throw new RuntimeException('The request returned without a response');
+    });
+}
 function s4m_start_alert_chat(PDO $pdo,string $root,int $alert,int $agent):array
 {
     $dir=$root.'/public/api';
@@ -674,4 +689,52 @@ foreach(westy_autonomy_classes() as $class)foreach(['UPDATE','DELETE'] as $opera
     try{$p->exec($operation==='UPDATE'?"UPDATE ai_actions SET outcome='changed' WHERE id=$id":"DELETE FROM ai_actions WHERE id=$id");throw new RuntimeException('Append-only trigger missing');}
     catch(PDOException $e){check(($e->errorInfo[0]??null)==='45000'&&($e->errorInfo[2]??null)==='AI action history is append-only','T28 exact immutable history refusal '.$operation);}
 }
+// The investigation of a Bitdefender threat: a person can't allow a check on a computer that has moved away meanwhile.
+require_once $root.'/lib/westy_threat_checks.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-12-24_westy_threat_diagnoses.sql'));
+$GLOBALS['CONFIG']['security_gateway']=['enabled'=>true,'base_url'=>'https://gateway.example.invalid','tenant_slugs'=>['8west'],'key_id'=>'reader','hmac_secret'=>str_repeat('a',64),
+    'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['8west'],'customer_incidents_enabled'=>true,'threat_diagnosis_enabled'=>true];
+foreach(['moved','here'] as $where){
+    $resetS4();$p->exec('DELETE FROM westy_threat_diagnoses');$p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
+    $sid=westy_diag_session_create($p,1,1,3,'Synthetic threat','ask');$session=westy_diag_session_get($p,1,$sid);
+    $p->exec("INSERT INTO westy_threat_diagnoses(tenant_id,client_id,agent_id,user_id,incident_ref,open_key,state,session_id,created_at) VALUES(1,1,3,1,'inc_".str_repeat('0',32)."','1:x','working',$sid,UTC_TIMESTAMP())");
+    $body=westy_threat_check_script('startup');
+    $review=endpoint_terminal_alert_review($p,$session,$body,'Synthetic',[],$ordinary);
+    $probe=westy_diag_probe_add($p,$sid,1,'Synthetic','Synthetic',$body,'read_only','pending',$review);
+    westy_diag_session_set_open($p,1,$sid,'awaiting_approval');
+    if($where==='moved')$p->exec('UPDATE agents SET client_id=2 WHERE id=3');
+    $response=s4m_diag_post($p,$root,['action'=>'approve','session_id'=>$sid,'probe_id'=>$probe['id'],'script_sha256'=>$probe['script_sha256']]);
+    $saved=s4m_probe($p,$session,(int)$probe['id']);
+    if($where==='moved')check($response->status===409&&$saved['decision']==='pending'&&$saved['job_id']===null&&str_contains($response->body['error'],'no longer allowed'),'a check for a moved computer is refused before the approval is saved');
+    else check($response->status===200&&$saved['decision']==='approved'&&$saved['job_id']!==null,'and allowed where it still is '.json_encode($response->body));
+    $p->exec('UPDATE agents SET client_id=1 WHERE id=3');
+}
+// Only the minute job talks to the AI about a threat, so the page never holds the alert work's lock that long.
+$resetS4();$p->exec('DELETE FROM westy_threat_diagnoses');
+$sid=westy_diag_session_create($p,1,1,3,'Synthetic threat','ask');$session=westy_diag_session_get($p,1,$sid);
+$p->exec("INSERT INTO westy_threat_diagnoses(tenant_id,client_id,agent_id,user_id,incident_ref,open_key,state,session_id,threat,created_at) VALUES(1,1,3,1,'inc_".str_repeat('0',32)."','1:x','working',$sid,'{}',UTC_TIMESTAMP())");
+$GLOBALS['queue_provider_requests']=[];
+$response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>$sid]);
+check($response->status===200&&$GLOBALS['queue_provider_requests']===[]&&westy_diag_probe_count($p,$sid)===0,'looking at a threat session asks no AI');
+// The job holds the session while an AI answers. The page keeps looking, or it would stop and never show the next question.
+check((int)$other->query("SELECT GET_LOCK('westy:1:queue',0)+GET_LOCK('westy:1:session:$sid',0)")->fetchColumn()===2,'the job is at work');
+$response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>$sid]);
+check($response->status===200&&$response->body['status']==='active','looking needs no lock '.json_encode($response->body));
+$other->query("SELECT RELEASE_ALL_LOCKS()");
+$probe=westy_diag_probe_add($p,$sid,1,'Synthetic','Synthetic',$body,'read_only','pending',endpoint_terminal_alert_review($p,$session,$body,'Synthetic',[],$ordinary));
+westy_diag_session_set_open($p,1,$sid,'awaiting_approval');
+$response=s4m_diag_post($p,$root,['action'=>'deny','session_id'=>$sid,'probe_id'=>$probe['id']]);
+check($response->status===200&&$GLOBALS['queue_provider_requests']===[]&&s4m_probe($p,$session,(int)$probe['id'])['decision']==='denied'&&westy_diag_session_get($p,1,$sid)['status']==='active','a no is saved, and the job goes on with it');
+// A question about the finished report waits for the AI, but the alert work does not wait with it.
+if(!westy_diag_followups_available($p))mp_test_execute_sql_file($p,mp_test_migration(basename(glob(__DIR__.'/../db/migrations/*westy_diag_followups*.sql')[0])));
+westy_diag_session_close($p,1,$sid,'done',json_encode(['summary'=>'Synthetic','findings'=>[],'confidence'=>0.5]));
+$locks=null;
+$GLOBALS['queue_provider_hook']=static function()use($p,&$locks):void{$locks=$p->query("SELECT IS_USED_LOCK('westy:1:queue') IS NULL,IS_USED_LOCK('westy:1:session:".(int)$p->query('SELECT MAX(session_id) FROM westy_threat_diagnoses')->fetchColumn()."') IS NULL")->fetch(PDO::FETCH_NUM);};
+$response=s4m_diag_post($p,$root,['action'=>'followup','session_id'=>$sid,'question'=>'Why?']);
+unset($GLOBALS['queue_provider_hook']);
+check($response->status===200&&array_map('intval',$locks??[])===[1,0],'a follow-up holds only its own session '.json_encode([$locks,$response->body['error']??null]));
+// An old session of a computer that belongs to someone else now.
+$own=count(diag_agent_alerts($p,3));$p->exec('UPDATE agents SET tenant_id=2 WHERE id=3');
+check($own>0&&diag_agent_alerts($p,3)===[],'its alerts stay with its new owner');
+$p->exec('UPDATE agents SET tenant_id=1 WHERE id=3');
 echo "S4 MySQL scenarios passed.\n";

@@ -218,7 +218,7 @@ test('suspend/close effects are complete and reactivation cannot restore them im
     'network_rule_deliveries_skipped', 'network_rule_alerts_resolved', 'network_rule_policies_disabled',
     'network_poll_runs_cancelled', 'network_scan_runs_cancelled',
     'network_interface_runs_cancelled', 'network_lldp_runs_cancelled', 'network_profile_leases_cleared',
-    'svc_outbox_dead_lettered', 'westy_failure_outbox_dead_lettered', 'jobs_expired', 'tool_invocations_expired',
+    'svc_outbox_dead_lettered', 'westy_failure_outbox_dead_lettered', 'westy_threats_stopped', 'jobs_expired', 'tool_invocations_expired',
     'patch_targets_failed', 'patch_rollouts_halted', 'patch_schedules_disabled',
   ]) {
     assert.ok(LIFECYCLE.includes(`'${key}'`), `lifecycle result/audit must include ${key}`);

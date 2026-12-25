@@ -27,12 +27,15 @@ function westy_untrusted_json(mixed $value):string
     return json_encode($clean($value),JSON_INVALID_UTF8_SUBSTITUTE|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
 }
 
+/** What a case can add after the device (lib/westy_threat.php), and the room for it, so that it takes none from the results. */
+const WESTY_UNTRUSTED_CASE_FIELDS=['threat','threat_steps','threat_steps_more','milepost_activity'];
+
 /** Names are server literals. Fields are filled in the order given until the total is spent, so
  * callers put what must never be lost first and order evidence newest first.
  */
-function westy_untrusted_fields(array $fields):array
+function westy_untrusted_fields(array $fields,int $total=WESTY_UNTRUSTED_TOTAL_BYTES):array
 {
-    $left=WESTY_UNTRUSTED_TOTAL_BYTES;$out=[];$truncated=false;$marker="\n[truncated by server]";
+    $left=$total;$out=[];$truncated=false;$marker="\n[truncated by server]";
     foreach($fields as $name=>$value){
         if($left===0){$truncated=true;break;}
         $limit=min(WESTY_UNTRUSTED_FIELD_BYTES,$left);
@@ -49,12 +52,18 @@ function westy_untrusted_fields(array $fields):array
 
 /** One JSON object, never device text spliced between instruction paragraphs. */
 function westy_autonomy_actor_turn(array $session,array $probes,string $device,?string $note,
-    array $instructions=[],string|Closure $recall='',string $adaptive='',string|Closure $guides='',?string $guideInstruction=null):string
+    array $instructions=[],string|Closure $recall='',string $adaptive='',string|Closure $guides='',?string $guideInstruction=null,array $case=[]):string
 {
     // Budget order: what the case is about first, then the short trail of every probe, then results
     // newest first, then history from other cases. A long output can crowd out older results, never
     // the problem, the device or the record of what was already tried.
-    $fields=['problem'=>(string)($session['problem']??''),'device'=>$device,'adaptive'=>$adaptive];
+    $fields=['problem'=>(string)($session['problem']??''),'device'=>$device];
+    $total=WESTY_UNTRUSTED_TOTAL_BYTES;
+    foreach(WESTY_UNTRUSTED_CASE_FIELDS as $name){
+        if(!is_string($case[$name]??null)||$case[$name]==='')continue;
+        $fields[$name]=$case[$name];$total+=min(strlen($case[$name]),WESTY_UNTRUSTED_FIELD_BYTES);
+    }
+    $fields['adaptive']=$adaptive;
     $newestFirst=array_reverse($probes);
     foreach($newestFirst as $p){
         $key='probe_'.(int)($p['seq']??0);
@@ -75,7 +84,7 @@ function westy_autonomy_actor_turn(array $session,array $probes,string $device,?
         'probe_N_decision records what happened to probe N: auto and approved ran, and probe_N_result is the real output; denied was refused by the technician and never ran, so do not propose it again; pending has not run.',
         'Take the next step: one bounded probe_script, or done=true with a factual report.'];
     if($note!==null&&trim($note)!=='')$lines[]=trim($note);
-    $data = westy_untrusted_fields($fields);
+    $data = westy_untrusted_fields($fields,$total);
     if ($guideDropped) $data['truncated'] = true;
     if ($guideInstruction !== null && ($data['fields']['help_guides'] ?? '') !== '') $instructions[] = $guideInstruction;
     return json_encode(['instructions'=>array_merge($lines,$instructions),'untrusted_data'=>$data],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);

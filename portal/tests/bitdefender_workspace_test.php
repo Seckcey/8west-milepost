@@ -155,7 +155,7 @@ $led = $show(['clientLead' => $lead] + $history);
 bd_workspace_check(substr_count($led, $lead) === 1 && strpos($led, $lead) < strpos($led, '<div class="bd-heading">')
     && strpos($led, '<div class="bd-heading">') < strpos($led, 'aria-label="Protection sections"') && !str_contains($show(['clientLead' => ['not', 'markup']] + $history), 'client-lead'),
     'one client\'s crumb and row lead the page, above Protection\'s head and its own row');
-bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=18') && str_contains($html, 'assets/js/bitdefender.js?v=8'), 'the changed stylesheet and script have new versions');
+bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=19') && str_contains($html, 'assets/js/bitdefender.js?v=8'), 'the changed stylesheet and script have new versions');
 foreach ([[true, 'status'], [false, 'alert']] as [$ok, $role]) {
     bd_workspace_check(str_contains($show(['notice' => ['ok' => $ok, 'message' => 'Said <i>so</i>.']] + $history), '<p class="bd-notice" role="' . $role . '">Said &lt;i&gt;so&lt;/i&gt;.</p>'), 'what a change said, as ' . $role);
 }

@@ -63,7 +63,7 @@ $portalDir = dirname(__DIR__);
 if (!mkdir($root.'/portal/resources', 0700) ||
     !copy($portalDir.'/resources/endpoint-shell-policy.json', $root.'/portal/resources/endpoint-shell-policy.json')) exit(2);
 foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'westy_probe_policy.php', 'westy_diag.php','westy_capability_policy.php','computer_clock.php','ai_staff.php','westy_stop.php',
-    'execution_review.php','westy_autonomy.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_sponsor.php','westy_recipe_allow.php',
+    'execution_review.php','westy_autonomy.php','westy_threat.php','westy_threat_checks.php','westy_threat_describe.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_sponsor.php','westy_recipe_allow.php',
     'repair_execution.php','repair_settlement.php','script_runs.php','westy_alert_queue.php','westy_queue_policy.php','westy_workflow_policy.php','endpoint_shell_policy.php',
     'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php','script_catalog_pins.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }

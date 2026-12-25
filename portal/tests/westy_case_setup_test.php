@@ -7,7 +7,7 @@ foreach (['westy_case_setup','westy_case_verdict','westy_case_log','westy_workfl
     'westy_queue_policy','westy_workflow_continuation','westy_automatic_retry','westy_repair_continuation','westy_takeback','westy_adaptive','westy_autonomy',
     'westy_probe_policy','westy_sponsor','westy_alert_queue','westy_repair','repair_execution',
     'repair_observation','automation_dispatch','endpoint_terminal_policy','alerts','alert_rule_keys','capabilities',
-    'westy_diag_driver','westy_alert_guides','westy_diag','westy_diag_lock','westy_untrusted','westy_perm','computer_clock','job_dispatch',
+    'westy_diag_driver','westy_threat','westy_threat_checks','westy_threat_describe','westy_alert_guides','westy_diag','westy_diag_lock','westy_untrusted','westy_perm','computer_clock','job_dispatch',
     'jobs','isolation','westy_recipe_allow','script_catalog_pins','automation_approval','rustdesk','realtime','rt_wakeup','endpoint_terminal_alert','patch','winget','patch_schedule','patch_health_gate',
     'patch_hold','patch_stop','patch_restart_gate','patch_outcome'] as $lib) {
     if (!copy(__DIR__."/../lib/$lib.php", "$root/lib/$lib.php")) throw new RuntimeException('Missing fixture dependency '.$lib);

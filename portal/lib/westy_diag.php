@@ -69,6 +69,9 @@ const WESTY_DIAG_EXCERPT_BYTES = 8192;
 /** Follow-up Q&A cap per closed session — bounded provider spend per session, the same discipline as the 8-probe cap. */
 const WESTY_DIAG_MAX_FOLLOWUPS = 20;
 
+/** The saved result of a command that never began on the computer. */
+const WESTY_DIAG_NOT_STARTED = 'Not started. The computer never acknowledged this command.';
+
 /** The technician's follow-up question bound — the same 2000 characters as the problem statement. */
 const WESTY_DIAG_FOLLOWUP_QUESTION_CHARS = 2000;
 
@@ -281,7 +284,7 @@ function westy_diag_excerpt(string $output): string
  * T-0 §3.1); this only formats what it is handed. Failure-to-ground is the caller's empty array —
  * the model then works the problem statement alone rather than inventing device facts.
  */
-function westy_diag_device_context(array $agentRow, array $alertRows): string
+function westy_diag_device_context(array $agentRow, ?array $alertRows): string
 {
     $name = trim((string)($agentRow['display_name'] ?? ''));
     if ($name === '') $name = trim((string)($agentRow['hostname'] ?? ''));
@@ -293,7 +296,9 @@ function westy_diag_device_context(array $agentRow, array $alertRows): string
     if ($user !== '') $line .= ', last signed-in user ' . $user;
 
     $clock = is_array($agentRow['computer_time'] ?? null) ? $agentRow['computer_time'] : null;
-    $lines = [$line, mp_computer_clock_grounding($clock, time()), 'RECENT ALERTS ON THIS DEVICE (newest first):'];
+    $lines = [$line, mp_computer_clock_grounding($clock, time())];
+    if ($alertRows === null) return implode("\n", $lines);
+    $lines[] = 'RECENT ALERTS ON THIS DEVICE (newest first):';
     if (!$alertRows) {
         $lines[] = '(none)';
     } else {

@@ -91,6 +91,7 @@ s0_check(!str_contains(ENDPOINT_TERMINAL_ALERT_SCOPE,'Standing authorization inc
 
 function tenant_require():int{return 7;}
 function tenant_prepare(PDO $pdo,string $sql):PDOStatement{return $pdo->prepare($sql);}
+function tenant_query(PDO $pdo,string $sql,array $params=[]):PDOStatement{$q=$pdo->prepare($sql);$q->execute($params);return $q;}
 function westy_policy_read(PDO $pdo,bool $lock=false):?array{throw new RuntimeException('Synthetic policy storage failure');}
 final class S0AttendanceStatement extends PDOStatement{
     public function __construct(private mixed $row){}
