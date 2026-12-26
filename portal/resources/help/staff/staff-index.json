@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.17",
+  "version": "0.5.18",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -123,8 +123,8 @@
       "order": 20,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-24",
-        "commit": "2580ef937f207ed79e64454a54a02d9a44141547"
+        "date": "2026-12-26",
+        "commit": "aba83f13d6de8a9f26db1d9b93f831e18c9de752"
       },
       "body": {
         "format": "blocks",
@@ -137,7 +137,7 @@
             "type": "steps",
             "items": [
               "In **All computers**, choose the computer’s name. Read the strip at the top for **Signed in**, **Client**, **System**, and **Address**. An online computer shows **Up for** and **Last report**. An offline one shows **Last seen**.",
-              "Use **Overview** for items that need attention, **Updates and software** for software, and **Run** for available checks. Use **Activity** for alerts and recent work. **Details** holds hardware facts and performance readings. On Windows, **Overview** has a **Right now** card with a **Disks** tile. It shows reported fixed and removable disks, with the system disk first; network drives are not listed. Each row can show its drive letter, label, a usage bar, free and total space, and file system. If no reading arrived in the last 15 minutes, **as of** gives the time of the last disk list in UTC. Up to 32 disks appear; more are counted below. If none are reported, it says **No disk information yet.** On Windows, **Run** has the **Network** card, where an administrator can cut the computer off from the network or reconnect it and a technician can check whether it is cut off; Mac and Linux computers have no **Network** card (if you don't see it on Windows, ask 8 West IT to turn it on; see Cut a computer off from the network, and reconnect it). On a Windows computer, administrators also see the **Bitdefender on this computer** card on **Run** to switch protection modules on or off, collect Bitdefender's logs, or uninstall Bitdefender; each feature can be switched off, so if you don't see the card or one of those options, ask 8 West IT to turn it on (see Switch a Bitdefender protection module on or off, Collect Bitdefender's logs from a computer, and Uninstall Bitdefender).",
+              "Use **Overview** for items that need attention, **Updates and software** for software, and **Run** for available checks. Use **Activity** for alerts and recent work. **Details** holds hardware facts and performance readings. On Windows, **Overview** has a **Right now** card with a **Disks** tile. It shows reported fixed and removable disks, with the system disk first; network drives are not listed. Each row can show its drive letter, label, a usage bar, free and total space, and file system. If no reading arrived in the last 15 minutes, **as of** gives the time of the last disk list in UTC. Up to 32 disks appear; more are counted below. If none are reported, it says **No disk information yet.** On Windows, **Run** has the **Network** card, where an administrator can cut the computer off from the network or reconnect it and a technician can check whether it is cut off; Mac and Linux computers have no **Network** card (if you don't see it on Windows, ask 8 West IT to turn it on; see Cut a computer off from the network, and reconnect it). On a Windows computer, administrators also see the **Bitdefender on this computer** card on **Run** to see Bitdefender's modules (and change one when that is safe), collect Bitdefender's logs, or uninstall Bitdefender; each feature can be switched off, so if you don't see the card or one of those options, ask 8 West IT to turn it on (read \"See which Bitdefender modules are on, or change one\", \"Collect Bitdefender's logs from a computer\", and \"Uninstall Bitdefender\").",
               "If an offline Windows computer offers **Wake**, choose it to ask another online computer on the same local network to send the wake signal. Check back for **Online** to see if it woke up.",
               "To change the display name, open **More actions**, then **Rename**. On Windows, administrators see **Rename or move**. Enter the **Display name** and choose **Save** on Windows or **Save name** on a Mac or Linux computer. Only an administrator can move a computer to another client. At the top, **Rename this PC** changes the real Windows name; see the rename computer guide."
             ]
@@ -154,7 +154,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "The card Bitdefender on this computer, its tab, role and switches, checked against the Milepost code at 2580ef93. The rest is as approved before."
+        "verdict": "Only the sentence on the card Bitdefender on this computer, checked against the Milepost code of pull request 1203. The rest is as approved before."
       }
     },
     {
@@ -1868,8 +1868,8 @@
       "order": 231,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-24",
-        "commit": "2580ef937f207ed79e64454a54a02d9a44141547"
+        "date": "2026-12-26",
+        "commit": "aba83f13d6de8a9f26db1d9b93f831e18c9de752"
       },
       "body": {
         "format": "blocks",
@@ -1965,7 +1965,7 @@
           },
           {
             "type": "paragraph",
-            "text": "**These parts of the package are still off** can show for a few minutes after an installation. If they stay off, an administrator can switch supported modules on in Milepost on a Windows workstation (see Switch a Bitdefender protection module on or off), or turn them on in GravityZone."
+            "text": "**These parts of the package are still off** can show for a few minutes after an installation. If they stay off, check them in GravityZone: the applied policy can have a module off, and Reconfigure agent can add one that is missing. An administrator can check in Milepost which modules are on (read \"See which Bitdefender modules are on, or change one\")."
           },
           {
             "type": "paragraph",
@@ -1991,7 +1991,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "One sentence on switching modules, two links. Checked against the Milepost code at 2580ef93. The rest is as approved for 6e8a6754."
+        "verdict": "Only the paragraph on parts of the package that are still off, checked for Milepost pull request 1203. The rest is as approved before."
       }
     },
     {
@@ -2062,7 +2062,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-26",
-        "commit": "25c11096599e3cfe5d85ac8549db8fc46f057616"
+        "commit": "aba83f13d6de8a9f26db1d9b93f831e18c9de752"
       },
       "body": {
         "format": "blocks",
@@ -2125,7 +2125,7 @@
               "Show which computers Bitdefender protects, for every client.",
               "Show the threats Bitdefender found and how they unfolded, for every client whose plan includes EDR.",
               "Cut a computer off from the network and reconnect it, or exclude an alert that Milepost's own Agent set off. An admin does that. Either can be switched off.",
-              "Switch some Bitdefender modules on or off, collect its logs, or uninstall it on a Windows computer. An admin does that. Each can be switched off.",
+              "Show Bitdefender's modules on a Windows computer, switch some when safe, collect its logs, or uninstall it. An admin does that. Each can be off.",
               "Connect a client to Bitdefender and create its installation package. An admin does that.",
               "Install Bitdefender on Windows computers, on up to 10 of one client at once. Admins and technicians can do that.",
               "Install on a computer that is offline as soon as it is back, for up to 7 days.",
@@ -2160,7 +2160,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "The Wrong policy paragraph and the two shortened ones checked against the Milepost code of pull request 1200. The rest is as approved before."
+        "verdict": "Only item 4 of what Milepost can do, checked against the Milepost code of pull request 1203. The rest is as approved before."
       }
     },
     {
@@ -2733,18 +2733,24 @@
       "audience": [
         "msp_admin"
       ],
-      "title": "Switch a Bitdefender protection module on or off",
-      "summary": "Turn supported Bitdefender protection modules on or off on a Windows workstation, check what changes, and handle unconfirmed or duplicate records.",
+      "title": "See which Bitdefender modules are on, or change one",
+      "summary": "See which Bitdefender modules are on for a Windows computer, why Milepost rarely offers a switch, when to use GravityZone, and how to switch one when it is safe.",
       "keywords": [
-        "modules",
+        "switch a module on or off",
+        "turn on or off",
+        "check modules",
+        "Reconfigure agent",
+        "GravityZone",
+        "not installed",
         "firewall",
         "content control",
         "device control",
+        "user control",
+        "power user",
         "EDR",
         "anti-exploit",
         "threat control",
         "network attack defense",
-        "GravityZone",
         "server",
         "30 days",
         "duplicate record"
@@ -2760,25 +2766,29 @@
         "On",
         "Off",
         "Not known",
+        "Off can also mean that a module is not installed.",
+        "Milepost can't change this safely:",
+        "Here you can only switch",
+        "Can't be changed here now. Change it in GravityZone.",
         "Waiting for the change above.",
         "Changed too, although nobody asked for it:",
-        "Antiphishing",
-        "Traffic scan",
-        "User control",
-        "Power user",
-        "Encryption",
-        "Update management",
-        "Integrity monitoring",
-        "Container protection",
         "Try again",
+        "Antimalware",
         "Advanced threat control",
         "Anti-exploit protection",
         "Network attack defense",
         "Firewall",
         "Content control",
+        "Antiphishing",
+        "Traffic scan",
+        "User control",
         "Device control",
         "EDR sensor",
-        "Antimalware"
+        "Power user",
+        "Encryption",
+        "Update management",
+        "Integrity monitoring",
+        "Container protection"
       ],
       "related": [
         "mp-bitdefender-protection",
@@ -2793,59 +2803,58 @@
       "order": 237,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-24",
-        "commit": "2580ef937f207ed79e64454a54a02d9a44141547"
+        "date": "2026-12-26",
+        "commit": "aba83f13d6de8a9f26db1d9b93f831e18c9de752"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**Who can do this, and where to find it.** Only administrators see the **Bitdefender on this computer** card and page. Use **Modules** on a Windows workstation to switch a supported Bitdefender protection module on or off without opening GravityZone. This feature can be switched off. If you don't see **Bitdefender on this computer** on a Windows computer's page, or don't see **Modules** after opening it and no message says why, ask 8 West IT to turn it on."
+            "text": "**What this page shows.** Only administrators see **Bitdefender on this computer** on a Windows computer's **Run** tab. Choose **Open Bitdefender on this computer** to read Bitdefender live. Under **Modules**, Milepost shows the computer name, the UTC time, and all 16 modules with **Module** and **State** (**On**, **Off**, or **Not known**). If **Bitdefender on this computer** or **Modules** is missing and no message says why, ask 8 West IT to turn it on."
           },
           {
             "type": "paragraph",
-            "text": "**Switch a module on or off.**"
+            "text": "**What Off means, and why most computers have no switch.** Bitdefender reports **Off** both when a module is off in the applied policy and when it is not installed; the page notes **Off can also mean that a module is not installed.** A change sends the whole module list, and any module sent as off can be uninstalled. So Milepost offers a change only while every other standard module is **On** (all 16 except **Encryption**, **Update management**, **Integrity monitoring**, and **Container protection**). On nearly every computer, another standard module is **Off** (such as **User control**, **Device control**, or **Power user**), so nothing can be switched. The list then shows **Module** and **State** only, with a notice starting **Milepost can't change this safely:**. If only one of the six changeable modules is **Off** and every other standard one is **On**, only that one can be switched on (when allowed). A notice starting **Here you can only switch** names it and links to its row, while the other changeable rows show **Can't be changed here now. Change it in GravityZone.**"
+          },
+          {
+            "type": "paragraph",
+            "text": "**Change a module in GravityZone.** On most computers, or for any module Milepost does not change, use \"Reconfigure agent\" in GravityZone. It can add or remove single modules. The applied policy sets whether an installed module is on."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Switch a module when a switch shows.** On the rare Windows workstation where a switch appears (all 12 standard modules are **On**, or only one changeable one is **Off**):"
           },
           {
             "type": "steps",
             "items": [
-              "Sign in as an administrator and open the Windows workstation's page. On the **Run** tab, find **Bitdefender on this computer** and choose **Open Bitdefender on this computer**.",
-              "Wait while Milepost asks Bitdefender live about this computer. Under **Modules**, check the computer name and time in UTC above the table, then read each row's **Module** and **State** (**On**, **Off**, or **Not known**).",
-              "Under **Change**, open the switch link for the module you want to change (shown as **Switch on…** or **Switch off…**).",
-              "Read the review carefully. It shows the state change (for example, **On** to **Off**). It says Milepost asks Bitdefender to change only this module and shows what Bitdefender reports afterwards. It also lists what the computer gains or loses, warns that Bitdefender updates its agent on this computer to the newest version, and warns that the computer may ask for a restart.",
-              "Choose the confirm button to switch that module on or off. Milepost reads Bitdefender live again before sending. If the module states, computer name, linked record, or client changed since you opened the page, nothing is sent and Milepost asks you to look again. Sending the same form twice never sends the request twice."
+              "Open **Bitdefender on this computer** from the workstation's **Run** tab as an administrator.",
+              "Wait for the live list under **Modules**, check the computer name and UTC time, and open **Switch on…** or **Switch off…** under **Change** (or follow the link in the notice above).",
+              "Read the review. It shows the state change, what the computer gains or loses, and warns that Bitdefender updates its agent and may ask for a restart.",
+              "Choose the confirm button. Milepost checks Bitdefender live again and sends nothing if the modules, name, linked record, or client changed. Sending the same form twice never sends twice. If the policy has the module off, switching it on here changes nothing, and the result stays not confirmed."
             ]
           },
           {
             "type": "paragraph",
-            "text": "**What is lost while a module is off.** Seven modules can be switched here, and each stays off until someone switches it on again. Without **Advanced threat control**, Bitdefender no longer watches how running programs behave, so new malware is easier to miss. Without **Anti-exploit protection**, it no longer stops attacks that use weak spots in programs. Without **Network attack defense**, it no longer checks network traffic for attacks such as password guessing. Without **Firewall**, it no longer controls the computer's connections, so check that Windows Firewall is on. Without **Content control**, it no longer blocks the websites and programs its policy blocks. Without **Device control**, it no longer blocks the USB drives and other devices its policy blocks. Without **EDR sensor**, it no longer records what happens on the computer, so an attack is harder to notice and trace, and Milepost gets no more threats from it."
+            "text": "**What is lost while a module is off.** Six modules can be switched here; each stays off until someone switches it on again. Without **Advanced threat control**, Bitdefender stops watching how running programs behave, so new malware is easier to miss. Without **Anti-exploit protection**, it stops blocking attacks on weak spots in programs. Without **Network attack defense**, it stops checking network traffic for attacks like password guessing. Without **Firewall**, it stops controlling connections, so check that Windows Firewall is on. Without **Device control**, it stops blocking USB drives and other devices in its policy. Without **EDR sensor**, it stops recording what happens on the computer, so attacks are harder to notice and trace, and Milepost gets no more threats from it."
           },
           {
             "type": "paragraph",
-            "text": "**Which modules can't be changed here.** Milepost lists every module Bitdefender reports, but it never changes **Antimalware** because without it the computer would have no protection. Milepost also does not change **Power user** (which lets the person at the computer change protection settings), web protection parts (**Antiphishing**, **Traffic scan**, and **User control**), or paid extras and modules not meant for this kind of computer (**Encryption**, **Update management**, **Integrity monitoring**, and **Container protection**). Change those in GravityZone. Milepost also refuses a module whose **State** is **Not known**, any module the Security Gateway does not allow changing, or any change when Bitdefender does not report all module states clearly. Switching EDR on is only offered when Milepost knows the client's plan and it is Secure Plus, Secure Extra, or Secure Unified."
+            "text": "**Modules Milepost never changes, EDR plans, and servers.** Milepost never changes **Antimalware** (needed for protection) or **Power user** (lets the person at the computer change settings). It also never changes web protection (**Content control**, **Antiphishing**, **Traffic scan**, **User control**) or extras (**Encryption**, **Update management**, **Integrity monitoring**, **Container protection**). Change those in GravityZone. Milepost also refuses a module with **State** **Not known** or one the Security Gateway blocks. Switching **EDR sensor** on needs a known Secure Plus, Secure Extra, or Secure Unified plan. Milepost never changes modules on a server (Bitdefender may ask for a restart), on Mac or Linux, or while the system is unknown. Use GravityZone for servers."
           },
           {
             "type": "paragraph",
-            "text": "**Servers.** Milepost does not change modules on a server, because Bitdefender may ask for a restart. It also refuses a change on Mac or Linux computers, or if Bitdefender does not name the computer's system. Use GravityZone for servers."
+            "text": "**What you should see, and unknown results.** While Bitdefender works, the list hides and updates itself; you can leave and return. Afterward, it shows who asked, when, and before-and-after states. Any extra change appears under **Changed too, although nobody asked for it:**; change it back in GravityZone if unwanted. Milepost emails your team's alert email list when a change finishes, fails, or stays open after 15 minutes, and logs it in the Audit trail. While Milepost checks, offered rows show **Waiting for the change above.** and nothing is sent again. If Milepost stops without an answer, check the list; if your change is missing and still allowed here, ask for the same change again. Until Bitdefender shows it, for up to 30 days, another module can be refused here because that change may still run. If asking again is refused, it is still waiting for the computer; try later, or stop it in GravityZone."
           },
           {
             "type": "paragraph",
-            "text": "**What you should see.** While Bitdefender works on the change, the module list is hidden and the page updates by itself; you can leave and come back. When the change finishes, the page shows who asked, when, and what Bitdefender reported before and after. If another module changed too, a notice starts with **Changed too, although nobody asked for it:** and lists each change; if you did not want it, switch it back here or in GravityZone. Milepost emails your team's alert email list when a change finishes, fails, or is still not done after 15 minutes, and records the request and result in the Audit trail."
-          },
-          {
-            "type": "paragraph",
-            "text": "**When the result is not known.** While Milepost is still checking with Bitdefender, other module changes show **Waiting for the change above.** and Milepost never sends the change again. If Milepost stops checking and still could not find out whether the change was done, look at the module list. If the list does not show your change, ask for the same change again (the same module, on or off). Until Bitdefender shows it, for up to 30 days, asking to change another module can be refused here because the earlier change may still be carried out. If asking for the same change again is also refused, it is still waiting for the computer; try again later, or stop it in GravityZone."
-          },
-          {
-            "type": "paragraph",
-            "text": "**If Bitdefender has more than one record, or it didn't work.** If the page says Bitdefender has more than one record of this computer and Milepost cannot tell which one is current, nothing is sent; use GravityZone. Do the same if Milepost has no current list of the client's computers or does not know which record is this computer (link the computer on its page first if you can). If Milepost could not reach Bitdefender, choose **Try again**. If the client is not connected, connect it in Client setup under Protection. If Bitdefender or the Security Gateway refuses the change, read the reason on the page, check GravityZone, or ask 8 West IT."
+            "text": "**More than one record, or problems.** If Bitdefender has more than one record of this computer and Milepost cannot tell which is current, nothing is sent; use GravityZone. Do the same if Milepost lacks a current computer list or linked record (link it on its page first if you can). If Milepost could not reach Bitdefender, choose **Try again**. If the client is not connected, connect it in Client setup under Protection. If Bitdefender or the Security Gateway refuses, read the reason, check GravityZone, or ask 8 West IT."
           }
         ]
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Every step, label, role, refusal and time checked against the Milepost code at 2580ef93: the seven modules, servers, EDR plans, 30 days. Tried in Milepost's help search."
+        "verdict": "Every statement checked against the Milepost code of pull request 1203 and the Security Gateway contract: what Off means, when a switch shows, GravityZone."
       }
     },
     {
