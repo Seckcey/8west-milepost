@@ -447,6 +447,48 @@ $p->exec('DELETE FROM audit_log WHERE agent_id IN (' . implode(',', $foreigners)
 $p->exec('DELETE FROM agents WHERE id IN (' . implode(',', $foreigners) . ')');
 $p->exec('DELETE FROM lan_nodes');
 
+/* ---- Westy's own checks of earlier investigations, and the relay from the settings. ----------------------------------- */
+$reset();
+$real = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';
+$module = static fn(string $at): array => ['links' => [['from' => 'n1', 'to' => 'n2', 'at' => null]]] + $wide([bd_test_incident_node(1, ['name' => 'codex.exe', 'parent' => 'eightwestagent.exe', 'at' => $at]), bd_test_incident_node(2, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'codex.exe', 'at' => $at]),
+    bd_test_incident_node(3, ['kind' => 'address', 'name' => '192.0.2.44', 'at' => '2026-12-18T09:00:00Z', 'trigger' => true])], 'endpoint');
+$away = ['client' => $make(9001, 1, 2, 'OTHERCLIENT'), 'tenant' => $make(9002, 2, 1, 'OTHERTENANT')];
+// A check of an investigation that ended. Milepost no longer has "startup", but its record is still there.
+$checked = static function (int $agent, string $name, string $picked, string $finished, string $answer, ?int $client = null) use ($p, $clientOf): int {
+    [$tenant, $now] = $clientOf($agent);
+    $script = str_replace("check='connections'", "check='$name'", westy_threat_check_script('connections'));
+    $p->prepare("INSERT INTO westy_diag_sessions(tenant_id,user_id,agent_id,problem,status) VALUES(?,NULL,?,'Synthetic','done')")->execute([$tenant, $agent]);
+    $sid = (int)$p->lastInsertId();
+    $p->prepare("INSERT INTO westy_threat_diagnoses(tenant_id,client_id,agent_id,incident_ref,state,session_id,created_at) VALUES(?,?,?,?,'done',?,UTC_TIMESTAMP())")->execute([$tenant, $client ?? $now, $agent, bd_test_incident_ref(12), $sid]);
+    $p->prepare("INSERT INTO jobs(agent_id,job_type,payload,status,exit_code,picked_at,finished_at,created_at) VALUES(?,'powershell',?,'error',1,?,?,?)")->execute([$agent, $script, $picked, $finished, $picked]);
+    $job = (int)$p->lastInsertId();
+    $p->prepare("INSERT INTO westy_diag_probes(session_id,seq,script,script_sha256,class,decision,job_id,result_excerpt) VALUES(?,1,?,?,'read_only','auto',?,?)")->execute([$sid, $script, hash('sha256', $script), $job, $answer]);
+    return $job;
+};
+// Three days after the alarm, so the list of jobs doesn't reach it.
+$when = ['2026-12-21 09:00:00', '2026-12-21 09:00:12'];
+$startup = $checked(3, 'startup', $when[0], $when[1], "Exit code 1.\n" . WESTY_THREAT_BLOCKED);
+$maybeJob = $checked(3, 'tasks', '2026-12-21 09:05:00', '2026-12-21 09:05:09', WESTY_THREAT_MAYBE_BLOCKED);
+$others = [$checked(4, 'startup', $when[0], $when[1], WESTY_THREAT_BLOCKED), $checked($away['client'], 'startup', $when[0], $when[1], WESTY_THREAT_BLOCKED), $checked($away['tenant'], 'startup', $when[0], $when[1], WESTY_THREAT_BLOCKED),
+    $checked(3, 'startup', $when[0], $when[1], WESTY_THREAT_BLOCKED, 2), $checked(3, 'startup', '2026-12-21 12:00:00', '2026-12-21 12:00:10', WESTY_THREAT_BLOCKED)];
+$GLOBALS['CONFIG']['rustdesk'] = ['relay_host' => '192.0.2.44', 'relay_key' => 'synthetic-relay-key'];
+$found = westy_threat_activity($p, 3, $module('2026-12-21T09:00:10Z'));
+check($found['matched_job_id'] === null && array_keys($found['likely']) === ['n2'] && preg_match("/^Job $startup: .* Westy's check \"startup\", started by Westy, blocked by the antivirus\. LIKELY OWN CHECK: n2$/m", $found['text']) === 1, 'the blocked check of an earlier investigation is found, days after the alarm: ' . $found['text']);
+check(preg_match("/^Job $maybeJob: .* Westy's check \"tasks\", started by Westy, maybe blocked by the antivirus\.$/m", $found['text']) === 1, 'and the other checks of that time are told');
+foreach ($others as $not) check(preg_match("/\b$not\b/", $found['text']) === 0, 'not those of another computer, client or tenant, from before the computer came to this client, or of another time');
+check(str_contains($found['text'], "Milepost's own relay 192.0.2.44. n3 has this address.") && !str_contains($found['text'], 'synthetic-relay-key'), 'the relay of the settings is recognised, and its key is not told');
+check(westy_threat_activity($p, 3, $module('2026-12-21T09:02:00Z'))['likely'] === [], 'a PowerShell at another time stays unexplained');
+unset($GLOBALS['CONFIG']['rustdesk']);
+check(!str_contains(westy_threat_activity($p, 3, $module('2026-12-21T09:02:00Z'))['text'], 'Relay: '), 'without a relay nothing is said about one');
+// What is saved for the AI has it too.
+$answer = westy_threat_read($p, ['id' => 1, 'customer' => '11111111-1111-4111-8111-111111111111', 'incident_ref' => bd_test_incident_ref(13), 'client_id' => 1, 'agent_id' => 3], '8west', $raw, static fn(): array => ['ok' => true, 'data' => $module('2026-12-21T09:00:10Z')]);
+check(str_contains(json_decode($answer['data']['threat'], true)['threat_steps'], "LIKELY OWN CHECK: job $startup, Westy's check \"startup\", blocked by the antivirus."), 'and the entry itself says it');
+$reset();
+$p->exec('DELETE FROM westy_threat_diagnoses');
+$p->exec('DELETE FROM westy_diag_sessions');
+$p->exec('DELETE FROM jobs');
+$p->exec('DELETE FROM agents WHERE id IN (' . implode(',', $away) . ')');
+
 /* ---- Nothing but Milepost's own checks can ever run: gate, reservation, claim, approval. ------------------------------ */
 $investigation = static function (int $n) use ($p, $reset, $ask, $say, $tick, $row, $harmless): array {
     $reset();

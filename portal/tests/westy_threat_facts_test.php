@@ -10,7 +10,7 @@ $details = static fn(array $over = [], array $incident = []): array => ['inciden
     + ['summary' => [], 'cause' => [], 'techniques' => [], 'nodes' => [], 'links' => [], 'detections' => [], 'cut' => []];
 $link = static fn(int $from, int $to): array => ['from' => "n$from", 'to' => "n$to", 'at' => null];
 // What the AI gets. The files stay on the server.
-function wtf_copy(array $details, array $ours = []): array { $copy = westy_threat_copy($details, $ours); wtf_check(is_array($copy['files']), 'the files'); unset($copy['files']); return $copy; }
+function wtf_copy(array $details, array $ours = [], array $likely = []): array { $copy = westy_threat_copy($details, $ours, $likely); wtf_check(is_array($copy['files']), 'the files'); unset($copy['files']); return $copy; }
 $order = static function (array $copy): array { preg_match_all('/^(n\d+) /m', $copy['threat_steps'] . "\n" . $copy['threat_steps_more'], $m); return $m[1]; };
 $encode = static fn(string $script): string => base64_encode(mb_convert_encoding($script, 'UTF-16LE', 'UTF-8'));
 $agent = '"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ';   // JobRunner.cs
@@ -236,6 +236,75 @@ wtf_check(str_contains($ran('', [], ['path' => 'C:\Program Files\8 West IT\Agent
 foreach (['C:\Users\sample\8 West IT\Agent\x.exe', 'C:\Temp\Program Files\8 West IT\Agent\x.exe', 'C:\Program Files\8 West IT\Agent\..\..\x.exe', 'C:\Program Files\8 West IT\Agent2\x.exe', '\\\\server\Program Files\8 West IT\Agent\x.exe'] as $fake) {
     wtf_check(!str_contains($path($fake), 'is a program in the folder'), "only the real folder: $fake");
 }
+
+/* ── Westy's own checks ── */
+// The shape of a real threat: 86 entries, 79 detections. One script of the Agent raised the alarm. Later seven checks of Westy ran, each
+// codex.exe with two files and one PowerShell below it. The last one was blocked and has most detections, but raised no alarm.
+$t = static fn(string $time): string => "2026-12-21T{$time}Z";
+$nodes = [bd_test_incident_node(1, ['name' => 'eightwestagent.exe', 'at' => $t('09:18:00')]), bd_test_incident_node(2, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'eightwestagent.exe', 'trigger' => true, 'at' => $t('09:19:00'), 'command' => substr($agent . $encode($check), 0, 511)])];
+$links = [$link(1, 2)];
+$found = [['name' => 'Sample.Heur', 'by' => 'Scanner', 'at' => null, 'nodes' => ['n2']]];
+$n = 2;
+for (; $n < 58;) { $nodes[] = bd_test_incident_node(++$n, ['kind' => 'file', 'name' => "sample-$n.tmp", 'path' => 'C:\Windows\Temp\\' . str_repeat('a', 120) . "$n.tmp"]); $links[] = $link(2, $n); }
+$wrapper = 'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ' . substr($encode("\$westyScriptPipe=[IO.Pipes.NamedPipeClientStream]::new('.','8West-Westy-Terminal-" . str_repeat('a1', 16) . "'" . str_repeat(' ', 1000)), 0, 1900) . '…';
+$rows = [];
+foreach ([['09:40:41', 'file'], ['09:41:40', 'new_files'], ['09:42:50', 'sign_ins'], ['09:43:55', 'connections'], ['09:44:50', 'protection'], ['09:45:48', 'accounts'], ['11:29:32', 'startup']] as $k => [$time, $name]) {
+    $begin = strtotime($t($time));
+    array_push($nodes, bd_test_incident_node($n + 1, ['name' => 'codex.exe', 'parent' => 'eightwestagent.exe', 'pid' => 9000 + $k, 'at' => gmdate('Y-m-d\TH:i:s\Z', $begin - 2)]), bd_test_incident_node($n + 2, ['kind' => 'file', 'name' => 'apply_patch.bat', 'at' => $t($time)]),
+        bd_test_incident_node($n + 3, ['kind' => 'file', 'name' => 'applypatch.bat', 'at' => $t($time)]), bd_test_incident_node($n + 4, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'codex.exe', 'pid' => 3000 + $k, 'at' => $t($time), 'command' => $wrapper]));
+    array_push($links, $link(1, $n + 1), $link($n + 1, $n + 2), $link($n + 2, $n + 3), $link($n + 3, $n + 4));
+    $n += 4;
+    $blocked = $name === 'startup';
+    $rows[700 + $k] = $job(700 + $k, ['picked_at' => gmdate('Y-m-d H:i:s', $begin - 10), 'finished_at' => gmdate('Y-m-d H:i:s', $begin + 2), 'status' => $blocked ? 'error' : 'done', 'exit_code' => $blocked ? 1 : 0, 'check' => $name, 'check_result' => $blocked ? 'blocked by the antivirus' : null]);
+}
+$last = "n$n";
+for ($k = 0; $k < 78; $k++) $found[] = ['name' => 'Sample.Script', 'by' => 'Scanner', 'at' => null, 'nodes' => [$k < 60 ? $last : 'n' . (62 + 4 * ($k % 6))]];
+$real33 = $details(['nodes' => $nodes, 'links' => $links, 'detections' => $found]);
+wtf_check(count($nodes) === 86 && count($found) === 79 && $last === 'n86', 'the shape');
+$seen = westy_threat_activity_text([$job(650, ['payload' => $check, 'picked_at' => '2026-12-21 09:18:56'])], $real33, [], [], true, $rows);
+$copy = wtf_copy($real33, $seen['ours'], $seen['likely']);
+$steps = $copy['threat_steps'] . "\n" . $copy['threat_steps_more'];
+wtf_check(array_slice($order($copy), 0, 2) === ['n2', $last], 'the alarm, then the entry with the most detections: ' . implode(' ', $order($copy)));
+preg_match("/^$last .*?(?=^n\d+ |\z)/ms", $steps, $m);
+foreach (["$last process", 'detections: 60', 'at: 2026-12-21 11:29:32', 'name: powershell.exe', 'started by: codex.exe', 'command: ', 'pid: 3006', 'LIKELY OWN CHECK: job 706, Westy\'s check "startup", blocked by the antivirus. Likely, not certain'] as $words) wtf_check(str_contains($m[0] ?? '', $words), "it says: $words: " . ($m[0] ?? 'nothing'));
+foreach (range(62, 86, 4) as $id) wtf_check(in_array("n$id", $order($copy), true), "every entry with a detection is there: n$id");
+wtf_check(str_contains($copy['threat_steps_more'], ' more entries are not shown here.') && array_filter($order($copy), static fn(string $id): bool => (int)substr($id, 1) > 2 && (int)substr($id, 1) < 59) !== range(3, 58), 'files that nothing was found on are what is left out');
+wtf_check(str_contains($copy['threat'], '64 more detections are not listed here.'), 'and the detections that are not listed are counted');
+wtf_check($seen['matched_job_id'] === null && count($seen['likely']) === 7 && preg_match('/^Job 706: 2026-12-21 11:29:22 to 2026-12-21 11:29:34, Westy\'s check "startup", started by Westy, blocked by the antivirus\. LIKELY OWN CHECK: n86$/m', $seen['text']) === 1
+    && preg_match('/^Job 700: .* Westy\'s check "file", started by Westy, finished\. LIKELY OWN CHECK: n62$/m', $seen['text']) === 1 && str_contains($seen['text'], 'likely, not certain') && str_contains($seen['text'], 'SAME BEGINNING AS n2') && !str_contains($seen['text'], 'starts a check of Westy. That fits'), 'each check is named with its entry, and none counts as proven: ' . $seen['text']);
+// Only the time and what started it count, and both have to be in the records and in the threat.
+$one = static function (array $shell = [], array $module = [], array $over = [], array $more = [], ?array $chain = null) use ($details, $link, $rows, $real, $wrapper, $t): array {
+    return westy_threat_activity_text([], $details(['nodes' => [bd_test_incident_node(1, $module + ['name' => 'codex.exe', 'parent' => 'eightwestagent.exe', 'at' => $t('11:29:30')]),
+        bd_test_incident_node(2, $shell + ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'codex.exe', 'pid' => 5, 'trigger' => true, 'at' => $t('11:29:32'), 'command' => $wrapper]), ...$more], 'links' => $chain ?? [$link(1, 2), $link(1, 3), $link(2, 4)]]), [], [], true, [706 => $over + $rows[706]]);
+};
+foreach (['as it was' => [], 'without a command' => [['command' => '']], 'without a path' => [['path' => '']], 'a clock 5 seconds off' => [['at' => $t('11:29:39')]], 'maybe blocked' => [[], [], ['check_result' => 'maybe blocked by the antivirus']],
+    'the module with its path' => [[], ['path' => 'C:\Program Files\8 West IT\Agent\Runtime\codex.exe']]] as $what => $with) wtf_check(array_keys($one(...$with)['likely']) === ['n2'] && $one(...$with)['matched_job_id'] === null, "likely: $what");
+foreach (['another time' => [['at' => $t('11:29:40')]], 'before it' => [['at' => $t('11:29:16')]], 'no time' => [['at' => null]], 'another parent' => [['parent' => 'cmd.exe']], 'the Agent itself, as every script' => [['parent' => 'eightwestagent.exe']], 'no parent' => [['parent' => '']],
+    'another codex.exe' => [['parent' => 'C:\Users\x\codex.exe']], 'a codex.exe that a person started' => [[], ['parent' => 'explorer.exe']], 'a codex.exe of nobody' => [[], ['parent' => '']], 'a codex.exe in another folder' => [[], ['path' => 'C:\Users\x\codex.exe']],
+    'no codex.exe in the threat' => [[], ['name' => 'other.exe']], 'no link to it' => [[], [], [], [], []], 'two codex.exe, one of them of a person' => [[], [], [], [bd_test_incident_node(3, ['name' => 'codex.exe', 'parent' => 'explorer.exe'])], [$link(1, 2), $link(3, 2)]],
+    'another program' => [['name' => 'other.exe', 'path' => 'C:\Temp\other.exe']], 'a powershell.exe elsewhere' => [['path' => 'C:\Temp\powershell.exe']], 'a file' => [['kind' => 'file']], 'a check that has not ended' => [[], [], ['finished_at' => null]]] as $what => $with) {
+    $none = $one(...$with);
+    wtf_check($none['likely'] === [] && !str_contains($none['text'], 'LIKELY OWN') && str_contains($none['text'], 'Westy\'s check "startup", started by Westy, blocked by the antivirus.'), "stays unexplained, and the check is still told: $what: " . $none['text']);
+}
+$two = $one([], [], [], [bd_test_incident_node(3, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'codex.exe', 'pid' => 6, 'at' => $t('11:29:33')])]);
+wtf_check(str_contains($two['text'], 'LIKELY OWN CHECK, but only one of these, and the others stay unexplained: n2, n3') && str_starts_with($two['likely']['n3'], 'It or another entry is'), 'a second PowerShell at that time is not explained away: ' . $two['text']);
+$same = $one([], [], [], [bd_test_incident_node(4, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'powershell.exe', 'pid' => 5, 'at' => $t('11:29:33')])]);
+wtf_check(str_contains($same['text'], 'LIKELY OWN CHECK: n2, n4'), 'two entries of one process are one');
+wtf_check($one([], [], [], [bd_test_incident_node(4, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'powershell.exe', 'pid' => 7, 'at' => $t('11:29:33')])])['likely'] === $one()['likely'], 'but not a process that it started');
+$wide33 = $real33; $wide33['incident'] = bd_test_incident(7, ['kind' => 'extended', 'computer' => null, 'computer_count' => 2]);
+wtf_check(westy_threat_activity_text([], $wide33, [], [], true, $rows)['likely'] === [], 'with several computers nobody knows on which one the entry was');
+$crowd = westy_threat_activity_text(array_map(static fn(int $n): array => $job($n), range(100, 139)), $real33, array_map(static fn(int $n): string => "Update: computer $n " . str_repeat('x', 230), range(1, 10)), [], true, $rows, ['Relay: here.']);
+wtf_check(substr_count($crowd['text'], 'LIKELY OWN CHECK: n') === 7 && str_contains($crowd['text'], "\nRelay: here.") && strlen($crowd['text']) <= WESTY_THREAT_FIELD, 'not crowded out by other jobs');
+
+/* ── Milepost's own relay ── */
+$to = static fn(array $over): array => $details(['nodes' => [bd_test_incident_node(5, $over)]]);
+$look = static fn(string $host): array => $host === 'relay.example.net' ? ['192.0.2.44'] : [];
+$relay = implode('', westy_threat_relay($to(['kind' => 'address', 'name' => '192.0.2.44', 'port' => 21116]), 'Relay.example.net', $look));
+wtf_check(str_contains($relay, "Milepost's own relay relay.example.net, now at 192.0.2.44. n5 has this address.") && str_contains($relay, "doesn't show who used it") && str_contains($relay, 'none to another address'), "the relay is recognised: $relay");
+wtf_check(str_contains(implode('', westy_threat_relay($to(['address' => 'relay.example.net']), 'relay.example.net', $look)), 'n5 has'), 'also by its name');
+foreach (['192.0.2.45', '192.0.2.4', '192.0.2.440', 'relay.example.net.other.example', 'xrelay.example.net'] as $other) wtf_check(!str_contains(implode('', westy_threat_relay($to(['kind' => 'address', 'name' => $other]), 'relay.example.net', $look)), 'n5'), "another address is not: $other");
+wtf_check(str_contains(implode('', westy_threat_relay($to([]), 'relay.example.net', static fn(): bool => false)), 'could not be looked up now') && str_contains(implode('', westy_threat_relay($to([]), '192.0.2.44')), 'own relay 192.0.2.44.'), 'no answer from the name server, and a relay without a name');
+wtf_check(westy_threat_relay($to([]), '') === [] && westy_threat_relay($to([]), "relay.example.net\nx") === [] && westy_threat_relay($to([]), 'PASTE HERE') === [], 'without a relay nothing is said');
 
 /* ── The words for a job ── */
 $words = static fn(array $over): string => westy_threat_job_line($job(5, $over));
