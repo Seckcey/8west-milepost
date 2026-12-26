@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.15",
+  "version": "0.5.16",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -3107,62 +3107,62 @@
       "order": 240,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-24",
-        "commit": "35e8f5d45814eae18857edf574c59628597fe747"
+        "date": "2026-12-25",
+        "commit": "29fbfdcad1ae66558ab0a428e75121c290332ede"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**What Westy does here, and what it never does.** Westy looks at the computer and tells you if the threat looks like a real attack and what to do next. It only looks and changes nothing. Technicians and administrators can both use it. This feature can be switched off. If you do not see **Westy's diagnosis** on a connected client's threat page, ask 8 West IT to turn it on."
+            "text": "**What Westy does here, and what it never does.** Westy inspects the computer and tells you if the threat looks like a real attack and what to do next. It changes nothing. Technicians and administrators can use it. It can be turned off; if **Westy's diagnosis** isn't on a connected client's threat page, ask 8 West IT to turn it on."
           },
           {
             "type": "paragraph",
-            "text": "**How to ask Westy.** Westy checks one online Windows computer at a time. Only one run can be open on a threat at once."
+            "text": "**How to ask Westy.** Westy checks one online Windows computer at a time. Only one run can be open per threat."
           },
           {
             "type": "steps",
             "items": [
-              "Open the threat's page from **Threats**, **Computers**, or a threat alert.",
-              "Find **Westy's diagnosis** near the top of the page.",
-              "Check **Computer**. If Milepost matched one computer, its name is shown. Otherwise (no name, no match, or several computers), open **Computer** (**Choose a computer**) and pick an online Windows computer for this client.",
-              "Press **Ask Westy to investigate** (or **Ask Westy again** under **Ask again** after an earlier run). The card shows **Westy is on it.**"
+              "Open the threat from **Threats**, **Computers**, or a threat alert.",
+              "Find **Westy's diagnosis** near the top.",
+              "Check **Computer**. If Milepost matched one, its name is shown; otherwise (no name, no match, or several), open **Computer** (**Choose a computer**) and pick an online Windows computer for this client.",
+              "Press **Ask Westy to investigate** (or **Ask Westy again** under **Ask again** after a past run). The card shows **Westy is on it.**"
             ]
           },
           {
             "type": "paragraph",
-            "text": "**While Westy works.** Westy runs up to 8 checks over a few minutes. The card updates on its own and shows **Computer**, **Asked by**, **Checks**, and what Westy is doing now. If no OK is needed, the card says **You can close this page.** Westy asks for an OK before each check if your permission is **Ask first**, the client's Westy settings are **Ask first**, or the computer has an older Agent (marked **(asks for your OK before each check)**). Then keep the page open or come back: when Westy waits, the card shows **Westy needs your OK for its next check.** and **Review and answer the check** to answer it (other technicians see who it is waiting for). Only the person who asked or an administrator sees **Review and answer the check**, **See the checks**, and **Stop**. **Stop** ends the run, though a check already running still finishes. If Westy cannot finish within 2 hours, waiting time included, it stops and says so."
+            "text": "**While Westy works.** Westy runs up to 8 checks over a few minutes. It can check the threat's file, open network connections, new programs and scripts, sign-ins, local accounts, and computer protection. Westy waits and retries a check if other work is waiting or running on the computer. The card updates itself and shows **Computer**, **Asked by**, **Checks**, and what Westy is doing. If no OK is needed, it says **You can close this page.** Westy asks for an OK before each check if your permission or the client's Westy settings are **Ask first**, or the computer has an older Agent (marked **(asks for your OK before each check)**). Then stay or return: when Westy waits, the card shows **Westy needs your OK for its next check.** and **Review and answer the check** (other technicians see who it's waiting for). Approving while the computer has other work sends nothing; approve again in a few minutes. Only the person who asked or an administrator sees **Review and answer the check**, **See the checks**, and **Stop**. **Stop** ends the run, though a running check still finishes. Westy stops and says so if it can't finish in 2 hours, waiting included."
           },
           {
             "type": "paragraph",
-            "text": "**If the antivirus blocks a check.** Antivirus can stop a check from running. **Checks** counts **blocked by the antivirus** and **maybe blocked** (Windows refused it; reason unknown). Westy goes on with other checks. Check that part yourself: a blocked check is not clean. A new threat from that time may be Westy's blocked check."
+            "text": "**If the antivirus blocks a check.** Antivirus can stop a check. **Checks** counts **blocked by the antivirus** and **maybe blocked** (Windows refused it; reason unknown). Westy still runs other checks. Check that part yourself: a blocked check isn't clean. A new threat from that time may be Westy's blocked check."
           },
           {
             "type": "paragraph",
-            "text": "**What each result means.** A finished run shows one of six results, **In short**, **Next step**, and **Everything Westy wrote** (or **Westy ended without a report.**). **Looks like a real attack** needs someone at once: the card says **Read the report now and act on it.** Then act on the computer and in GravityZone right away. **Needs a closer look** may be an attack: read the report and check the computer before closing. **Westy thinks it is harmless** is only an opinion, not proof: read why before closing. **Set off by Milepost's own work** means Milepost itself ran the command that Bitdefender flagged: read the report, then close the threat in GravityZone. **Needs a closer look: may be Milepost's own work** is not confirmed: check the report and computer before closing. **Westy can't tell** means the evidence is unclear: read what Westy found and check the computer yourself. Other results can add **Milepost itself ran the command that Bitdefender flagged.** Up to five past runs stay under **Earlier diagnoses**, which flags any that said **Looks like a real attack**."
+            "text": "**What each result means.** A finished run shows one of 6 results, **In short**, **Next step**, and **Everything Westy wrote** (or **Westy ended without a report.**). **Looks like a real attack** shows **Read the report now and act on it.** Someone must act on the computer and in GravityZone at once. **Needs a closer look** may be an attack: check the report and computer before closing. **Westy thinks it is harmless** is opinion, not proof: read why before closing. **Set off by Milepost's own work** means Milepost ran the flagged command: read the report, then close the threat in GravityZone. **Needs a closer look: may be Milepost's own work** isn't confirmed: check the report and computer before closing. **Westy can't tell** means unclear evidence: read what Westy found and check the computer yourself. Other results can add **Milepost itself ran the command that Bitdefender flagged.** Up to 5 past runs stay under **Earlier diagnoses**, flagging any **Looks like a real attack**."
           },
           {
             "type": "paragraph",
-            "text": "**The email.** Milepost emails your team's alert address when Westy finishes or could not finish (**Westy did not finish** and why), but not when someone presses **Stop** or if the feature is turned off. It has the result, client, computer, incident number and severity when known, what to do next, and a link to the threat, never the threat's details or Westy's report. **Keep in mind:** warns of blocked checks. Open the link to read the report. **Email** shows the send time in UTC, retries, failures, **Milepost can't tell if it was sent.**, or **Not sent: no alert address is set.**"
+            "text": "**The email.** Milepost emails your team's alert address when Westy finishes or can't (**Westy did not finish** and why), not on **Stop** or if the feature is off. It lists the result, client, computer, incident number and severity if known, next step, and a threat link, never threat details or Westy's report. **Keep in mind:** warns of blocked checks. Open the link for the report. **Email** shows send time (UTC), retries, failures, **Milepost can't tell if it was sent.**, or **Not sent: no alert address is set.**"
           },
           {
             "type": "paragraph",
-            "text": "**When the button is not there.** If a run is open, wait or press **Stop**. For **Westy isn't available for this client now. Check Westy settings.** or **Westy is turned off or can't work on this computer.**, an administrator checks **Westy settings** and the client's Westy levels. If the computer is offline, wait until it is online, then reopen the page and ask again. If Westy needs a Windows computer with a current Milepost Agent, update the Agent on Windows or use GravityZone. For **Westy was asked a lot in a short time. Try again in a few minutes.**, wait and try again."
+            "text": "**When the button is not there.** If a run is open, wait or press **Stop**. For **Westy isn't available for this client now. Check Westy settings.** or **Westy is turned off or can't work on this computer.**, an administrator checks **Westy settings** and the client's Westy levels. Wait for an offline computer to come online, then reopen the page and ask again. If Westy needs a Windows computer with a current Milepost Agent, update the Agent on Windows or use GravityZone. For **Westy was asked a lot in a short time. Try again in a few minutes.**, wait and try again."
           },
           {
             "type": "paragraph",
-            "text": "**When Westy did not finish.** For **A check waited 2 hours for approval.**, choose **Ask Westy again** and stay or return to answer each check. If the computer was busy for 2 hours, Bitdefender did not answer, or Westy did not finish within 2 hours, wait and choose **Ask Westy again**. For **Bitdefender says this threat is on another computer. Ask Westy again for that one.**, pick that computer. If the client is not connected, an administrator connects it first; if Bitdefender refuses to read threats, check the plan and access in GravityZone or ask an administrator or 8 West IT. For **Bitdefender no longer has this threat.**, check **Threats** or GravityZone. If the computer moved or was removed, check Milepost or GravityZone. If it was stopped or the person who asked can no longer use Milepost, choose **Ask Westy again**. If **Investigating threats was turned off.** or errors repeat, ask 8 West IT."
+            "text": "**When Westy did not finish.** For **A check waited 2 hours for approval.**, choose **Ask Westy again** and stay or return to answer each check. Wait and ask again if the computer was busy for 2 hours, Bitdefender didn't answer, or Westy didn't finish in 2 hours. For **Bitdefender says this threat is on another computer. Ask Westy again for that one.**, pick that computer. If the client isn't connected, an administrator connects it first; if Bitdefender refuses to read threats, check the plan and access in GravityZone or ask an administrator or 8 West IT. For **Bitdefender no longer has this threat.**, check **Threats** or GravityZone. If the computer moved or was removed, check Milepost or GravityZone. Ask again if it was stopped or the person who asked lost Milepost access. If **Investigating threats was turned off.** or errors repeat, ask 8 West IT."
           },
           {
             "type": "paragraph",
-            "text": "**What Westy can't do here.** Westy can be wrong, because an attacker can control text in a threat, so always check the evidence yourself. Nothing is repaired, stopped, or removed. The threat stays open in GravityZone until someone closes it there. Westy cannot check Mac or Linux computers, offline computers, or an unsupported Agent. For now, it can't check startup entries, scheduled tasks, services, running programs, or the PowerShell log: check them yourself. For a threat on several computers, ask again for each one."
+            "text": "**What Westy can't do here.** Westy can be wrong because an attacker can control threat text, so always check the evidence yourself. Nothing is repaired, stopped, or removed. The threat stays open in GravityZone until someone closes it. Westy can't check Mac, Linux, or offline computers, or an unsupported Agent. It has no check for startup entries, scheduled tasks, services, running or installed programs, or the PowerShell log. The report calls these **not checked**, not clean: check them yourself. For a threat on several computers, ask again for each one."
           }
         ]
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Every changed sentence and label read against the Milepost code of the pull request that changes them."
+        "verdict": "Every changed sentence read against the Milepost code of the pull request that changes it."
       }
     },
     {
