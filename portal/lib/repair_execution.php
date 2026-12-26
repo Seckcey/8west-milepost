@@ -387,7 +387,10 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
     }
 }
 
-final class RepairExecutionStaffRefused extends RuntimeException {}
+class RepairExecutionStaffRefused extends RuntimeException {}
+
+/** Other work is waiting or running on the computer and will end. The same request can work later. */
+final class RepairExecutionStaffBusy extends RepairExecutionStaffRefused {}
 
 /** Staff preferences come from the current account, never a customer actor or posted Allow flag.
  * Allow relaxes unresolved history for a technician's own attended session.
@@ -437,7 +440,7 @@ function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?i
             AND state IN ('queued','claimed','running','unknown') FOR UPDATE",[$tid,$agentId])->fetchAll(PDO::FETCH_ASSOC);
         foreach($rows as $row){
             if($ownAction!==null&&hash_equals($row['action_id'],$ownAction))continue;
-            if($row['state']!=='unknown'&&$row['expires_at']>gmdate('Y-m-d H:i:s'))throw new RepairExecutionStaffRefused('Device execution is active');
+            if($row['state']!=='unknown'&&$row['expires_at']>gmdate('Y-m-d H:i:s'))throw new RepairExecutionStaffBusy('Device execution is active');
             // Match existing expiry semantics without changing the historical row:
             // expired running is uncertain; expired queued/claimed is unstarted.
             if(!$allow&&$row['mode']==='script'&&in_array($row['state'],['running','unknown'],true)){
@@ -453,7 +456,7 @@ function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?i
     $q->execute([$agentId]);
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $job){
         if($ownJob!==null&&(int)$job['id']===$ownJob)continue;
-        if($job['status']!=='expired')throw new RepairExecutionStaffRefused('Device execution is active');
+        if($job['status']!=='expired')throw new RepairExecutionStaffBusy('Device execution is active');
         if(!$allow&&!repair_execution_ended($pdo,$agentId,(int)$job['id'])){
             require_once __DIR__.'/repair_reconciliation.php';
             if(!repair_reconciliation_released($pdo,(int)$job['id']))throw new RepairExecutionStaffRefused('Execution guard Deny requires reconciliation');
@@ -466,7 +469,7 @@ function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?i
     foreach($rows as $row){
         if($ownJob!==null&&(int)$row['job_id']===$ownJob)continue;
         if(!repair_execution_unsettled($row,$pdo))continue;
-        if($row['expires_at']>gmdate('Y-m-d H:i:s'))throw new RepairExecutionStaffRefused('Device execution lease is active');
+        if($row['expires_at']>gmdate('Y-m-d H:i:s'))throw new RepairExecutionStaffBusy('Device execution lease is active');
         if(!$allow)throw new RepairExecutionStaffRefused('Execution guard Deny requires reconciliation');
     }
     require_once __DIR__.'/westy_autonomy.php';

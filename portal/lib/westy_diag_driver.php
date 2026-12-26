@@ -44,10 +44,23 @@ function diag_threat_refuse(PDO $pdo,array $session,int $uid,array $turn,string 
         if(!westy_diag_probe_decide($pdo,(int)$p['id'],$sid,'denied',$p['script_sha256']))throw new RuntimeException('Refused check could not be saved');
         westy_diag_probe_store_result($pdo,(int)$p['id'],match($by){
             'review'=>'Refused by the independent review. It never ran. Ask for another check from the list, or finish.',
-            'antivirus'=>'Refused by Milepost. It never ran. The antivirus on this computer already stopped this check or one like it, so asking again would only make another alarm.',
+            'antivirus'=>'Refused by Milepost. It never ran. The antivirus on this computer already stopped this check, so asking again would only make another alarm.',
             default=>'Refused by Milepost. It never ran. This investigation can only use the checks from the list.'});
         mp_audit_write($pdo,$tid,$uid,(int)$session['agent_id'],'assistant_diag_note','session='.$sid.' probe='.$p['id'].' refused by='.$by.' class='.$class.' sha256='.substr($p['script_sha256'],0,12),'',true);
     });
+}
+
+/** Said when a check of a threat has to wait. Its answer is booked, so the next pass goes on with the same check. */
+const DIAG_THREAT_BUSY = 'Other work is waiting or running on this computer. Nothing was sent. Westy tries the same check again in a moment.';
+
+/** Whether other work on the computer would refuse a check of a threat now. Any other refusal is met again when the check is sent, and ends the case there. */
+function diag_threat_busy(PDO $pdo,int $tid,int $agentId,int $sid):bool
+{
+    if(!repair_execution_required($pdo,$agentId))return false;
+    try{mp_active_tenant_write($pdo,$tid,static fn()=>repair_execution_staff_session_idle($pdo,$agentId,$sid));}
+    catch(RepairExecutionStaffBusy){return true;}
+    catch(RepairExecutionStaffRefused){}
+    return false;
 }
 
 /** Shared browser/worker continuation. A completed report is not a verified repair. */
@@ -451,7 +464,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         require_once __DIR__.'/westy_threat_checks.php';
         require_once __DIR__.'/westy_threat_report.php';
         $case=json_decode((string)$threat['threat'],true,8,JSON_THROW_ON_ERROR);
-        foreach(westy_threat_instructions((int)$threat['agent_id']) as $line)$instructions[]=$line;
+        foreach(westy_threat_instructions() as $line)$instructions[]=$line;
     }
     $aiSelection = ai_resolve_selection([]);
     // In a threat investigation every planner call is booked together with its answer (westy_threat_book), and a pass goes on
@@ -599,12 +612,14 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         $seq   = $count + 1;
         // Decided here, before a reviewer or a person sees it. The gate, the reservation and the delivery decide it again.
         if ($threat!==null && $retry===null) {
-            $by=!westy_threat_check_allowed((string)$t['probe_script'],(int)$threat['agent_id'])?'server'
+            $by=westy_threat_check_identity((string)$t['probe_script'])===null?'server'
                 :(westy_threat_check_blocked((string)$t['probe_script'],westy_diag_probes_for($pdo,$sid))?'antivirus':null);
             if($by!==null){diag_threat_refuse($pdo,$session,$uid,$t,$class,$by);return null;}
         }
         // What is left was written by Milepost and only reads. The approval card must not call it a change.
         if($threat!==null&&$retry===null)$class='read_only';
+        // Asked before the reviewer, so that waiting costs no AI call.
+        if($threat!==null&&diag_threat_busy($pdo,$tid,$agentId,$sid))return DIAG_THREAT_BUSY;
         // A provider request can take seconds. Recheck current ticket ownership after it returns.
         if ($workflow && !westy_workflow_can_work($pdo,$sid,$retrySender)) {
             return 'Ticket ownership changed or could not be verified. The proposed command was not sent.';
@@ -729,6 +744,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             return null;
         };
         $stageTransaction=$retry===null&&$gate!=='prompt'&&($terminalReview['version']??null)===3&&!$pdo->inTransaction();
+        // A check of a threat and its job are saved together or not at all, so a computer that got busy meanwhile leaves nothing behind.
+        $together=$threat!==null&&$retry===null&&$gate!=='prompt'&&repair_execution_required($pdo,$agentId);
         try{
             if($retry!==null)return ai_tenant_context_memo_scope(static function()use($pdo,$tid,$sid,$workflow,$retryProof,$save):?string{
                 // The locked Stop/approval checks and the normal job reservation must all see the post-review version.
@@ -739,7 +756,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                     'proofs'=>$retryProof===null?[]:[$retryProof['workflow_id']=>['ownership'=>$retryProof,'remote_state'=>'working']]];
                 return mp_active_tenant_write($pdo,$tid,$save);
             });
-            if ($check!==null) return mp_active_tenant_write($pdo,$tid,$save);
+            if ($check!==null||$together) return mp_active_tenant_write($pdo,$tid,$save);
             if($stageTransaction)$pdo->beginTransaction();
             $message=$save();
             if($stageTransaction)$pdo->commit();
@@ -749,6 +766,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             return 'Another Windows update started while this action was reviewed. This case will continue after it returns a result.';
         } catch (Throwable $e) {
             if($stageTransaction&&$pdo->inTransaction())$pdo->rollBack();
+            if($e instanceof RepairExecutionStaffBusy&&$threat!==null&&($together||$retry!==null))return DIAG_THREAT_BUSY;
             // The jobs seam re-validates tenant ownership + the platform/capability contract under
             // lock and throws on refusal — that must never become a silent retry here.
             if(($gate==='prompt'&&$retry===null)||($retry!==null&&westy_stop_retryable_database_error($e)))throw $e;
@@ -758,7 +776,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 return 'The retry is on hold under the current AI staff limits. A technician must review the case.';
             }
             westy_diag_session_close($pdo,$tid,$sid,'error',null,$retry===null?null:'escalation:start_unacknowledged');
-            audit($uid, $agentId, $step, 'session=' . $sid . ' error: probe dispatch failed/refused');
+            audit($uid, $agentId, $step, 'session=' . $sid . ' error: probe dispatch failed/refused (' . get_class($e) . ')');
             return 'The device refused the probe (it may have gone offline or changed hands). The session was closed.';
         }
     }

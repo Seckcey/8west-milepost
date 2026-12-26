@@ -310,10 +310,20 @@ case 'approve':
         json_err('The stored script failed its integrity check. Abort this session and start a new one.', 409);
     }
     // The investigation of a threat can have ended, or its computer moved, while the card was open.
-    if (westy_threat_for_session($pdo, $sid) !== null && !westy_autonomy_probe_enabled($pdo, $session, $probe)) {
+    $threat = westy_threat_for_session($pdo, $sid) !== null;
+    if ($threat && !westy_autonomy_probe_enabled($pdo, $session, $probe)) {
         json_err('This check is no longer allowed for the threat. No command was sent. Open the threat to see where it stands.', 409);
     }
+    // Other work on the computer would refuse the check and end the case, so the question stays open instead. From the look at the
+    // computer until the check is queued no other job can get in. Where that rule is not on, the check goes out as before.
+    $together = $threat && repair_execution_required($pdo, $agentId);
+    if ($together) $pdo->beginTransaction();
+    if ($together && diag_threat_busy($pdo, $tid, $agentId, $sid)) {
+        $pdo->rollBack();
+        json_err('Other work is waiting or running on this computer. No command was sent. Approve the check again in a few minutes.', 409);
+    }
     if (!westy_diag_probe_decide($pdo, $probeId, $sid, 'approved', $stored)) {
+        if ($together) $pdo->rollBack();
         json_err('That probe was already decided — reload the session.', 409);
     }
     westy_diag_session_set_open($pdo, $tid, $sid, 'active');
@@ -321,9 +331,11 @@ case 'approve':
     $level = westy_autonomy_level($pdo, $session); // Fresh at every probe execution.
     try {
         $d = mp_job_dispatch_rt($pdo, $agentId, $uid, 'powershell', (string)$probe['script'], ['timeout_secs' => 60, 'execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'session_id'=>$sid,'probe_id'=>(int)$probe['id']]]);
+        if ($together) $pdo->commit();
     } catch (Throwable $e) {
+        if ($together && $pdo->inTransaction()) $pdo->rollBack();
         westy_diag_session_close($pdo, $tid, $sid, 'error', null);
-        audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: approved probe dispatch failed/refused');
+        audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: approved probe dispatch failed/refused (' . get_class($e) . ')');
         diag_snapshot($pdo, $tid, $uid, $sid, 'The device refused the approved probe (offline or changed hands). The session was closed.');
     }
     westy_diag_probe_attach_job($pdo, $probeId, (int)$d['job_id']);
