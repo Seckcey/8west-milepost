@@ -142,7 +142,7 @@ foreach (["by the Gateway's word" => ['modules_unreadable', []], "by the modules
 $g->can = [];
 $g->modules = ['device_control' => 'disabled'];
 $html = $section();
-$has($html, [$unreadable, 'id="bd-switch-device_control"', 'Device control: Off → On.', 'Not here: see the note above the list.', 'Without it the computer would have no protection.'], ['id="bd-switch-firewall"'], 'while one is off, only that one can be switched');
+$has($html, ['Only Device control can be switched here now.', 'id="bd-switch-device_control"', 'Device control: Off → On.', 'Not here: see the note above the list.', 'Without it the computer would have no protection.'], [$unreadable, 'id="bd-switch-firewall"'], 'while one is off, only that one can be switched');
 $refused($module(), MP_BD_ACTION_REASONS['modules_unreadable'], 'and no other one may be sent');
 $g->modules = ['encryption' => 'unknown'];
 $has($section(), ['id="bd-switch-firewall"'], [$unreadable, 'Off can also mean'], 'with nothing off there is no word about it');
@@ -152,7 +152,7 @@ $has($section(), ['Firewall: On → Off.</strong> Milepost asks Bitdefender to c
 foreach (['another state' => [['modules' => ['device_control' => 'disabled']], [], 'By now the modules at Bitdefender are not as you saw them.'],
     'another record' => [[], ['record' => $ref(2)], 'another record at Bitdefender'], 'another name' => [[], ['computer_name' => 'PC-99'], MP_BD_ACTION_REASONS['computer_changed']],
     'the wrong direction' => [[], ['enabled' => '1'], 'This change is not possible now.'], 'antimalware' => [[], ['module' => 'antimalware'], 'Milepost never changes this one.'],
-    'power user' => [[], ['module' => 'power_user'], 'With it on, the person at the computer'], 'busy at Bitdefender' => [['can' => ['set_module' => 'in_progress']], [], MP_BD_ACTION_MODULE_WAITS]] as $what => [$state, $post, $why]) {
+    'content control' => [[], ['module' => 'content_control'], "This belongs to Bitdefender's web protection."], 'power user' => [[], ['module' => 'power_user'], 'With it on, the person at the computer'], 'busy at Bitdefender' => [['can' => ['set_module' => 'in_progress']], [], MP_BD_ACTION_MODULE_WAITS]] as $what => [$state, $post, $why]) {
     $post += $module();
     $before = clone $g;
     foreach ($state as $key => $value) $g->$key = $value;
@@ -219,6 +219,9 @@ $first = (int)$one('SELECT MAX(id) FROM bitdefender_actions');
 $pdo->exec("INSERT INTO bitdefender_actions(tenant_id,client_id,agent_id,customer_id,kind,subject,target_ref,request_json,idempotency_key,state,reason,requested_by,requested_name,created_at,settled_at)
     SELECT tenant_id,client_id,agent_id,customer_id,kind,subject,target_ref,JSON_SET(request_json,'$.module','device_control'),UUID(),'refused','in_progress',4,'Robin Vale',created_at,settled_at FROM bitdefender_actions WHERE id=$first");
 $has($section(), ['Switch Firewall off: Milepost could not find out', 'ask for the same one again: Switch Firewall off.', 'Switch Device control off: not done.', e(MP_BD_ACTION_MODULE_WAITS)], [], 'both are shown, so it is clear which one to repeat');
+$g->modules = ['user_control' => 'disabled'];
+$has($section(), ['Switch Firewall off: Milepost could not find out', 'Switch Device control off: not done. ' . MP_BD_AGENT_MODULE_WAITED, $unreadable], ['ask for the same', 'ask for it again', 'id="bd-switch-'], 'but nobody is told to repeat what is refused here now');
+$g->modules = [];
 $pdo->exec("UPDATE bitdefender_actions SET reason='modules_unreadable' WHERE id>$first");
 $has($section(), ['Switch Device control off: not done.'], ['Switch Firewall off:', 'ask for the same one again'], 'a refusal for another reason is not about the earlier one');
 $pdo->exec("UPDATE bitdefender_actions SET reason='in_progress' WHERE id>$first");

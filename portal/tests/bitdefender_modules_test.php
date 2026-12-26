@@ -87,6 +87,7 @@ foreach ([[$modules('enabled'), 'mspSecurePlus', false], [$modules('disabled'), 
         mod_same(0, preg_match('/[–—]| - /u', $row['why']), "plain sentences: $n $name");
     }
 }
+mod_same(array_fill_keys($mine, $unreadable), array_map(static fn(array $row): string => $row['why'], array_intersect_key($offer($oneOff('power_user'), null, false, 'in_progress'), array_flip($mine))), 'an open change is no reason to ask again when that could remove something');
 mod_same(true, str_contains($on['power_user']['why'], 'person at the computer'), 'why not power user');
 mod_same(true, str_contains($offer($modules('enabled'), server: true)['firewall']['why'], 'server'), 'why not on a server');
 

@@ -313,7 +313,7 @@ foreach ([false, true] as $on) {
         && str_contains($html, 'Cut a computer off from the network and reconnect it.') === $on && str_contains($html, "an alert that Milepost's own Agent sets off.") === $on, 'cutting off and excluding ' . ($on ? 'are' : 'are not') . ' among them');
 }
 // The three things on a computer's own page, each with its own switch. Without a switch nothing is promised.
-$can = ['modules' => "Show Bitdefender's modules on a Windows computer, and switch some of them while all the others are on.", 'logs' => "Collect Bitdefender's logs from a Windows computer.", 'uninstall' => 'Uninstall Bitdefender from a Windows computer.'];
+$can = ['modules' => "Show Bitdefender's modules on a Windows computer, and switch some of them when that is safe.", 'logs' => "Collect Bitdefender's logs from a Windows computer.", 'uninstall' => 'Uninstall Bitdefender from a Windows computer.'];
 foreach ([[], ['modules'], ['logs'], ['uninstall'], ['modules', 'logs', 'uninstall']] as $parts) {
     $html = $show($computers(['parts' => $parts]));
     foreach ($can as $ability => $says) {

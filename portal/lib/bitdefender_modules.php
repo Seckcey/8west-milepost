@@ -64,9 +64,10 @@ function mp_bd_modules_offer(array $modules, ?string $planModel, bool $server, s
             $name === 'power_user' => 'With it on, the person at the computer could change protection settings. Change it in GravityZone.',
             in_array($name, MP_BD_MODULES_WEB, true) => "This belongs to Bitdefender's web protection. Change it in GravityZone.",
             !isset(MP_BD_MODULES_EFFECT[$name]) => 'This is a paid extra, or not meant for this kind of computer. Change it in GravityZone.',
-            $server => 'Modules are not changed on a server here, because Bitdefender may ask for a restart.',
+            $server => 'Modules are not changed on a server here, because Bitdefender may ask for a restart. Change them in GravityZone.',
+            // Asking for an open change again would not help then either.
+            in_array($refusal, ['', 'in_progress'], true) && array_diff($notOn, [$name]) !== [] => MP_BD_ACTION_REASONS['modules_unreadable'],
             $refused !== '' => $refused,
-            array_diff($notOn, [$name]) !== [] => MP_BD_ACTION_REASONS['modules_unreadable'],
             !in_array($state, ['enabled', 'disabled'], true) => "Bitdefender doesn't say whether this is on.",
             $canChange !== true => "The Security Gateway doesn't allow a change of this module.",
             $name === 'edr_sensor' && $state === 'disabled' && $planModel === null => "Milepost doesn't know the client's Bitdefender plan, so it can't tell whether EDR is included.",
