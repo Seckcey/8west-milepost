@@ -133,10 +133,18 @@ try {
 
   // Nothing can be changed: the list says so once, and has no switch. The other parts are as ever.
   t = await open(drawn.unreadable, []);
-  assert.equal(await t.card.getByText('Use GravityZone instead', { exact: false }).count(), 1);
+  assert.equal(await t.card.getByText('use Reconfigure agent in GravityZone', { exact: false }).count(), 1);
   assert.deepEqual(await t.page.locator('#bd-modules th').allTextContents(), ['Module', 'State']);
   assert.equal(await t.page.locator('#bd-modules :is(details, form, button)').count(), 0);
   assert.deepEqual([await t.page.locator('#bd-collect-logs').count(), await t.page.locator('#bd-do-uninstall').count()], [1, 1]);
+  await t.page.close();
+
+  // While one is off, the note leads to its row.
+  t = await open(drawn.oneOff, []);
+  await t.card.getByRole('link', { name: 'Device control' }).press('Enter');
+  assert.equal(await t.page.evaluate(() => document.querySelector(':target')?.id), 'bd-module-device_control');
+  await t.page.keyboard.press('Tab');
+  assert.equal(await t.page.evaluate(() => document.activeElement.id), 'bd-why-device_control');
   await t.page.close();
 
   // One press is one request, with what the person saw.

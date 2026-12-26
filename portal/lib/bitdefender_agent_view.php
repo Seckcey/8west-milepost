@@ -495,13 +495,13 @@ function mp_bd_agent_modules_render(array $m): void
     $offered = array_filter($modules, static fn(array $module): bool => $module['offer'] !== null);
     if (in_array($unsafe, $reasons, true)) {
         // While one module is off, that one can be switched on: the change removes nothing else.
-        echo '    <p class="bd-notice">', e($offered === [] || $held ? $unsafe : 'Only ' . reset($offered)['label'] . ' can be switched here now. It is off, so it may not be installed, and changing another module could remove it. '
-            . 'For the others use GravityZone: Reconfigure agent there can add or remove single modules.'), "</p>\n";
+        echo '    <p class="bd-notice">', $offered === [] || $held ? e($unsafe) : 'Here you can only switch <a href="#bd-module-' . e(array_key_first($offered)) . '">' . e(reset($offered)['label'])
+            . '</a> on. It is off, and changing any other module from here could remove it. To change another module, use Reconfigure agent in GravityZone: it can add or remove single modules.', "</p>\n";
     }
     if ($held && $offered !== []) echo '    <p class="bd-help">Milepost does not know yet whether the change above was done. You can change a module again when it does.</p>', "\n";
     ?>
-    <p class="bd-help">Bitdefender's answer at <?= gmdate('H:i', $m['now']) ?> UTC, for <?= e($live['computer']['name']) ?>.<?= in_array('disabled', array_column($modules, 'state'), true) ? ' Off can also mean that a module is not installed.' : '' ?></p>
-    <div class="bd-table-scroll bd-computer-directory"><table id="bd-modules">
+    <p class="bd-help">What Bitdefender reported at <?= gmdate('H:i', $m['now']) ?> UTC for <?= e($live['computer']['name']) ?>.<?= in_array('disabled', array_column($modules, 'state'), true) ? ' Off can also mean that a module is not installed.' : '' ?></p>
+    <div class="bd-table-scroll bd-computer-directory"><table id="bd-modules"<?= $column ? '' : ' class="bd-modules-short"' ?>>
       <thead><tr><th scope="col">Module</th><th scope="col">State</th><?php if ($column): ?><th scope="col">Change</th><?php endif; ?></tr></thead>
       <tbody>
       <?php foreach ($modules as $name => $module): ?>
@@ -509,7 +509,7 @@ function mp_bd_agent_modules_render(array $m): void
         <td data-label="State"><span class="tag<?= $module['state'] === 'enabled' ? ' tag-st-resolved' : '' ?>"><?= MP_BD_AGENT_STATES[$module['state']] ?></span></td><?php if ($column): ?>
         <td><?php if ($module['offer'] === null || $held): ?><p class="bd-help"><?= e(match (true) {
             $module['offer'] !== null => 'Waiting for the change above.',
-            $module['why'] === $unsafe => 'Not here: see the note above the list.',
+            $module['why'] === $unsafe => "Can't be changed here now. Change it in GravityZone.",
             default => $module['why'],
         }) ?></p>
         <?php else: $on = $module['offer'] === 'on'; ['sentences' => $sentences] = mp_bd_module_review($live['modules'], $name, $on); ?>

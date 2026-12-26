@@ -142,7 +142,7 @@ foreach (["by the Gateway's word" => ['modules_unreadable', []], "by the modules
 $g->can = [];
 $g->modules = ['device_control' => 'disabled'];
 $html = $section();
-$has($html, ['Only Device control can be switched here now.', 'id="bd-switch-device_control"', 'Device control: Off → On.', 'Not here: see the note above the list.', 'Without it the computer would have no protection.'], [$unreadable, 'id="bd-switch-firewall"'], 'while one is off, only that one can be switched');
+$has($html, ['Here you can only switch <a href="#bd-module-device_control">Device control</a> on.', 'id="bd-switch-device_control"', 'Device control: Off → On.', e("Can't be changed here now."), 'Without it the computer would have no protection.'], [$unreadable, 'id="bd-switch-firewall"'], 'while one is off, only that one can be switched');
 $refused($module(), MP_BD_ACTION_REASONS['modules_unreadable'], 'and no other one may be sent');
 $g->modules = ['encryption' => 'unknown'];
 $has($section(), ['id="bd-switch-firewall"'], [$unreadable, 'Off can also mean'], 'with nothing off there is no word about it');

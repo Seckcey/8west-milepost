@@ -17,7 +17,7 @@ function mod_same(mixed $expected, mixed $actual, string $what): void
 $extras = ['encryption', 'patch_management', 'integrity_monitoring', 'container_protection'];
 $closed = ['antimalware', 'content_control', 'antiphishing', 'traffic_scan', 'user_control', ...$extras];
 $mine = ['advanced_threat_control', 'advanced_anti_exploit', 'network_attack_defense', 'firewall', 'device_control', 'edr_sensor'];
-$unreadable = "Milepost can't tell which modules are installed on this computer, so changing one here could remove another. Use GravityZone instead: Reconfigure agent there can add or remove single modules.";
+$unreadable = "Milepost can't change this safely: it can't tell which modules are installed on this computer, so changing one could remove another. To change a module, use Reconfigure agent in GravityZone: it can add or remove single modules.";
 /** data.modules of mp_bd_control_read(). */
 $modules = static fn(string $state, array $set = []): array => array_map(static fn(string $name): array => ($set[$name] ?? [])
     + ['name' => $name, 'state' => $state, 'can_change' => !in_array($name, $closed, true)], MP_BD_CONTROL_MODULES);
