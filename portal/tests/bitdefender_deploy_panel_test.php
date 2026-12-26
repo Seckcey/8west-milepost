@@ -110,6 +110,9 @@ $installed = ['provider_endpoint' => ['license_state' => 'expired', 'observed_at
 $license = static fn(array $overrides): string => preg_match('~Current computer license:\s*<b>([^<]*)</b>\.\s*Observed ([^<]*?)\.\s~', $render($overrides + $installed), $m) === 1 ? "$m[1], $m[2]" : '';
 panel_check($license(['protection' => ['record' => $mine] + $protection]) === 'Active, Dec 13, 2026 14:25 UTC', "the card's license comes from this computer's own record");
 panel_check($license([]) === 'Unavailable, Not reported', 'and from no other record when it has none');
+$onPolicy = static fn(string $name): string => $render(['protection' => ['record' => ['security_agent' => ['product_version' => '8.test'], 'policy' => ['state' => 'applied', 'name' => $name]] + $mine] + $protection]);
+panel_check(substr_count($onPolicy('Default policy'), e(MP_BD_PLAIN_POLICY_TEXT)) === 1, "the card warns about Bitdefender's plain policy");
+panel_check(!str_contains($onPolicy('Example - MDR recommended (workstation)'), 'data-bd-plain-policy') && !str_contains($render([]), 'data-bd-plain-policy'), 'but not about our policy or an unknown one');
 $renderInstallation = static function (array $overrides, ?int $clientId = 23, string $os = 'Windows') use ($agent, $context): string {
     ob_start();
     try {

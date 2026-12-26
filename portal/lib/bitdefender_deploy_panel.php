@@ -46,6 +46,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
       <span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$status['key']])) ?>"><?= e($status['label']) ?></span>
       <p data-bd-why><?= e($why) ?></p>
       <?php if ($status['av_status'] === 'none_seen'): ?><strong class="tag tag-st-open"><?= e(MP_BD_NO_AV) ?></strong><?php endif; ?>
+      <?php if (mp_bd_plain_policy($status['record'] ?? null)): ?><strong class="tag tag-st-acked" data-bd-plain-policy><?= e(MP_BD_PLAIN_POLICY_LABEL) ?></strong><p><?= e(MP_BD_PLAIN_POLICY_TEXT) ?></p><?php endif; ?>
       <?php foreach ($status['notes'] as $note): ?><p class="muted small"><?= e($note) ?></p><?php endforeach; ?>
       <?php if ($status['since'] !== null): ?><p class="muted small">Evidence as of <?= e($status['since']) ?></p><?php endif; ?>
     </div>

@@ -249,7 +249,7 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
             $name = (string)($row['display_name'] ?: $row['hostname']);
             if ($agent === ($view['agent'] ?? 0)) $result['chosen'] = ['agent' => $row, 'state' => $state];
             $rows[] = ['agent' => $row, 'state' => $state, 'status' => $status, 'no_av' => $noAv, 'threats' => $threatened[$agent] ?? 0, 'detections' => $detected[$agent] ?? 0] + $about + ['client' => (string)($client['name'] ?? 'Unassigned'), 'name' => $name,
-                'sort' => [$order[$status['key']], !$noAv, mb_strtolower($name), $agent]];
+                'sort' => [$order[$status['key']], !$noAv, !mp_bd_plain_policy($state['record'] ?? null), mb_strtolower($name), $agent]];
         }
         if ($clientId > 0 && $report['state'] === 'ok') {
             $result['unlinked'] = array_values(array_filter(mp_bd_saved_links($endpoints, $links, $decisions, $agents, $tenant), static fn(array $endpoint): bool => !$endpoint['milepost_linked']));

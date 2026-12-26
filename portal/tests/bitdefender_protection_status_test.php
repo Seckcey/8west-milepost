@@ -173,4 +173,21 @@ foreach ([
         throw new RuntimeException('Only a current list without antivirus is a negative finding');
     }
 }
+
+// The plain policy of Bitdefender: told only when it is known for certain, and it changes no verdict.
+$plain = ['policy' => ['state' => 'applied', 'name' => 'Default policy'], 'security_agent' => ['product_version' => '8.test', 'signatures_outdated' => 'no']] + $current;
+if (!mp_bd_plain_policy($plain)) throw new RuntimeException('An installed Bitdefender with the plain policy applied is told');
+foreach ([
+    'no record' => null,
+    'no policy reported' => $current,
+    'a name not known' => ['policy' => ['state' => 'applied', 'name' => null]] + $plain,
+    'an empty name' => ['policy' => ['state' => 'applied', 'name' => '']] + $plain,
+    'our policy' => ['policy' => ['state' => 'applied', 'name' => 'Example - MDR recommended (workstation)']] + $plain,
+    'a policy named after it' => ['policy' => ['state' => 'applied', 'name' => 'Default policy (copy)']] + $plain,
+    'not applied yet' => ['policy' => ['state' => 'not_applied', 'name' => 'Default policy']] + $plain,
+    'not known whether applied' => ['policy' => ['state' => 'unknown', 'name' => 'Default policy']] + $plain,
+    'not installed' => ['security_agent' => ['product_version' => null, 'signatures_outdated' => 'unknown']] + $plain,
+    'details not read' => ['detail_state' => 'stale'] + $plain,
+] as $what => $endpoint) if (mp_bd_plain_policy($endpoint)) throw new RuntimeException("No warning about the policy: $what");
+$check(['endpoint' => $plain], 'Protected', $healthy);
 echo "BITDEFENDER PROTECTION STATUS TESTS PASSED\n";

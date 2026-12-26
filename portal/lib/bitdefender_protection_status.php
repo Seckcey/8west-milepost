@@ -7,6 +7,18 @@ const MP_BD_STATE_TAGS = [
 ];
 const MP_BD_NO_AV = 'No antivirus seen';
 
+/** What GravityZone gives a computer that no assignment rule matches. Our own policies have a client's name in theirs. */
+const MP_BD_PLAIN_POLICY = 'Default policy';
+const MP_BD_PLAIN_POLICY_LABEL = 'Wrong policy';
+const MP_BD_PLAIN_POLICY_TEXT = "This computer is on Bitdefender's Default policy, not this client's policy. Assign the client's policy to it in GravityZone.";
+
+/** Whether an installed Bitdefender reports the plain policy as applied. Anything not known for certain is no. */
+function mp_bd_plain_policy(?array $endpoint): bool
+{
+    return ($endpoint['detail_state'] ?? '') === 'complete' && ($endpoint['security_agent']['product_version'] ?? '') !== ''
+        && ($endpoint['policy']['state'] ?? '') === 'applied' && ($endpoint['policy']['name'] ?? null) === MP_BD_PLAIN_POLICY;
+}
+
 function mp_bd_protection_unavailable(string $clock): string
 {
     return "Milepost could not read this client's Bitdefender report just now ($clock UTC). Try again.";

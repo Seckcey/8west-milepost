@@ -12,6 +12,7 @@ require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/bitdefender_customer_deployment.php';
 require_once __DIR__ . '/bitdefender_incidents.php';
 require_once __DIR__ . '/bitdefender_events.php';
+require_once __DIR__ . '/bitdefender_protection_status.php';   // mp_bd_plain_policy()
 
 const MP_BD_SAVED_VERSION = 1;              // raise it whenever a stored shape changes
 const MP_BD_SAVED_LATE_SECONDS = 3600;      // older than usual: shown, with a notice
@@ -66,6 +67,8 @@ function mp_bd_saved_project(string $kind, array $data): array
         'computers', 'account_computers' => array_map(static fn(array $row): array => $only(MP_BD_SAVED_COMPUTER_FIELDS)($row)
             + (isset($row['malware']) ? ['malware' => ['infected' => $row['malware']['infected']]] : [])
             + (isset($row['security_agent']) ? ['security_agent' => $only(['signatures_outdated', 'last_update_at', 'product_version'])($row['security_agent'])] : [])
+            // Only the plain policy is kept. The name of any other holds the name of a client.
+            + (mp_bd_plain_policy($row) ? ['policy' => $row['policy']] : [])
             + (isset($row['modules']) ? ['modules' => $row['modules']] : []), array_values($data)),
         'packages', 'account_packages' => array_map($only(MP_BD_SAVED_PACKAGE_FIELDS), array_values($data)),
         'plan' => ['subscription' => $only(['protection_model', 'expired', 'observed_at'])($data['subscription']), 'changeable_to' => $data['changeable_to']],

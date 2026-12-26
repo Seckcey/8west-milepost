@@ -523,6 +523,17 @@ $report = ['checked_at' => gmdate('c', $read(1, 'computers')['checked_at'])] + m
 $twice = mp_bd_protection_client(mp_bd_protection_local($pdo, 1), $report, null, 1)['computers'][10];
 ft_same('protected', $twice['key'], 'two records of one computer: the live verdict');
 ft_same($said($twice), $said(array_column($list(1)['rows'], 'state', 'name')['PC-1']), 'and the same verdict from saved status');
+// Bitdefender's plain policy is told in the list, before the others with the same status. The name of any other policy is not kept.
+$g->computers[1] = [$computer(1, 'PC-1', ['policy' => ['state' => 'applied', 'name' => 'Default policy']]), $computer(2, 'PC-2')];
+$refresh(1, 'computers');
+ft_same([['name' => 'Default policy', 'state' => 'applied'], null], array_map(static fn(int $n): ?array => $read(1, 'computers')['payload'][$n]['policy'] ?? null, [0, 1]), 'only the plain policy is kept');
+$plainOnes = static fn(array $list): array => array_map(static fn(array $row): array => [$row['name'], $row['status']['key'], mp_bd_plain_policy($row['state']['record'] ?? null)],
+    array_values(array_filter($list['rows'], static fn(array $row): bool => $row['status']['key'] === 'protected')));
+ft_same([['PC-1', 'protected', true], ['PC-2', 'protected', false]], $plainOnes($list(1)), 'the list knows whose policy is the plain one, and the verdict stays');
+$g->computers[1] = [$computer(1, 'PC-1'), $computer(2, 'PC-2', ['policy' => ['state' => 'applied', 'name' => 'Default policy']])];
+$refresh(1, 'computers');
+ft_same([['PC-2', 'protected', true], ['PC-1', 'protected', false]], $plainOnes($list(1)), 'and it comes first');
+$g->computers[1] = [$computer(1, 'PC-1'), $computer(2, 'PC-2', ['malware' => ['detected_last_24h' => 'yes', 'infected' => 'yes']])];
 $g->computers[1][2] = $computer(3, 'NOT-OURS');
 $refresh(1, 'computers');
 $pdo->exec('DELETE FROM bitdefender_deployments');
