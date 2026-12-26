@@ -317,10 +317,11 @@ case 'approve':
     // Other work on the computer would refuse the check and end the case, so the question stays open instead. From the look at the
     // computer until the check is queued no other job can get in. Where that rule is not on, the check goes out as before.
     $together = $threat && repair_execution_required($pdo, $agentId);
+    $busy = 'Other work is waiting or running on this computer. No command was sent. Approve the check again in a few minutes.';
     if ($together) $pdo->beginTransaction();
     if ($together && diag_threat_busy($pdo, $tid, $agentId, $sid)) {
         $pdo->rollBack();
-        json_err('Other work is waiting or running on this computer. No command was sent. Approve the check again in a few minutes.', 409);
+        json_err($busy, 409);
     }
     if (!westy_diag_probe_decide($pdo, $probeId, $sid, 'approved', $stored)) {
         if ($together) $pdo->rollBack();
@@ -331,14 +332,18 @@ case 'approve':
     $level = westy_autonomy_level($pdo, $session); // Fresh at every probe execution.
     try {
         $d = mp_job_dispatch_rt($pdo, $agentId, $uid, 'powershell', (string)$probe['script'], ['timeout_secs' => 60, 'execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'session_id'=>$sid,'probe_id'=>(int)$probe['id']]]);
-        if ($together) $pdo->commit();
+        if ($together) {
+            westy_diag_probe_attach_job($pdo, $probeId, (int)$d['job_id']);
+            $pdo->commit();
+        }
     } catch (Throwable $e) {
         if ($together && $pdo->inTransaction()) $pdo->rollBack();
+        if ($together && $e instanceof RepairExecutionStaffBusy) json_err($busy, 409);
         westy_diag_session_close($pdo, $tid, $sid, 'error', null);
         audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' error: approved probe dispatch failed/refused (' . get_class($e) . ')');
         diag_snapshot($pdo, $tid, $uid, $sid, 'The device refused the approved probe (offline or changed hands). The session was closed.');
     }
-    westy_diag_probe_attach_job($pdo, $probeId, (int)$d['job_id']);
+    if (!$together) westy_diag_probe_attach_job($pdo, $probeId, (int)$d['job_id']);
     audit($uid, $agentId, 'assistant_diag_exec', 'session=' . $sid . ' probe=' . (int)$probe['seq']
         . ' job=' . (int)$d['job_id'] . ' class=' . (string)$probe['class'] . ' level=' . $level
         . ' approved=1 via=' . (string)$d['path'] . ' sha256=' . substr($stored, 0, 12));
