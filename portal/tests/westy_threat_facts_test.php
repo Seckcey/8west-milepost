@@ -261,7 +261,7 @@ $last = "n$n";
 for ($k = 0; $k < 78; $k++) $found[] = ['name' => 'Sample.Script', 'by' => 'Scanner', 'at' => null, 'nodes' => [$k < 60 ? $last : 'n' . (62 + 4 * ($k % 6))]];
 $real33 = $details(['nodes' => $nodes, 'links' => $links, 'detections' => $found]);
 wtf_check(count($nodes) === 86 && count($found) === 79 && $last === 'n86', 'the shape');
-$seen = westy_threat_activity_text([$job(650, ['payload' => $check, 'picked_at' => '2026-12-21 09:18:56'])], $real33, [], [], true, $rows);
+$seen = westy_threat_activity_text([$job(650, ['payload' => $check, 'picked_at' => '2026-12-21 09:18:56', 'finished_at' => '2026-12-21 09:19:09'])], $real33, [], [], true, $rows);
 $copy = wtf_copy($real33, $seen['ours'], $seen['likely']);
 $steps = $copy['threat_steps'] . "\n" . $copy['threat_steps_more'];
 wtf_check($order($copy)[0] === $last && $order($copy)[1] === 'n2', 'the entry with the most detections, then the alarm: ' . implode(' ', $order($copy)));
@@ -336,6 +336,60 @@ foreach (['another folder' => ['path' => 'c:\users\x\codex.exe'], 'another paren
     $odd = $tree; $odd[40][1] = $with + $odd[40][1];
     wtf_check(array_values(array_diff(array_keys($got['likely']), array_keys($live($odd)['likely']))) === ['n41'] && count($live($odd)['likely']) === 6, "a codex.exe with $what explains nothing");
 }
+// Jobs and checks together, as westy_threat_activity() gives them. Scripts that run again and again, and a check that a person ran before.
+$stuck = 'Get-Printer | Get-PrintJob | Where-Object JobStatus -eq Error';
+$drive = 'Get-Volume -DriveLetter C # ' . str_repeat('sample ', 200);
+$runs = [];
+foreach ([675 => ['25 22:17:53', '25 22:17:56', $stuck], 678 => ['25 22:18:56', '25 22:19:09', $check], 693 => ['25 22:34:15', '25 22:34:17', $stuck], 651 => ['25 22:00:43', '25 22:00:46', $drive], 803 => ['25 22:43:34', '25 22:43:49', $check],
+    733 => ['25 23:00:31', '25 23:00:35', $drive], 742 => ['25 23:17:45', '25 23:17:48', $stuck], 790 => ['25 23:51:04', '25 23:51:07', $stuck], 791 => ['26 00:00:11', '26 00:00:16', $drive], 792 => ['26 00:17:23', '26 00:17:26', $stuck]] as $id => [$from, $to, $text])
+    $runs[$id] = $job($id, ['picked_at' => "2026-12-$from", 'finished_at' => "2026-12-$to", 'payload' => $text] + (in_array($id, [678, 803], true) ? [] : ['schedule_name' => 'Sample schedule', 'script_name' => 'Sample script']));
+$with = $tree;
+$with[2][1]['command'] = substr($agent . $encode($check), 0, 511);
+foreach ([5, 42, 43, 44] as $id) $with[$id][1]['command'] = $agent . $encode($stuck);
+foreach ([45, 46] as $id) $with[$id][1]['command'] = substr($agent . $encode($drive), 0, 1997) . '…';
+foreach ([41, 54, 60, 65, 70, 75, 80] as $id) $with[$id][1]['command'] = $wrapper;
+$both33 = static fn(array $runs, array $tree, bool $all = true): array => westy_threat_activity_text(array_values($runs), $details(['nodes' => array_map(static fn(int $id): array => bd_test_incident_node($id, $tree[$id][1]), array_keys($tree)),
+    'links' => array_values(array_map(static fn(int $id): array => $link($tree[$id][0], $id), array_keys(array_filter($tree, static fn(array $of): bool => $of[0] !== null))))]), [], [], $all, $checked);
+$got = $both33($runs, $with);
+$named = array_map(static fn(string $words): int => preg_match('/job (\d+)/', $words, $m) === 1 ? (int)$m[1] : 0, $got['ours']);
+ksort($named, SORT_NATURAL);
+wtf_check($named === ['n2' => 678, 'n5' => 675, 'n42' => 790, 'n43' => 792, 'n44' => 742, 'n45' => 733, 'n46' => 791], 'each entry has the run of its own time: ' . json_encode($named));
+$known = array_keys($got['likely']); sort($known);
+wtf_check($known === ['n41', 'n54', 'n60', 'n65', 'n70', 'n75', 'n80'] && str_starts_with($got['likely']['n60'], 'LIKELY OWN CHECK: job 803, Westy\'s check "connections"') && $got['matched_job_id'] === null, 'and a check that ran before still has its own entry: ' . implode(' ', $known));
+foreach (['/^Job 678: .* SAME BEGINNING AS n2$/m', '/^Job 803: .* LIKELY OWN CHECK: n60$/m', '/^Job 675: .* SAME COMMAND AS n5$/m', '/^Job 790: .* SAME COMMAND AS n42$/m', '/^Job 733: .* SAME BEGINNING AS n45$/m', '/^Job 791: .* SAME BEGINNING AS n46$/m'] as $words) wtf_check(preg_match($words, $got['text']) === 1, "$words: {$got['text']}");
+wtf_check(str_contains($got['text'], "n5, n44, n42, n43 ran exactly the script of Milepost's jobs 675 (n5), 742 (n44), 790 (n42), 792 (n43), each while that job ran.") && str_contains($got['text'], "n45, n46 begins like the script of Milepost's jobs 733 (n45), 791 (n46), each while that job ran. The threat doesn't have the whole script, so it is likely but not certain")
+    && !str_contains($got['text'], 'question for a person') && preg_match('/^Job (?:693|651): .* AS n/m', $got['text']) === 0, 'runs of one script are said together, and a run at another time has no entry: ' . $got['text']);
+$less = $both33(array_diff_key($runs, [790 => 1, 733 => 1]), $with);
+wtf_check(str_contains($less['text'], "The encoded part of n42 is the script of Milepost's job 675, which ran at 2026-12-25 22:17:53, but Milepost has no run of it at that time. So no job explains this entry, and why it ran then is a question for a person.")
+    && str_contains($less['text'], "The encoded part of n45 begins like the script of Milepost's job 651, which ran at 2026-12-25 22:00:43, but Milepost has no run of it at that time.") && str_contains($less['ours']['n42'], 'no job explains it') && str_contains($less['ours']['n45'], 'no job explains it')
+    && preg_match('/^Job .* AS (?:.*, )?n4[25]\b/m', $less['text']) === 0, 'the same script without a run at that time is said to be open: ' . $less['text']);
+wtf_check(!str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'], 'Milepost has no run of it') && str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'], 'no run of it at that time was found among the jobs that were compared, and there was too much to compare all of it. So it is not known whether a job explains this entry.')
+    && !str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'] . implode($both33(array_diff_key($runs, [790 => 1]), $with, false)['ours']), 'no job explains'), 'that there is none is only said when all were compared');
+wtf_check(str_contains($both33($runs, $with, false)['text'], 'encoded commands could be compared, so a script of Milepost can be missing here.') && !str_contains($got['text'], 'can be missing here'), 'that not everything was compared is said even when every known script has its run');
+// An entry without a time fits every run of its script, and takes no check from the entry that has that time.
+$open33 = $with;
+$open33[2][1]['at'] = null;
+$open = $both33($runs, $open33);
+wtf_check(str_starts_with($open['likely']['n60'] ?? '', 'LIKELY OWN CHECK: job 803') && count($open['likely']) === 7 && str_contains($open['text'], "n2 begins like the script of Milepost's jobs 678 (n2), 803 (n2).") && preg_match_all('/^Job 803: /m', $open['text']) === 1 && preg_match('/^Job 803: .* LIKELY OWN CHECK: n60$/m', $open['text']) === 1, 'an entry without a time: ' . $open['text']);
+// When a run fits.
+$when = static fn(?string $at, array $over = [], array $more = []): array => westy_threat_activity_text([$job(12, $over + ['payload' => $script, 'picked_at' => '2026-12-21 10:00:00', 'finished_at' => '2026-12-21 10:00:20']), ...$more], $details(['nodes' => [bd_test_incident_node(1, ['name' => 'powershell.exe', 'path' => $real, 'trigger' => true, 'at' => $at, 'command' => $agent . $encode($script)])]]));
+foreach (['at once' => ['10:00:00'], 'at its end' => ['10:00:20'], 'a clock behind' => ['09:59:55'], 'a clock ahead' => ['10:00:25'], 'still running' => ['11:30:00', ['finished_at' => null, 'status' => 'running']]] as $what => $of)
+    wtf_check($when($t($of[0]), $of[1] ?? [])['matched_job_id'] === 12, "that run: $what");
+foreach (['never answered' => [$t('10:40:00'), ['finished_at' => null, 'status' => 'expired']], 'no time in the threat' => [null]] as $what => $of) {
+    $maybe = $when(...$of);
+    wtf_check($maybe['matched_job_id'] === null && str_contains($maybe['text'], 'SAME COMMAND AS n1') && !str_contains($maybe['text'], 'question for a person'), "the same script, but not proven to be that run: $what: " . $maybe['text']);
+}
+foreach (['before it' => ['09:59:54'], 'after it' => ['10:00:26'], 'long after a job that never answered' => ['11:30:00', ['finished_at' => null, 'status' => 'expired']], 'before a running one' => ['09:00:00', ['finished_at' => null, 'status' => 'running']]] as $what => $of) {
+    $none = $when($t($of[0]), $of[1] ?? []);
+    wtf_check($none['matched_job_id'] === null && str_contains($none['text'], 'question for a person') && !str_contains($none['text'], 'SAME COMMAND'), "not that run: $what: " . $none['text']);
+}
+$later = $job(13, ['payload' => $script, 'picked_at' => '2026-12-21 12:00:00', 'finished_at' => '2026-12-21 12:00:09']);
+wtf_check($when($t('12:00:01'), [], [$later])['matched_job_id'] === 13, 'of two runs the one of that time');
+$twice = static fn(array $jobs): ?int => westy_threat_activity_text($jobs, $details(['nodes' => array_map(static fn(int $n, string $at): array => bd_test_incident_node($n, ['name' => 'powershell.exe', 'path' => $real, 'trigger' => true, 'at' => $t($at), 'command' => $agent . $encode($script)]), [1, 2], ['10:00:01', '12:00:01'])]))['matched_job_id'];
+$first = $job(12, ['payload' => $script, 'picked_at' => '2026-12-21 10:00:00', 'finished_at' => '2026-12-21 10:00:20']);
+wtf_check($twice([$first, $later]) === 12 && $twice([$first]) === null && $twice([$later]) === null, 'a script that raised two alarms explains the threat only when both were runs of it');
+$beside = westy_threat_activity_text([$first, $later], $details(['nodes' => array_map(static fn(int $n, string $at): array => bd_test_incident_node($n, ['name' => 'powershell.exe', 'path' => $real, 'trigger' => $n === 2, 'at' => $t($at), 'command' => $agent . $encode($script)]), [1, 2], ['10:00:01', '12:00:01'])]));
+wtf_check($beside['matched_job_id'] === 13 && str_contains($beside['ours']['n1'], 'job 12'), 'the job of the threat is the run that raised the alarm, not one that stands beside it');
 $wide33 = $real33; $wide33['incident'] = bd_test_incident(7, ['kind' => 'extended', 'computer' => null, 'computer_count' => 2]);
 wtf_check(westy_threat_activity_text([], $wide33, [], [], true, $rows)['likely'] === [], 'with several computers nobody knows on which one the entry was');
 $crowd = westy_threat_activity_text(array_map(static fn(int $n): array => $job($n), range(100, 139)), $real33, array_map(static fn(int $n): string => "Update: computer $n " . str_repeat('x', 230), range(1, 10)), [], true, $rows, ['Relay: here.']);
@@ -361,7 +415,7 @@ foreach ([[['run_name' => 'Sample run'], 'script "Sample run", started by a pers
     wtf_check(str_contains($words($over), $expected) && !str_contains($words($over), "\n"), $expected);
 }
 $out = $ran('', array_map(static fn(int $n): array => $job($n, ['run_name' => str_repeat('名', 160)]), range(1, 40)));
-wtf_check(strlen($out['text']) <= 3800 && str_contains($out['text'], 'There may be more than these 40 jobs') && preg_match('/\n\d+ more jobs are not shown here\.$/', $out['text']) === 1, 'at most 3800 bytes, and it says so');
+wtf_check(strlen($out['text']) <= 3800 && str_contains($out['text'], 'There may be more jobs. These are the 40 nearest to the alarm, and those that ran when ') && preg_match('/\n\d+ more jobs are not shown here\.$/', $out['text']) === 1, 'at most 3800 bytes, and it says so');
 wtf_check(substr_count($ran('', [$job(12), $job(12, ['probe_id' => 2])])['text'], 'Job 12:') === 1, 'one line for each job');
 /* ── Which files a check may look at ── */
 $places = ['C:\Users\quentin\Downloads\setup.exe', 'c:\users\ALEX\Downloads\setup.exe', 'C:\Users\Public\a.exe', 'D:\Data\a.exe', '\Device\HarddiskVolume3\Users\sam\a.exe', '\\\\server\share\a.exe', 'C:\Temp\a.exe -x', 'C:\Temp\password=x\a.exe', 'C:\Temp\password x.exe', 'a.exe', '', "C:\\Temp\\caf\u{E9}.exe",

@@ -121,6 +121,14 @@ function script_run_job_command(PDO $pdo, int $id, int $maxChars): ?array
         FROM script_runs WHERE tenant_id = ? AND id = ?', [$maxChars + 1, tenant_require(), $id])->fetch(PDO::FETCH_ASSOC) ?: null;
 }
 
+/** The names of the scripts of these runs, by run. Null stands for no run. @return array<int,string> */
+function script_run_names(PDO $pdo, array $runs): array
+{
+    $runs = array_values(array_unique(array_filter($runs, static fn(mixed $id): bool => $id !== null)));
+    return $runs === [] ? [] : tenant_query($pdo, 'SELECT id, script_name FROM script_runs WHERE tenant_id = ? AND id IN (' . implode(',', array_fill(0, count($runs), '?')) . ')',
+        [tenant_require(), ...$runs])->fetchAll(PDO::FETCH_KEY_PAIR);
+}
+
 function script_run_output(PDO $pdo, int $id, int $agentId): array
 {
     if (!script_runs_storage_available($pdo)) throw new ScriptRunUnavailable('Output is currently unavailable.');

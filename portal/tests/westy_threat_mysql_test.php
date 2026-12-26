@@ -435,7 +435,7 @@ check($found['matched_job_id'] === $other4 && str_contains($found['text'], 'too 
 // More jobs that only begin alike, all nearer to the alarm, don't hide the one that ran it whole.
 $deciding = "Get-Date # 1234567890123456789";   // 30 characters, so the command has no "=" at its end
 for ($i = 0; $i < WESTY_THREAT_JOBS + 5; $i++) $ran(4, "$deciding more", $at);
-$exact = $ran(4, $deciding, '2026-12-21 09:05:00');
+$exact = $ran(4, $deciding, '2026-12-21 09:00:03');
 $found = westy_threat_activity($p, 3, $threat('extended', $encoded($deciding)));
 check(!str_ends_with($encoded($deciding), '=') && $found['matched_job_id'] === $exact && !str_contains($found['text'], 'SAME BEGINNING') && str_contains($found['text'], 'too much to compare all of it'), 'the whole script is found behind many beginnings: ' . $found['text']);
 // A computer that has another owner now takes its jobs along, as everywhere else in Milepost.
@@ -484,6 +484,29 @@ check(!str_contains(westy_threat_activity($p, 3, $module('2026-12-21T09:02:00Z')
 // What is saved for the AI has it too.
 $answer = westy_threat_read($p, ['id' => 1, 'customer' => '11111111-1111-4111-8111-111111111111', 'incident_ref' => bd_test_incident_ref(13), 'client_id' => 1, 'agent_id' => 3], '8west', $raw, static fn(): array => ['ok' => true, 'data' => $module('2026-12-21T09:00:10Z')]);
 check(str_contains(json_decode($answer['data']['threat'], true)['threat_steps'], "LIKELY OWN CHECK: job $startup, Westy's check \"startup\", blocked by the antivirus."), 'and the entry itself says it');
+// Jobs and checks together: many other jobs around the alarm, a script that runs again days later, and a check that a person ran before.
+$connections = westy_threat_check_script('connections');
+$agentShell = static fn(int $n, string $at, string $script, array $over = []): array => bd_test_incident_node($n, $over + ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'eightwestagent.exe', 'at' => $at, 'command' => $encoded($script)]);
+$days = ['links' => [['from' => 'n5', 'to' => 'n6', 'at' => null]]] + $wide([$agentShell(1, '2026-12-21T09:30:00Z', $ownScript, ['trigger' => true]), $agentShell(2, '2026-12-23T12:00:02Z', $ownScript), $agentShell(3, '2026-12-23T15:00:00Z', $ownScript),
+    $agentShell(4, '2026-12-21T09:31:01Z', $connections, ['command' => substr($encoded($connections), 0, 511)]), bd_test_incident_node(5, ['name' => 'codex.exe', 'parent' => 'eightwestagent.exe', 'at' => '2026-12-23T13:00:03Z']),
+    bd_test_incident_node(6, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'codex.exe', 'at' => '2026-12-23T13:00:04Z'])], 'endpoint');
+for ($i = 0; $i < WESTY_THREAT_JOBS + 5; $i++) $ran(3, "Get-Item $i", '2026-12-21 09:30:00');
+[$atAlarm, $again, $byPerson] = [$ran(3, $ownScript, '2026-12-21 09:30:01'), $ran(3, $ownScript, '2026-12-23 12:00:00'), $ran(3, $connections, '2026-12-21 09:31:00')];
+$notHere = [$ran(4, $ownScript, '2026-12-23 15:00:00'), $ran($away['client'], $ownScript, '2026-12-23 15:00:00'), $ran($away['tenant'], $ownScript, '2026-12-23 15:00:00')];
+$own = $checked(3, 'connections', '2026-12-23 13:00:00', '2026-12-23 13:00:09', '{}');
+$found = westy_threat_activity($p, 3, $days);
+check(str_contains($found['ours']['n1'], "is the script of Milepost's job $atAlarm") && str_contains($found['ours']['n2'], "is the script of Milepost's job $again") && preg_match("/^Job $again: 2026-12-23 12:00:00 .* SAME COMMAND AS n2$/m", $found['text']) === 1, 'the run of its own time is found days later, behind many others: ' . $found['text']);
+check(str_contains($found['text'], 'The encoded part of n3 is the script of') && str_contains($found['text'], 'but Milepost has no run of it at that time. So no job explains this entry') && str_contains($found['ours']['n3'], 'no job explains it'), 'and without one it says so');
+foreach ($notHere as $not) check(preg_match("/\b$not\b/", $found['text'] . json_encode($found['ours'])) === 0, 'a run on another computer, of another client or tenant explains nothing here');
+check(str_contains($found['ours']['n4'], "begins like the script of Milepost's job $byPerson") && array_keys($found['likely']) === ['n6'] && str_contains($found['likely']['n6'], "job $own, Westy's check \"connections\"") && $found['matched_job_id'] === $atAlarm, 'a check that a person ran before does not take the entry of Westy\'s own run');
+// A job of another computer that never answered: it may have started its script long after it was picked up, and that is no proof.
+$silent = $ran(4, "$ownScript # silent", '2026-12-19 08:10:00');
+$p->exec("UPDATE jobs SET status='expired', finished_at=NULL WHERE id=$silent");
+$found = westy_threat_activity($p, 3, $wide([$agentShell(1, '2026-12-19T09:00:00Z', "$ownScript # silent", ['trigger' => true])]));
+check(preg_match("/^Job $silent on computer 4: .* never answered\. SAME COMMAND AS n1$/m", $found['text']) === 1 && $found['matched_job_id'] === null && !str_contains($found['text'], 'has no run of it'), 'such a job is told, and confirms nothing: ' . $found['text']);
+$p->exec("INSERT INTO script_runs(id,tenant_id,script_name) VALUES(71,1,'Mine'),(72,2,'Of another tenant')");
+check(script_run_names($p, [71, null, '71', 72, 73]) === [71 => 'Mine'] && script_run_names($p, [null]) === [], 'the names of runs are read together, and only of this tenant');
+$p->exec('DELETE FROM script_runs');
 $reset();
 $p->exec('DELETE FROM westy_threat_diagnoses');
 $p->exec('DELETE FROM westy_diag_sessions');
