@@ -113,11 +113,11 @@ foreach (["$script ", str_replace("\r\n", "\n", $script), substr($script, 1), $s
 $out = $ran($agent . substr($encode($script), 0, 90) . '…', [$job(12, ['payload' => $script])]);
 wtf_check($out['matched_job_id'] === null && str_contains($out['text'], 'SAME BEGINNING AS n3') && str_contains($out['text'], 'likely but not certain') && !str_contains($out['text'], 'SAME COMMAND'), 'a cut command: said with less certainty');
 wtf_check($ran($agent . substr($encode($script), 0, 39) . '…', [$job(12, ['payload' => $script])])['matched_job_id'] === null, 'too short to say');
-// Bitdefender also cuts without a mark: threat 33 had 511 characters of a longer command, sent by a browser and so with CRLF.
+// Bitdefender also cuts without a mark: one threat had 511 characters of a longer command, sent by a browser and so with CRLF.
 $check = str_replace("\n", "\r\n", westy_threat_check_script('connections'));
 $silent = substr($agent . $encode($check), 0, 511);
 $threat = $details(['nodes' => [bd_test_incident_node(3, ['command' => $silent, 'trigger' => true])]]);
-$out = westy_threat_activity_text([$job(12, ['payload' => $script]), $job(14, ['payload' => $check]), $job(15, ['payload' => str_replace("\n", "\r\n", westy_threat_check_script('services'))])], $threat);
+$out = westy_threat_activity_text([$job(12, ['payload' => $script]), $job(14, ['payload' => $check]), $job(15, ['payload' => str_replace("\n", "\r\n", westy_threat_check_script('accounts'))])], $threat);
 wtf_check(strlen($silent) === 511 && $out['matched_job_id'] === null && str_contains($out['text'], "n3 begins like the script of Milepost's job 14") && preg_match('/^Job 14: .* SAME BEGINNING AS n3$/m', $out['text']) === 1 && substr_count($out['text'], 'SAME ') === 1
     && str_contains($out['text'], 'likely but not certain') && str_contains($out['text'], 'Westy\'s check "connections"') && !str_contains($out['text'], 'No command in the threat was recognised'), 'cut without a mark: likely, and only the job it fits: ' . $out['text']);
 wtf_check(str_contains(implode("\n", wtf_copy($threat, $out['ours'])), "the encoded part begins like the script of Milepost's job 14") && str_contains(implode("\n", wtf_copy($threat)), 'its end is missing')

@@ -282,19 +282,16 @@ foreach (['[{"check":"file","entry":"n2"}]', '[{"check":"file","entry":"n3"}]', 
     check($turn($no) === ['ok' => false, 'error' => 'invalid threat check', 'turn' => null], 'refused before anything is written: ' . substr($no, 0, 60));
 }
 
-/* ---- A check that is off or that the antivirus stopped. --------------------------------------------------------------- */
+/* ---- A check that is on no list or that the antivirus stopped. --------------------------------------------------------------- */
 $reset();
 $id = $ask(12);
-$propose('[{"check":"services"}]', 'ordinary');
+$propose('Get-Service', 'ordinary');
 $tick();
 $sid = (int)$row($id)['session_id'];
 $probes = westy_diag_probes_for($p, $sid);
-check(count($probes) === 1 && $probes[0]['decision'] === 'denied' && $probes[0]['job_id'] === null && str_contains($probes[0]['result_excerpt'], 'only use the checks from the list'), 'a check that is off never gets to the computer');
+check(count($probes) === 1 && $probes[0]['decision'] === 'denied' && $probes[0]['job_id'] === null && str_contains($probes[0]['result_excerpt'], 'only use the checks from the list'), 'what is on no list never gets to the computer');
 $session = westy_diag_session_get($p, 1, $sid);
-check(westy_autonomy_effective($p, $session, 'C0', null, westy_threat_check_script('services'))['level'] === 'off' && westy_autonomy_effective($p, $session, 'C0', null, $checkBytes)['level'] !== 'off', 'and nobody can allow it');
-$GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => 4] + $raw;
-check(westy_autonomy_effective($p, $session, 'C0', null, westy_threat_check_script('services'))['level'] === 'off', 'nor does the setting for another computer');
-$GLOBALS['CONFIG']['security_gateway'] = $raw;
+check(westy_autonomy_effective($p, $session, 'C0', null, 'Get-Service')['level'] === 'off' && westy_autonomy_effective($p, $session, 'C0', null, $checkBytes)['level'] !== 'off', 'and nobody can allow it');
 $propose($check, 'ordinary');
 $tick();
 $claim = $poll();
@@ -316,30 +313,61 @@ $say(['done' => true, 'report' => "Verdict: unclear\nIn short: Synthetic.\nNext 
 $tick();
 check(count($mails) === 1 && str_contains($mails[0][2], 'Checks: 1 done, 1 blocked by the antivirus, 1 maybe blocked') && str_contains($mails[0][2], "blocked one of Westy's checks and may have blocked 1 more. What they"), 'and the email says it too');
 
-/* ---- One computer of our own may try the checks that are off. ----------------------------------------------------------- */
+/* ---- Other work on the computer: the check waits, and goes out once. ----------------------------------------------------- */
+$routine = static function (string $status) use ($p): int {
+    $p->exec("INSERT INTO jobs(agent_id,job_type,payload,status,picked_at,created_at) VALUES(3,'powershell','Get-Printer','$status'," . ($status === 'queued' ? 'NULL' : 'UTC_TIMESTAMP()') . ',UTC_TIMESTAMP())');
+    return (int)$p->lastInsertId();
+};
+$jobDone = static fn(int $job): mixed => $p->exec("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP() WHERE id=$job");
+foreach (['before' => 'queued', 'during' => 'queued', 'running' => 'running'] as $when => $status) {
+    $reset();
+    $id = $ask(12);
+    $job = 0;
+    $arrives = static function () use (&$job, $routine, $status): void { $job = $routine($status); };
+    if ($when === 'during') $propose($check, 'ordinary', $arrives);
+    else { $duringRead = $arrives; $propose($check, 'ordinary'); }
+    $GLOBALS['queue_provider_requests'] = [];
+    $tick();
+    $now = $row($id);
+    $sid = (int)$now['session_id'];
+    $asked = $when === 'during' ? 2 : 1;
+    check($job > 0 && $now['state'] === 'working' && westy_diag_session_get($p, 1, $sid)['status'] === 'active' && westy_diag_probe_count($p, $sid) === 0 && (int)$one('SELECT COUNT(*) FROM jobs') === 1
+        && (int)$one('SELECT COUNT(*) FROM repair_executions WHERE job_id<>?', [$job]) === 0, "$when: other work on the computer ends nothing, sends nothing and uses up no check " . json_encode($now['reason']));
+    check(count($GLOBALS['queue_provider_requests']) === $asked, "$when: no reviewer is asked while it is known to be busy");
+    $tick(60);
+    check($row($id)['state'] === 'working' && westy_diag_probe_count($p, $sid) === 0 && count($GLOBALS['queue_provider_requests']) === $asked, "$when: it goes on waiting, and that costs no AI call");
+    $jobDone($job);
+    $GLOBALS['queue_provider_hook'] = null;
+    $GLOBALS['queue_provider_reply'] = $ordinaryReview();
+    $tick(120);
+    $probes = westy_diag_probes_for($p, $sid);
+    check(count($probes) === 1 && $probes[0]['decision'] === 'auto' && $probes[0]['script'] === $checkBytes && (int)$probes[0]['job_id'] > $job && (int)$one('SELECT COUNT(*) FROM jobs') === 2
+        && count($GLOBALS['queue_provider_requests']) === $asked + 1, "$when: then the same check goes out, reviewed, without asking for another one");
+    $tick(180);
+    check(count(westy_diag_probes_for($p, $sid)) === 1 && (int)$one('SELECT COUNT(*) FROM jobs') === 2, "$when: and only once");
+    $claim = $poll();
+    check($claim !== null, "$when: the computer gets it");
+    $finish(3, $claim, stdout: json_encode(['check' => 'connections', 'open' => []]));
+    $say(['done' => true, 'report' => "Verdict: harmless\nIn short: Nothing.\nNext step: Close it."]);
+    $tick(240);
+    check($row($id)['state'] === 'done' && (int)$one("SELECT COUNT(*) FROM audit_log WHERE detail LIKE '%dispatch failed%'") === 0, "$when: and the investigation ends with its report");
+}
 $reset();
-$GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => 3] + $raw;
 $id = $ask(12);
-$GLOBALS['queue_provider_requests'] = [];
-$propose('[{"check":"services"}]', 'ordinary');
+$duringRead = static fn(): int => $routine('queued');
+$propose($check, 'ordinary');
 $tick();
+$tick(WESTY_THREAT_LIMIT_S);
+check($row($id)['state'] === 'failed' && $row($id)['reason'] === 'timeout' && (int)$one('SELECT COUNT(*) FROM jobs') === 1, 'but not longer than an investigation may take');
+// Every other refusal ends it as before, and the audit names its kind, never its text.
+$reset();
+$id = $ask(12);
+$propose($check, 'ordinary', static function () use ($p): void { $p->exec('UPDATE agents SET isolated=1 WHERE id=3'); });
+$tick();
+$p->exec('UPDATE agents SET isolated=0 WHERE id=3');
 $sid = (int)$row($id)['session_id'];
-$sent = $GLOBALS['queue_provider_requests'][0];
-check(str_contains($sent['system'] . $sent['user'], 'Ask for these first, in this order'), 'Westy is asked to run them first');
-$claim = $poll();
-check($claim !== null && westy_diag_probes_for($p, $sid)[0]['script'] === westy_threat_check_script('services'), 'one that is off elsewhere gets to this computer');
-$session = westy_diag_session_get($p, 1, $sid);
-$tasks = westy_threat_check_script('tasks');
-check(westy_autonomy_effective($p, $session, 'C0', null, $tasks)['level'] !== 'off' && westy_autonomy_effective($p, $session, 'C0', null, 'Get-Date')['level'] === 'off', 'the others too, and still nothing else');
-$GLOBALS['CONFIG']['security_gateway'] = $raw;
-check(westy_autonomy_effective($p, $session, 'C0', null, $tasks)['level'] === 'off', 'without the setting it is off at once');
-$GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => 3] + $raw;
-$finish(3, $claim, 1, null, "\nAt line:1 char:1\r\n+ if(\$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'){'{ ...\r\n+ " . str_repeat('~', 69) . "\r\nThis script contains malicious content and has been blocked by your antivirus software.\r\n\n");
-$propose('[{"check":"tasks"}]', 'ordinary');
-$tick();
-$probes = westy_diag_probes_for($p, $sid);
-check(count($probes) === 2 && str_ends_with($probes[0]['result_excerpt'], WESTY_THREAT_BLOCKED) && $probes[1]['decision'] === 'denied' && $probes[1]['job_id'] === null, 'after a blocked one none like it goes out');
-$GLOBALS['CONFIG']['security_gateway'] = $raw;
+$line = (string)$one("SELECT detail FROM audit_log WHERE detail LIKE '%dispatch failed%'");
+check(westy_diag_session_get($p, 1, $sid)['status'] === 'error' && preg_match('/^session=' . $sid . ' error: probe dispatch failed\/refused \([A-Za-z]+\)$/', $line) === 1 && $line !== '' && !str_contains($line, 'Busy') && (int)$one('SELECT COUNT(*) FROM jobs') === 0, "another refusal ends it, and the audit says its kind: $line");
 
 /* ---- Milepost's own work: on the chosen computer, and for a wide threat on all of this client and of no other. ---------- */
 $reset();

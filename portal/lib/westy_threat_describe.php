@@ -4,8 +4,9 @@ declare(strict_types=1);
  * How a command, a task, a startup entry, a service or a registry value is told to an AI: only with the words of the lists in this
  * file. What is on no list becomes "something else" and is counted, never quoted, so no password in it has to be found first.
  *
- * The lists and patterns work in PHP, for what Bitdefender sent, and in Windows PowerShell, so that a check says the same without
- * the text leaving the computer, all but WESTY_THREAT_MENTIONS. They run on small letters (westy_threat_low, Low), without \w and \s, which the two read differently.
+ * The places, programs and kinds of files also work in Windows PowerShell, so that a check says the same without the text leaving
+ * the computer. The rest stays on the server: in a script on a computer an antivirus takes it for an attack. All of it runs on small
+ * letters (westy_threat_low, Low), without \w and \s, which the two read differently.
  */
 require_once __DIR__ . '/endpoint_shell_policy.php';
 
@@ -44,7 +45,7 @@ const WESTY_THREAT_PS_OPTIONS = <<<'LIST'
 -File => f|file
 LIST;
 
-/** What a command or a script of the threat speaks of. Only the server uses this list: in a script on a computer an antivirus takes it for an attack. */
+/** What a command or a script of the threat speaks of. */
 const WESTY_THREAT_MENTIONS = <<<'LIST'
 an encoded script => [-/]e(?:c|n[codeman]*)?[ :"']+[a-z0-9+/]{16}
 decoding => base64|\bdecode
@@ -113,7 +114,7 @@ function westy_threat_known(string $program): string
     return in_array($name, explode(' ', WESTY_THREAT_PROGRAMS), true) ? "$name.exe" : 'something else';
 }
 
-/** A command in our own words. $script: the text of a script, which begins with no program. The same as Say on the computer. */
+/** A command in our own words. $script: the text of a script, which begins with no program. */
 function westy_threat_describe(string $text, bool $script = false): string
 {
     $text = $rest = westy_threat_low($text);
@@ -147,17 +148,12 @@ function westy_threat_describe(string $text, bool $script = false): string
     return $out === [] ? 'nothing that is on a list' : implode('; ', $out);
 }
 
-/** The same for Windows PowerShell, without what a text mentions. $say: false for only the names and places of files. */
-function westy_threat_describe_ps(bool $say): string
+/** Place, Known and Kind for Windows PowerShell: where a file is, which program and what kind of file, with the same words. */
+function westy_threat_place_ps(): string
 {
-    $list = static fn(string $lines): string => implode(',', array_map(static fn(string $says, string $pattern): string => endpoint_shell_literal($says) . ',' . endpoint_shell_literal($pattern),
-        array_keys(westy_threat_list($lines)), westy_threat_list($lines)));
-    // The names stand in the script once.
-    $text = static fn(string $pattern): string => str_replace(['@PROGRAMS@', '@FILES@'], ["'+(\$known -join '|')+'", "'+\$files+'"], '(' . endpoint_shell_literal($pattern) . ')');
-    $script = WESTY_THREAT_PS_PLACE . ($say ? "\n" . WESTY_THREAT_PS_SAY : '');
-    return str_replace(['@PLACES@', '@KNOWN@', '@KINDS@', '@OPTIONS@', '@PSOPTIONS@', '@COMMAND@', '@OPTION@', '@NAMED@', '@FILE@'],
-        [$list(WESTY_THREAT_PLACES), WESTY_THREAT_PROGRAMS, WESTY_THREAT_FILES, WESTY_THREAT_OPTIONS, $list(WESTY_THREAT_PS_OPTIONS),
-            endpoint_shell_literal(WESTY_THREAT_COMMAND), endpoint_shell_literal(WESTY_THREAT_OPTION), $text(WESTY_THREAT_NAMED), $text(WESTY_THREAT_FILE)], $script);
+    $places = [];
+    foreach (westy_threat_list(WESTY_THREAT_PLACES) as $says => $pattern) $places[] = endpoint_shell_literal($says) . ',' . endpoint_shell_literal($pattern);
+    return str_replace(['@PLACES@', '@KNOWN@', '@KINDS@'], [implode(',', $places), WESTY_THREAT_PROGRAMS, WESTY_THREAT_FILES], WESTY_THREAT_PS_PLACE);
 }
 
 const WESTY_THREAT_PS_PLACE = <<<'PS'
@@ -168,26 +164,6 @@ function First($list,$t,$whole){for($i=0;$i -lt $list.Count;$i+=2){if($t -cmatch
 function Place($p){$x=First $places ((Low $p).Trim(' "''(&@') -creplace '^\\\\\?\\(?!unc\\)|^\\\?\?\\');if($x){$x}else{'in another folder'}}
 function Known($p){$n=(Low $p) -creplace '^.*[\\/]' -creplace '(?:\.exe)?[,;"'']*$';if($known -ccontains $n){"$n.exe"}else{'something else'}}
 function Kind($p){if((Low $p) -cmatch "\.($files)$"){"a .$($matches[1]) file"}else{'a file of another kind'}}
-PS;
-
-const WESTY_THREAT_PS_SAY = <<<'PS'
-$options='@OPTIONS@'.Split(' ')
-$short=@PSOPTIONS@
-function Say($v,$script){
-$t=Low $v;$rest=$t;if(!$t){return 'nothing'}
-$o=@();$see=@();$more=0
-function Find($p){[regex]::Matches($rest,$p)}
-if(!$script){$g=[regex]::Match($t,@COMMAND@).Groups;$p=$g[1].Value+$g[2].Value+$g[3].Value;$rest=$g[4].Value;$o+="$(Known $p) $(Place $p)"}
-foreach($m in Find @OPTION@){$w=$m.Groups[1].Value;$x=$null
-if($t -cmatch 'powershell|pwsh'){$x=First $short $w 1}
-if(!$x -and $options -ccontains $w){$x="-$w"}
-if(!$x){$more++}elseif($see -cnotcontains $x){$see+=$x}}
-if($more){$see+="$more others"}
-if($see){$o+='options: '+($see -join ', ')}
-$x=@(Find @NAMED@|ForEach-Object{$_.Groups[1].Value+'.exe'}|Select-Object -Unique -First 8);if($x){$o+='also names: '+($x -join ', ')}
-$x=@(Find @FILE@|ForEach-Object{"a .$($_.Groups[2].Value) file $(Place $_.Groups[1].Value)"}|Select-Object -Unique -First 5);if($x){$o+='files: '+($x -join ', ')}
-$rest=$t;$x=@(Find '[a-z]{3,5}://').Count;if($x){$o+="web addresses: $x"}
-if($o){$o -join '; '}else{'nothing that is on a list'}}
 PS;
 
 /* ── The free text that still goes to an AI: names, and paths of files ── */

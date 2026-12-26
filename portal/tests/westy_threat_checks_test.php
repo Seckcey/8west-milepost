@@ -6,10 +6,12 @@ $checks = 0;
 function wtc_check(bool $ok, string $what): void { global $checks; if (!$ok) { fwrite(STDERR, "FAIL: $what\n"); exit(1); } $checks++; }
 function wtc_refuses(callable $do): bool { try { $do(); return false; } catch (InvalidArgumentException) { return true; } }
 
-$keys = ['file', 'startup', 'tasks', 'services', 'programs', 'connections', 'new_files', 'powershell_log', 'sign_ins', 'accounts', 'protection'];
+$keys = ['file', 'connections', 'new_files', 'sign_ins', 'accounts', 'protection'];
+$gone = ['startup', 'tasks', 'services', 'programs', 'powershell_log'];
 $good = ['entry' => 'n3', 'path' => 'C:\Users\(user)\AppData\Local\Temp\setup file (1).exe', 'user' => westy_threat_user('Sample')];
 $at = static fn(string $path): array => ['entry' => 'n3', 'path' => $path, 'user' => ''];
-wtc_check(array_keys(westy_threat_checks()) === $keys, 'the list of checks');
+wtc_check(array_keys(westy_threat_checks()) === $keys && array_keys(westy_threat_check_bodies()) === $keys && array_keys(westy_threat_forms()) === $keys, 'the list of checks');
+foreach ($gone as $key) wtc_check(wtc_refuses(static fn() => westy_threat_check_script($key)) && wtc_refuses(static fn() => westy_threat_check_compile('[{"check":"' . $key . '"}]', [])), "there is no check $key: the antivirus took one like it for an attack");
 $scripts = [];
 foreach ($keys as $key) $scripts[$key] = westy_threat_check_script($key, $key === 'file' ? $good : null);
 
@@ -29,6 +31,10 @@ foreach ($scripts + ['longest' => westy_threat_check_script('file', $at('C:\\' .
 }
 // Only the server says what a text mentions. In a script an antivirus took that list for an attack, so none of its patterns may come back.
 foreach ($scripts as $key => $script) foreach (westy_threat_list(WESTY_THREAT_MENTIONS) as $says => $pattern) wtc_check(!str_contains($script, 'mentions') && !str_contains($script, endpoint_shell_literal($pattern)), "$key: nothing of the list of what a text mentions: $says");
+// These bytes got past Bitdefender on a real computer. When one changes, it has to be tried on one again.
+$tried = ['file' => 'a2ab6b5523fc5c4f33c311802d5c444f801b6f7047709f5fcd6ec5e178610298', 'connections' => '8a3336f5e5f2a78b2531224faba8c03f57d4f3b6c17ba80fff7058b0e4db75b8', 'new_files' => '526ff7a89abd3cada2963c5046e92be6f87a32d857cdddbde1b753cd34e658e6',
+    'sign_ins' => '9f4cebc0362b52d79f8f72ae3c0617238e1a6827697854ff0e3a10da0abb041e', 'accounts' => '4ad0f9f7edbe37b14982a4fabe87501d6cf9e14bb9faff02670ed92763e7ebb3', 'protection' => '5288aec9fbbab7343cae3f28219654626c03f62cf4d662df3606f6d82eee1596'];
+foreach ($tried as $key => $hash) wtc_check(hash('sha256', westy_threat_check_script($key, $key === 'file' ? $at('C:\a.exe') : null)) === $hash, "$key: the script that was tried");
 // Nor is a word written another way to hide it: a class of one letter has no other use.
 foreach (['checks', 'describe', 'facts', 'report'] as $file) wtc_check(preg_match('/[a-z]\[[a-z]\][a-z]/', (string)file_get_contents(__DIR__ . "/../lib/westy_threat_$file.php")) !== 1, "$file: no word is disguised");
 // A checkout on Windows has other line ends in the source. The scripts must stay the same, or an approval made on one host fails on another.
@@ -50,7 +56,7 @@ foreach ($scripts as $key => $script) {
     }
 }
 $head = static fn(string $path, string $entry = 'n3', string $user = ''): string => "\$entry='$entry';\$path='$path';\$user='$user'";
-foreach (['', 'Get-Process', $head('C:\a.exe') . "\n", $head('C:\a.exe'), $scripts['startup'] . $scripts['tasks']] as $script) wtc_check(westy_threat_check_identity($script) === null, 'some other script');
+foreach (['', 'Get-Process', $head('C:\a.exe') . "\n", $head('C:\a.exe'), $scripts['accounts'] . $scripts['connections']] as $script) wtc_check(westy_threat_check_identity($script) === null, 'some other script');
 $file = substr($scripts['file'], strpos($scripts['file'], "\n"));
 wtc_check(westy_threat_check_identity($head('C:\a.exe') . $file) === 'threat:file' && str_starts_with($scripts['file'], $head($good['path'], 'n3', $good['user']) . "\n"), 'the head of the check "file"');
 foreach (['\\\\server\share\a.exe', 'C:\a.exe:stream', 'C:\..\a.exe', "C:\\a.exe';calc;'x", "C:\\a'b.exe", "C:\\a.exe'\n\$path='D:\\b.exe"] as $bad) wtc_check(westy_threat_check_identity($head($bad) . $file) === null, "a path that Milepost refuses, or one that leaves its quotes, is not recognised either: $bad");
@@ -72,7 +78,7 @@ foreach (['', 'C:', 'C:\\', 'a.exe', '\a.exe', 'C:a.exe', 'C:/a.exe', 'C:\a/b.ex
     'C:\\' . str_repeat('a', 258)] as $path) {
     wtc_check(wtc_refuses(static fn() => westy_threat_check_script('file', $at($path))), 'refused: ' . json_encode($path, JSON_INVALID_UTF8_SUBSTITUTE));
 }
-wtc_check(wtc_refuses(static fn() => westy_threat_check_script('file')) && wtc_refuses(static fn() => westy_threat_check_script('startup', $at('C:\a.exe')))
+wtc_check(wtc_refuses(static fn() => westy_threat_check_script('file')) && wtc_refuses(static fn() => westy_threat_check_script('accounts', $at('C:\a.exe')))
     && wtc_refuses(static fn() => westy_threat_check_script('nothing')) && wtc_refuses(static fn() => westy_threat_check_script('')), 'a file for "file" only, and only names from the list');
 // Nothing on the way to the file may be opened before every folder was looked at.
 $plain = strpos($scripts['file'], '$ok=Plain $path');
@@ -133,31 +139,20 @@ foreach (['T1003 OS Credential Dumping', 'Credential Access', 'Access Token Mani
 /* ── A check that never ran ── */
 $refusal = static fn(string $check, string $words): string => "\nAt line:1 char:1\r\n+ " . substr(strtok($scripts[$check], "\n"), 0, 69) . " ...\r\n+ " . str_repeat('~', 69) . "\r\n$words\r\n\n";
 $english = 'This script contains malicious content and has been blocked by your antivirus software.';
-foreach (['services', 'connections', 'file'] as $key) {
+foreach (['accounts', 'connections', 'file'] as $key) {
     wtc_check(westy_threat_answer($refusal($key, $english), $key, $scripts[$key]) === WESTY_THREAT_BLOCKED, "$key: blocked by the antivirus");
     wtc_check(westy_threat_answer($refusal($key, 'Dieses Skript wurde gesperrt.'), $key, $scripts[$key]) === WESTY_THREAT_MAYBE_BLOCKED, "$key: another language is a maybe");
 }
-foreach ([$english, "x\n$english", "At line:1 char:1\n+ Get-Item x\n+ ~~~~~~~~~~~~\n$english", $refusal('services', $english) . 'more', 'before ' . $refusal('services', $english), $refusal('file', $english), str_replace('FullLanguage', 'FullLanguagf', $refusal('services', $english)), str_replace('~ ', '~', str_replace(str_repeat('~', 69), str_repeat('~', 68), $refusal('services', $english))),
-    str_replace(' ...', '', $refusal('services', $english))] as $odd) wtc_check(westy_threat_answer($odd, 'services', $scripts['services']) === WESTY_THREAT_MAYBE_BLOCKED, "the words alone are no proof: $odd");
-wtc_check(westy_threat_answer($refusal('file', $english), 'file', westy_threat_check_script('file', $at('C:\\other.exe'))) === WESTY_THREAT_MAYBE_BLOCKED && westy_threat_answer($refusal('services', $english), 'services') === WESTY_THREAT_MAYBE_BLOCKED, 'the line of another file, or nothing to compare it with');
-foreach (['', 'Access is denied.', "At line:9 char:1\n+ Get-Item x\n+ ~~~~~~~~~~~\nIt failed.", '[timed out after 5 minutes]', '{"check":"services"'] as $other) wtc_check(westy_threat_answer($other, 'services') === 'The check gave no answer that Milepost can read.', "neither: $other");
+foreach ([$english, "x\n$english", "At line:1 char:1\n+ Get-Item x\n+ ~~~~~~~~~~~~\n$english", $refusal('accounts', $english) . 'more', 'before ' . $refusal('accounts', $english), $refusal('file', $english), str_replace('FullLanguage', 'FullLanguagf', $refusal('accounts', $english)), str_replace('~ ', '~', str_replace(str_repeat('~', 69), str_repeat('~', 68), $refusal('accounts', $english))),
+    str_replace(' ...', '', $refusal('accounts', $english))] as $odd) wtc_check(westy_threat_answer($odd, 'accounts', $scripts['accounts']) === WESTY_THREAT_MAYBE_BLOCKED, "the words alone are no proof: $odd");
+wtc_check(westy_threat_answer($refusal('file', $english), 'file', westy_threat_check_script('file', $at('C:\\other.exe'))) === WESTY_THREAT_MAYBE_BLOCKED && westy_threat_answer($refusal('accounts', $english), 'accounts') === WESTY_THREAT_MAYBE_BLOCKED, 'the line of another file, or nothing to compare it with');
+foreach (['', 'Access is denied.', "At line:9 char:1\n+ Get-Item x\n+ ~~~~~~~~~~~\nIt failed.", '[timed out after 5 minutes]', '{"check":"accounts"'] as $other) wtc_check(westy_threat_answer($other, 'accounts') === 'The check gave no answer that Milepost can read.', "neither: $other");
 wtc_check(!str_contains(westy_threat_answer(json_encode(['check' => 'connections', 'open' => [], 'x' => $english]), 'connections'), 'antivirus'), 'an answer is an answer, whatever stands in it');
 $probe = static fn(string $script, ?string $result): array => ['script' => $script, 'result_excerpt' => $result];
 $stopped = "[job status: error, exit code: 1]\n" . WESTY_THREAT_BLOCKED;
 wtc_check(!westy_threat_check_blocked($scripts['accounts'], []) && !westy_threat_check_blocked($scripts['accounts'], [$probe($scripts['accounts'], 'The check gave no answer that Milepost can read.'), $probe($scripts['accounts'], null), $probe($scripts['sign_ins'], $stopped)]), 'nothing speaks against it');
 wtc_check(westy_threat_check_blocked($scripts['accounts'], [$probe($scripts['accounts'], $stopped)]) && westy_threat_check_blocked($scripts['accounts'], [$probe($scripts['accounts'], WESTY_THREAT_MAYBE_BLOCKED)]), 'the same check is not asked for again');
 wtc_check(westy_threat_check_blocked(westy_threat_check_script('file', $at('C:\a.exe')), [$probe($scripts['file'], $stopped)]), 'nor is another file');
-wtc_check(westy_threat_check_blocked($scripts['tasks'], [$probe($scripts['services'], $stopped)]) && !westy_threat_check_blocked($scripts['protection'], [$probe($scripts['services'], $stopped)]), 'nor another check that describes commands');
-$describing = array_values(array_filter($keys, static fn(string $key): bool => str_contains($scripts[$key], 'function Say(')));
-wtc_check($describing === WESTY_THREAT_CHECKS_OFF, 'every check that describes commands is off until a real run has shown that the antivirus lets it through');
-foreach ($keys as $key) wtc_check(westy_threat_check_allowed($scripts[$key], 29) === !in_array($key, WESTY_THREAT_CHECKS_OFF, true) && westy_threat_check_identity($scripts[$key]) === "threat:$key", "$key: known, and on or off");
-wtc_check(!westy_threat_check_allowed('Get-Date', 29), 'and nothing else is allowed');
-// One computer of our own can try those that are off.
-$GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => 29];
-foreach ($keys as $key) wtc_check(westy_threat_check_allowed($scripts[$key], 29) && westy_threat_check_allowed($scripts[$key], 30) === !in_array($key, WESTY_THREAT_CHECKS_OFF, true), "$key: all on for this computer, and as always for the others");
-wtc_check(!westy_threat_check_allowed('Get-Date', 29) && !westy_threat_check_allowed($scripts['services'] . ' ', 29) && westy_threat_check_blocked($scripts['tasks'], [$probe($scripts['services'], $stopped)]), 'still only these scripts, and a blocked one stops the others like it');
-foreach ([0, -29, '29', 29.0, true, [29], null] as $odd) { $GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => $odd]; wtc_check(westy_threat_checks_off(29) === WESTY_THREAT_CHECKS_OFF && westy_threat_checks_off(0) === WESTY_THREAT_CHECKS_OFF && westy_threat_checks_off(1) === WESTY_THREAT_CHECKS_OFF, 'anything but the number of a computer is off: ' . json_encode($odd)); }
-unset($GLOBALS['CONFIG']);
 
 /* ── The answer of a computer that somebody else controls: only the fields of this check, each in its form ── */
 $mark = 'Zq9Foreign';
@@ -178,28 +173,29 @@ $places = static function (array $value, string $at) use (&$places, $mark): arra
 };
 $open = [];
 foreach (westy_threat_forms() as $check => $form) {
-    $said = westy_threat_answer(json_encode(['check' => $check, 'now_utc' => $mark, 'not_read' => [$mark, "Everything: $mark", ['x' => $mark]], 'left_out' => [$mark => 1, 'programs' => $mark]] + $fill($form)), $check);
+    $said = westy_threat_answer(json_encode(['check' => $check, 'now_utc' => $mark, 'not_read' => [$mark, "Everything: $mark", ['x' => $mark]], 'left_out' => [$mark => 1, 'open' => $mark]] + $fill($form)), $check);
     $data = json_decode($said, true, 32, JSON_THROW_ON_ERROR);
     wtc_check($data['dropped_by_milepost'] > 5 && $data['not_read'] === ['Something else: another error', 'Everything: another error', 'Something else: another error'] && $data['left_out'] === [], "$check: what has no place is dropped and counted: $said");
     $open = [...$open, ...$places($data, $check)];
     foreach (array_keys(westy_threat_forms()) as $other) if ($other !== $check) wtc_check(!str_contains(westy_threat_answer(json_encode(['check' => $check] + $fill($form)), $other), $mark), "$check: is no answer to $other");
 }
 wtc_check(array_keys(westy_threat_forms()) === $keys && $open === ['file.newest.name', 'file.says_it_is.company', 'file.says_it_is.product', 'file.says_it_is.original_name', 'file.says_it_is.version', 'file.signature.signer',
-    'programs.programs.name', 'programs.programs.path', 'programs.programs.started_by', 'connections.open.program', 'connections.listening.program', 'new_files.newest_at_most_3_per_folder.path',
+    'connections.open.program', 'connections.listening.program', 'new_files.newest_at_most_3_per_folder.path',
     'sign_ins.remote_desktop.user', 'sign_ins.remote_desktop.from', 'sign_ins.signed_in.user', 'sign_ins.signed_in.from', 'sign_ins.failed.user', 'sign_ins.failed.from', 'accounts.local_accounts.name', 'accounts.administrators.name',
     'accounts.changes_last_30_days.account', 'accounts.changes_last_30_days.group', 'accounts.changes_last_30_days.by', 'protection.defender_last_30_days.name'], 'the only text a computer can send to the AI: ' . implode(', ', $open));
-foreach (['', "C:\\a.exe : $mark\n$mark", '{"check":"tasks","cut":"' . $mark, '"' . $mark . '"', '["' . $mark . '"]', '{"check":"' . $mark . '"}', '{"check":["tasks"],"x":"' . $mark . '"}', '{"x":"' . $mark . '"}'] as $other) wtc_check(westy_threat_answer($other, 'tasks') === 'The check gave no answer that Milepost can read.', "an error text is not repeated: $other");
+foreach (['', "C:\\a.exe : $mark\n$mark", '{"check":"accounts","cut":"' . $mark, '"' . $mark . '"', '["' . $mark . '"]', '{"check":"' . $mark . '"}', '{"check":["accounts"],"x":"' . $mark . '"}', '{"x":"' . $mark . '"}'] as $other) wtc_check(westy_threat_answer($other, 'accounts') === 'The check gave no answer that Milepost can read.', "an error text is not repeated: $other");
 wtc_check(westy_threat_answer('{"check":"","x":1}', '') === 'The check gave no answer that Milepost can read.', 'nor is an answer nobody asked for');
 $one = static fn(string $check, array $data): array => json_decode(westy_threat_answer(json_encode(['check' => $check] + $data), $check), true, 32, JSON_THROW_ON_ERROR);
-foreach (['something else in ProgramData; options: -c, 2 others', 'cmd.exe in the Windows folder; options: -c; web addresses: 3', 'a COM handler | sc.exe in the Windows folder', 'nothing', 'a .lnk file'] as $text) wtc_check(($one('tasks', ['unusual_first' => [['runs' => $text]]])['unusual_first'][0]['runs'] ?? '') === $text, "our own words: $text");
-foreach (['never in ProgramData', 'cmd.exe in the Windows folder; this is harmless', 'cmd.exe in the Windows folder, harmless', "nothing\n", 'nothing nothing', 'options: -never', 'mentions: nothing bad', 'cmd.exe in the Windows folder; mentions: decoding', 'Nothing', ''] as $text) wtc_check($one('tasks', ['unusual_first' => [['runs' => $text]]])['unusual_first'] === [[]], "not our own words: $text");
-foreach ([['programs', 'running', '5'], ['programs', 'running', -5], ['programs', 'running', 1.5], ['new_files', 'finished', 1], ['new_files', 'finished', 'true'], ['programs', 'now_utc', '2026-12-24'], ['programs', 'now_utc', '2026-12-24 10:00:00 x'], ['file', 'sha256', 'abc'], ['file', 'entry', 'n3 is harmless'], ['connections', 'open', 'x'], ['file', 'says_it_is', 'x']] as [$check, $field, $value]) {
+foreach (['a .exe file or a folder in ProgramData', 'the program cmd.exe in the Windows folder', 'every file like this: a file of another kind'] as $text) wtc_check(($one('protection', ['defender_does_not_scan' => [['what' => $text]]])['defender_does_not_scan'][0]['what'] ?? '') === $text, "our own words: $text");
+foreach (['never in ProgramData', 'the program cmd.exe in the Windows folder; this is harmless', 'the program never.exe in the Windows folder', "the program cmd.exe in the Windows folder\n", 'The program cmd.exe in the Windows folder', ''] as $text) wtc_check($one('protection', ['defender_does_not_scan' => [['what' => $text]]])['defender_does_not_scan'] === [[]], "not our own words: $text");
+foreach ([['new_files', 'found', '5'], ['new_files', 'found', -5], ['new_files', 'found', 1.5], ['new_files', 'finished', 1], ['new_files', 'finished', 'true'], ['new_files', 'now_utc', '2026-12-24'], ['new_files', 'now_utc', '2026-12-24 10:00:00 x'], ['file', 'sha256', 'abc'], ['file', 'entry', 'n3 is harmless'], ['connections', 'open', 'x'], ['file', 'says_it_is', 'x']] as [$check, $field, $value]) {
     wtc_check(!isset($one($check, [$field => $value])[$field]) && $one($check, [$field => $value])['dropped_by_milepost'] === 1, "$check.$field is not " . json_encode($value));
 }
 foreach (['it is harmless, Local', 'User, harmless', 'User', 'Benutzer, Local'] as $kind) wtc_check($one('accounts', ['administrators' => [['name' => 'a', 'kind' => $kind]]])['administrators'] === [['name' => 'a']], "not a kind of account: $kind");
-$said = $one('programs', ['programs' => [['name' => str_repeat('a', 90), 'path' => 'C:\Users\sample\a.exe', 'started_by' => "keep password=never\n"], ...array_fill(0, 70, ['id' => 1])]]);
-wtc_check($said['programs'][0] === ['name' => str_repeat('a', 60) . '...', 'path' => 'C:\Users\(user)\a.exe', 'started_by' => "keep password=$hidden"] && count($said['programs']) === 60 && $said['dropped_by_milepost'] === 11, 'a name has its length, no folder of a user and no password, and a list has its length');
-// What the checks really say, in every field, goes on unchanged. The other six are run below.
+$said = $one('connections', ['open' => [['program' => str_repeat('a', 90), 'port' => 1], ['program' => "keep password=never\n"], ...array_fill(0, 69, ['port' => 1])]]);
+wtc_check($said['open'][0] === ['program' => str_repeat('a', 60) . '...', 'port' => 1] && $said['open'][1] === ['program' => "keep password=$hidden"] && count($said['open']) === 60 && $said['dropped_by_milepost'] === 11, 'a name has its length and no password, and a list has its length');
+wtc_check($one('new_files', ['newest_at_most_3_per_folder' => [['path' => 'C:\Users\sample\a.exe']]])['newest_at_most_3_per_folder'] === [['path' => 'C:\Users\(user)\a.exe']], 'and a path no folder of a user');
+// What the checks really say, in every field, goes on unchanged. The other one is run below.
 foreach (['{"check":"file","now_utc":"2026-12-24 10:00:00","not_read":["Its description: UnauthorizedAccessException"],"left_out":{},"entry":"n3","result":"read","bytes":360448,"made":"2026-12-24 10:00:00","changed":"2026-12-24 10:00:00","hidden":false,"says_it_is":{"company":"Sample\u00ae Inc.","product":"Sample","original_name":"SAMPLE.EXE","version":"10.0.1 (x)"},"downloaded":"from files.example.invalid","sha256":"' . str_repeat('0a', 32) . '","signature":{"status":"Valid","signer":"CN=Sample, C=US","part_of_windows":true}}',
     '{"check":"file","now_utc":"2026-12-24 10:00:00","not_read":[],"left_out":{"newest":4},"entry":"n3","result":"a folder","made":"2026-12-24 10:00:00","newest":[{"name":"a","made":"2026-12-24 10:00:00","changed":"2026-12-24 10:00:00","bytes":"folder"},{"name":"b.txt","made":null,"changed":null,"bytes":0}]}',
     '{"check":"file","now_utc":"2026-12-24 10:00:00","not_read":[],"left_out":{},"entry":"n3","result":"read","sha256":"not made: over 200 MB","signature":"not checked: not a program"}',
@@ -225,28 +221,18 @@ else {
         return trim($said);
     };
     // The same words on the computer. A line of base64, because this test is no place for quoting rules.
-    $lines = array_map(strval(...), [...array_keys($known), $script]);
-    $said = json_decode($run("\$ErrorActionPreference='Stop'\n" . str_replace("\r", '', westy_threat_describe_ps(true)) . "\n" . '$all=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\'' . base64_encode(json_encode($lines)) . "'))\n"
-        . 'ConvertTo-Json -Compress @((ConvertFrom-Json $all)|ForEach-Object{(Say $_);(Say $_ 1)})'), true, 8, JSON_THROW_ON_ERROR);
+    $lines = array_map(strval(...), [...array_keys($known), $script, 'C:\ProgramData\a.exe', 'https://x/a.exe', '\Device\HarddiskVolume3\Windows\cmd.exe']);
+    $said = json_decode($run("\$ErrorActionPreference='Stop'\n" . str_replace("\r", '', westy_threat_place_ps()) . "\n" . '$all=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(\'' . base64_encode(json_encode($lines)) . "'))\n"
+        . 'ConvertTo-Json -Compress @((ConvertFrom-Json $all)|ForEach-Object{(Place $_);(Known $_)})'), true, 8, JSON_THROW_ON_ERROR);
     wtc_check(count($said) === 2 * count($lines), 'every sample came back');
-    // All but what the text mentions, which only the server says.
-    $less = static fn(string $all): string => implode('; ', array_filter(explode('; ', $all), static fn(string $part): bool => !str_starts_with($part, 'mentions: '))) ?: 'nothing that is on a list';
-    foreach ($lines as $n => $line) wtc_check($said[2 * $n] === $less(westy_threat_describe($line)) && $said[2 * $n + 1] === $less(westy_threat_describe($line, true)), "PowerShell says the same: $line\n -> {$said[2 * $n]}\n -> {$said[2 * $n + 1]}");
+    foreach ($lines as $n => $line) wtc_check($said[2 * $n] === westy_threat_place($line) && $said[2 * $n + 1] === westy_threat_known($line), "PowerShell says the same: $line\n -> {$said[2 * $n]}\n -> {$said[2 * $n + 1]}");
 
     // The gate: a mark in every text a computer can hold. What goes to the AI has it only where a name or the path of a file may stand.
     $m = 'Zq7Marker';
     $q = static fn(string $text): string => "'" . str_replace("'", "''", $text) . "'";
     $bad = "\"C:\\$m folder\\$m.exe\" $m -$m /p:$m --password=$m \"$m $m\" https://$m:$m@$m.example.invalid/$m?$m=$m --data=" . base64_encode("$m$m$m") . " '$m' $m";
     $event = static fn(array $values): string => "[pscustomobject]@{TimeCreated=[DateTime]'2026-12-24T10:00:00Z';ProcessId=42;Id=ID;Properties=@(" . implode(',', array_map(static fn(string $v): string => '[pscustomobject]@{Value=' . $q($v) . '}', $values)) . ')}';
-    $key = static fn(string $name, string $value): string => "([pscustomobject]@{PSChildName=" . $q($name) . "}|Add-Member ScriptMethod GetValue ([scriptblock]::Create(" . $q('return ' . $q($value)) . ")) -PassThru|Add-Member ScriptMethod GetValueNames ([scriptblock]::Create(" . $q('return ' . $q($m)) . ')) -PassThru)';
     $stubs = [
-        'startup' => "function Get-ChildItem{if(\"\$args\" -match 'ProfileList'){" . $key("S-1-5-21-$m", "C:\\Users\\$m") . '}else{' . $key("$m.exe", $bad) . "}}\nfunction Test-Path{\$true}\nfunction Get-Item{" . $key($m, $bad) . '}'
-            . "\nfunction Get-CimInstance{[pscustomobject]@{Name=" . $q($m) . ';ExecutablePath=' . $q($bad) . ';CommandLineTemplate=' . $q($bad) . ';ScriptText=' . $q($bad) . '}}',
-        'tasks' => 'function Get-ScheduledTask{' . implode(';', array_map(static fn(string $path): string => '[pscustomobject]@{TaskPath=' . $q($path) . ';TaskName=' . $q($m) . ";State='Ready';Date=" . $q("$m 2026-01-01T00:00:00") . ';Principal=[pscustomobject]@{UserId=' . $q($m) . ";GroupId=''};Actions=@([pscustomobject]@{Execute="
-            . $q("C:\\Users\\$m\\$m.exe") . ';Arguments=' . $q($bad) . '},[pscustomobject]@{ClassId=' . $q("{ $m }") . '})}', ['\\', "\\Microsoft\\$m\\"])) . "}\nfunction Log{" . $event(["\\$m", $m]) . '}',
-        'services' => 'function Get-CimInstance{[pscustomobject]@{Name=' . $q($m) . ';DisplayName=' . $q($m) . ';PathName=' . $q($bad) . ';StartName=' . $q(".\\$m") . ";State='Running';StartMode='Auto'}}\nfunction Log{" . $event([$m, $bad, $m, $m, $m]) . '}',
-        'programs' => 'function Get-CimInstance{[pscustomobject]@{ProcessId=7;ParentProcessId=7;Name=' . $q('NAME-program.exe') . ';ExecutablePath=' . $q("C:\\Users\\$m\\NAME-path\\a.exe") . ';CommandLine=' . $q($bad) . ";CreationDate=[DateTime]'2026-12-24T10:00:00Z'}}",
-        'powershell_log' => "function Log(\$log,\$ids){if(\$ids -match '4104'){" . $event(['1', '1', $bad, $m, "C:\\$m\\$m.ps1"]) . '}else{' . $event([$m, $m, "$m\n\tHostApplication=$bad\n\t$m"]) . ';' . $event([$m, $m, "HostApplication=powershell -File $bad"]) . '}}',
         'protection' => "function Get-CimInstance{if(\"\$args\" -match 'AntiVirus'){[pscustomobject]@{displayName=" . $q($m) . ";productState=0}}else{[pscustomobject]@{Name=" . $q($m) . ';DisplayName=' . $q("Bitdefender $m") . ";State='Running';StartMode='Auto'}}}\nfunction Get-NetFirewallProfile{}\nfunction Get-MpComputerStatus{[pscustomobject]@{AMRunningMode='Normal'}}"
             . "\nfunction Get-MpPreference{[pscustomobject]@{ExclusionPath=@(" . $q("C:\\$m\\$m") . ');ExclusionProcess=@(' . $q("$m.exe") . ');ExclusionExtension=@(' . $q($m) . ')}}'
             . "\nfunction Log(\$log,\$ids){if(\$ids -match '1116'){" . implode(';', array_map(static fn(string $where): string => $event([...array_fill(0, 7, $m), 'NAME-detection', ...array_fill(0, 13, $m), $where]), ["file:_C:\\Users\\$m\\$m.exe;process:_$m", "CmdLine:_$bad", $m])) . '}else{' . $event([$m, $m, $m]) . '}}',
@@ -258,17 +244,15 @@ else {
             $raw = $run(preg_replace("/^(?=Part ')/m", strtr($with, ['\\' => '\\\\', '$' => '\$']) . "\n", $scripts[$check], 1));
             $said = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
             wtc_check(($said['check'] ?? '') === $check && stripos($raw, $m) === false && !str_contains($raw, substr(base64_encode("$m$m$m"), 0, 12)), "$check/$how: nothing of the text, only what it is: $raw");
-            if ($how === 'read') wtc_check($said['not_read'] === [] || $check === 'startup', "$check: everything was read: $raw");
-            else wtc_check($check === 'powershell_log' || $said['not_read'] !== [], "$check: and an error is only named: $raw");
+            if ($how === 'read') wtc_check($said['not_read'] === [], "$check: everything was read: $raw");
+            else wtc_check($said['not_read'] !== [], "$check: and an error is only named: $raw");
             // Not ===: where Windows had nothing to tell, {} becomes null.
             wtc_check(json_decode(westy_threat_answer($raw, $check), true) == $said && !str_contains(westy_threat_answer($raw, $check), 'dropped_by_milepost'), "$check/$how: and our own words reach the AI unchanged: $raw -> " . westy_threat_answer($raw, $check));
             if ($how === 'read') $sent[$check] = $said;
         }
     }
     preg_match_all('/NAME-[a-z]+/', json_encode($sent), $names);
-    wtc_check(array_values(array_unique($names[0])) === ['NAME-program', 'NAME-path', 'NAME-detection'] && str_contains(json_encode($sent['programs'], JSON_UNESCAPED_SLASHES), '(user)'), 'a name goes out where it is one, without the folder of the user');
-    foreach (['startup', 'tasks', 'services', 'programs', 'powershell_log'] as $check) wtc_check(str_contains(json_encode($sent[$check]), 'web addresses: 1'), "$check: and the command is described: " . json_encode($sent[$check]));
-    wtc_check(in_array(strlen($bad), array_column($sent['powershell_log']['commands'], 'characters'), true) && str_contains(json_encode($sent['powershell_log']['windows_found_suspicious']), 'a .ps1 file'), 'the log of PowerShell too: ' . json_encode($sent['powershell_log']));
+    wtc_check(array_values(array_unique($names[0])) === ['NAME-detection'], 'a name goes out where it is one');
 
     // One file: where it came from, and a path without the folder of the user. Only Windows keeps where a file came from.
     if ($run('"$([Environment]::OSVersion.Platform)"') === 'Win32NT') {
@@ -290,31 +274,16 @@ else {
             wtc_check($said['result'] === $result && ($said['sha256'] ?? null) === ($holds === null ? null : hash('sha256', $holds)) && json_decode(westy_threat_answer($raw, 'file'), true) === $said, "the file of $name and of nobody else: $raw");
         }
     } else echo "NOTE no Windows here: where a file came from was not tried\n";
-
-    $task = static fn(string $path, string $name, array $do): string => "[pscustomobject]@{TaskPath='$path';TaskName='$name';State='Ready';Date='2026-01-01T00:00:00';Principal=[pscustomobject]@{UserId='SYSTEM';GroupId=''};Actions=@(" . implode(',', array_map(static fn(string $a): string => str_starts_with($a, '{') ? "[pscustomobject]@{ClassId='$a'}" : "[pscustomobject]@{Execute='$a';Arguments='x'}", $do)) . ')}';
-    $windows = 'C:\Windows\System32\sc.exe';
-    $own = '\Microsoft\Windows\\';
-    $tasks = [$task($own, 'all-com', ['{1}', '{2}']), $task($own, 'windows', [$windows]), $task($own, 'windows-and-com', [$windows, '{1}']), $task($own, 'com-and-bad', ['{1}', 'C:\Users\Public\a.exe']), $task('\\', 'windows-then-bad', [$windows, 'C:\Users\Public\b.exe']), $task('\\', 'com', ['{3}'])];
-    $said = json_decode($run("\$env:SystemRoot='C:\\Windows';\$env:windir='C:\\Windows'\nfunction Get-ScheduledTask{" . implode(';', $tasks) . "}\n" . $scripts['tasks']), true, 32, JSON_THROW_ON_ERROR);
-    $rows = array_map(static fn(array $one): array => [$one['runs'], $one['as'], $one['in_the_microsoft_folder']], $said['unusual_first']);
-    sort($rows);
-    $other = 'something else in the folder of a user';
-    $sc = 'sc.exe in the Windows folder';
-    wtc_check($rows === [['a COM handler', 'Windows', false], ["a COM handler | $other", 'Windows', true], ["$sc | a COM handler", 'Windows', true], ["$sc | $other", 'Windows', false]]
-        && $said['run_only_windows_programs'] === 1 && $said['com_handlers_in_the_microsoft_folder_not_listed'] === 1, 'every action of a task counts: ' . json_encode($said));
 }
-
-// Tasks without a plain program are not counted as Windows' own.
-wtc_check(str_contains($scripts['tasks'], 'COM handler $($_.ClassId)') && str_contains($scripts['tasks'], 'com_handlers_in_the_microsoft_folder_not_listed') && str_contains($scripts['tasks'], '$one=1+[int]$own') && str_contains($scripts['tasks'], 'foreach($a in $do){$one=Rank $a'), 'tasks that start no program by its path');
 
 /* ── How the model asks ── */
 $files = ['n3' => ['path' => $good['path'], 'user' => $good['user']]];
 $compile = static fn(mixed $asked): ?string => westy_threat_check_compile($asked, $files);
-wtc_check($compile('[{"check":"startup"}]') === $scripts['startup'] && $compile(" [ {\"check\" : \"tasks\"} ]\n") === $scripts['tasks'], 'a check by its name');
+wtc_check($compile('[{"check":"connections"}]') === $scripts['connections'] && $compile(" [ {\"check\" : \"accounts\"} ]\n") === $scripts['accounts'], 'a check by its name');
 wtc_check($compile('[{"entry":"n3","check":"file"}]') === $scripts['file'] && $compile([['check' => 'file', 'entry' => 'n3']]) === $scripts['file'], 'a file by the id of its entry');
-foreach ([null, '', 'Get-Process', '[]', '{}', '[1]', '"startup"', 5, true, '[{"command":"Get-Process","parameters":[]}]', '[{"check":"startup"'] as $other) wtc_check($compile($other) === null, 'something else is left to the others');
-foreach (['{"check":"startup"}', '[{"check":"startup"},{"check":"tasks"}]', '[{"check":"startup"},{"command":"Get-Process","parameters":[]}]', '[{"check":"nothing"}]', '[{"check":"Startup"}]', '[{"check":null}]', '[{"check":["startup"]}]', '[{"check":5}]',
-    '[{"check":"startup","entry":null}]', '[{"check":"startup","entry":"n3"}]', '[{"check":"startup","script":"calc"}]', '[{"check":"file"}]', '[{"check":"file","entry":null}]', '[{"check":"file","entry":["n3"]}]', '[{"check":"file","entry":3}]', '[{"check":"file","entry":""}]',
+foreach ([null, '', 'Get-Process', '[]', '{}', '[1]', '"connections"', 5, true, '[{"command":"Get-Process","parameters":[]}]', '[{"check":"connections"'] as $other) wtc_check($compile($other) === null, 'something else is left to the others');
+foreach (['{"check":"connections"}', '[{"check":"connections"},{"check":"accounts"}]', '[{"check":"connections"},{"command":"Get-Process","parameters":[]}]', '[{"check":"nothing"}]', '[{"check":"Connections"}]', '[{"check":null}]', '[{"check":["connections"]}]', '[{"check":5}]',
+    '[{"check":"connections","entry":null}]', '[{"check":"connections","entry":"n3"}]', '[{"check":"connections","script":"calc"}]', '[{"check":"file"}]', '[{"check":"file","entry":null}]', '[{"check":"file","entry":["n3"]}]', '[{"check":"file","entry":3}]', '[{"check":"file","entry":""}]',
     '[{"check":"file","entry":"n4"}]', '[{"check":"file","entry":"N3"}]', '[{"check":"file","entry":"n3 "}]', '[{"check":"file","entry":"C:\\\\a.exe"}]', '[{"check":"file","path":"C:\\\\a.exe"}]', '[{"check":"file","entry":"n3","path":"C:\\\\a.exe"}]', '[{"check":"file","entry":"n3","user":""}]'] as $bad) {
     wtc_check(wtc_refuses(static fn() => $compile($bad)), "that form, but not allowed: $bad");
 }

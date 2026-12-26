@@ -689,12 +689,13 @@ foreach(westy_autonomy_classes() as $class)foreach(['UPDATE','DELETE'] as $opera
     try{$p->exec($operation==='UPDATE'?"UPDATE ai_actions SET outcome='changed' WHERE id=$id":"DELETE FROM ai_actions WHERE id=$id");throw new RuntimeException('Append-only trigger missing');}
     catch(PDOException $e){check(($e->errorInfo[0]??null)==='45000'&&($e->errorInfo[2]??null)==='AI action history is append-only','T28 exact immutable history refusal '.$operation);}
 }
-// The investigation of a Bitdefender threat: a person can't allow a check on a computer that has moved away meanwhile.
+// The investigation of a Bitdefender threat: a person can't allow a check on a computer that has moved away meanwhile. While other work
+// is on the computer the question stays open, and nothing is sent.
 require_once $root.'/lib/westy_threat_checks.php';
 mp_test_execute_sql_file($p,mp_test_migration('2026-12-24_westy_threat_diagnoses.sql'));
 $GLOBALS['CONFIG']['security_gateway']=['enabled'=>true,'base_url'=>'https://gateway.example.invalid','tenant_slugs'=>['8west'],'key_id'=>'reader','hmac_secret'=>str_repeat('a',64),
     'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['8west'],'customer_incidents_enabled'=>true,'threat_diagnosis_enabled'=>true];
-foreach(['moved','here'] as $where){
+foreach(['moved','busy','lost','here'] as $where){
     $resetS4();$p->exec('DELETE FROM westy_threat_diagnoses');$p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
     $sid=westy_diag_session_create($p,1,1,3,'Synthetic threat','ask');$session=westy_diag_session_get($p,1,$sid);
     $p->exec("INSERT INTO westy_threat_diagnoses(tenant_id,client_id,agent_id,user_id,incident_ref,open_key,state,session_id,created_at) VALUES(1,1,3,1,'inc_".str_repeat('0',32)."','1:x','working',$sid,UTC_TIMESTAMP())");
@@ -703,9 +704,23 @@ foreach(['moved','here'] as $where){
     $probe=westy_diag_probe_add($p,$sid,1,'Synthetic','Synthetic',$body,'read_only','pending',$review);
     westy_diag_session_set_open($p,1,$sid,'awaiting_approval');
     if($where==='moved')$p->exec('UPDATE agents SET client_id=2 WHERE id=3');
-    $response=s4m_diag_post($p,$root,['action'=>'approve','session_id'=>$sid,'probe_id'=>$probe['id'],'script_sha256'=>$probe['script_sha256']]);
+    if($where==='busy')$routine=mp_job_insert($p,3,1,'powershell','Get-Printer',['execution'=>[]]);
+    if($where==='lost')$p->exec("CREATE TRIGGER s4m_lost BEFORE UPDATE ON westy_diag_probes FOR EACH ROW BEGIN IF NEW.job_id IS NOT NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic'; END IF; END");
+    $approve=['action'=>'approve','session_id'=>$sid,'probe_id'=>$probe['id'],'script_sha256'=>$probe['script_sha256']];
+    $response=s4m_diag_post($p,$root,$approve);
     $saved=s4m_probe($p,$session,(int)$probe['id']);
+    if($where==='busy'){
+        check($response->status===409&&str_contains($response->body['error'],'Other work')&&$saved['decision']==='pending'&&$saved['job_id']===null
+            &&westy_diag_session_get($p,1,$sid)['status']==='awaiting_approval','a busy computer keeps the question open '.json_encode($response->body));
+        $p->exec("DELETE FROM repair_executions WHERE job_id=$routine");$p->exec("DELETE FROM jobs WHERE id=$routine");
+        $response=s4m_diag_post($p,$root,$approve);$saved=s4m_probe($p,$session,(int)$probe['id']);
+    }
     if($where==='moved')check($response->status===409&&$saved['decision']==='pending'&&$saved['job_id']===null&&str_contains($response->body['error'],'no longer allowed'),'a check for a moved computer is refused before the approval is saved');
+    elseif($where==='lost'){
+        $p->exec('DROP TRIGGER s4m_lost');
+        check($saved['job_id']===null&&(int)$p->query("SELECT COUNT(*) FROM jobs WHERE payload=".$p->quote($body))->fetchColumn()===0
+            &&westy_diag_session_get($p,1,$sid)['status']==='error','no check goes to the computer without a place for its answer '.json_encode($response->body));
+    }
     else check($response->status===200&&$saved['decision']==='approved'&&$saved['job_id']!==null,'and allowed where it still is '.json_encode($response->body));
     $p->exec('UPDATE agents SET client_id=1 WHERE id=3');
 }
