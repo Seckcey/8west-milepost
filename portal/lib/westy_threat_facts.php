@@ -511,8 +511,9 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
         foreach ($holds as $id) $ours[$id] ??= "has the text of the script of Milepost's job {$job['id']}{$there($job)}, which proves nothing alone";
         $row = westy_threat_job_line($job) . ($same === [] ? '' : ' SAME COMMAND AS ' . $list($same)) . ($start === [] ? '' : ' SAME BEGINNING AS ' . $list($start)) . ($holds === [] ? '' : ' SAME TEXT IN ' . $list($holds));
         if ($same === [] && $start === [] && $holds === []) { if (!isset($checks[$job['id']])) $rows[] = $row; continue; }
-        unset($checks[$job['id']]);
-        if ($whole === (int)$job['id']) array_unshift($close, $row); else $close[] = $row;
+        // Only a run whose time is known to fit uses up a check of Westy. Otherwise that check may still have an entry of its own.
+        if (array_filter([...$same, ...$start, ...$holds], static fn(string $id): bool => westy_threat_ran_then($job, $times[$id]) === true) !== []) unset($checks[$job['id']]);
+        $close = $whole === (int)$job['id'] ? [$job['id'] => $row] + $close : $close + [$job['id'] => $row];
     }
     foreach ($tells as ['how' => $how, 'ids' => $ids, 'jobs' => $of, 'there' => $on, 'check' => $check, 'then' => $then]) {
         $of = count($of) === 1 ? "Milepost's job " . array_key_first($of) . $on : "Milepost's jobs " . $list($of) . $on . ($then ? ', each while that job ran' : '');
@@ -536,10 +537,12 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
     }
     // Westy's own checks, first those that fit an entry. A threat on several computers doesn't say on which of them an entry was.
     $fits = $many ? ['rows' => [], 'likely' => []] : westy_threat_own_fits($checks, $details, $ours);
-    foreach (array_diff_key($checks, $fits['rows']) as $check) $checked[] = westy_threat_job_line($check);
+    $close = array_diff_key($close, $fits['rows']);   // one row for each job
+    foreach (array_diff_key($checks, $fits['rows'], $close) as $check) $checked[] = westy_threat_job_line($check);
     foreach ($pipes as $how => $ids) if (array_diff($ids, array_keys($fits['likely'])) !== []) $agent[$how] = array_values(array_diff($ids, array_keys($fits['likely'])));
     $lines = ['Times are UTC. Milepost looked at what it ran on this computer from ' . gmdate('Y-m-d H:i', $from) . ' to ' . gmdate('Y-m-d H:i', $to) . '.'];
     if ($many) $lines[] = "This threat is about more than one computer, so Milepost also looked for its scripts on all other computers of this client. Only this computer can be checked now." . ($all ? '' : ' There was too much to compare all of it, so a script of Milepost can be missing here.');
+    elseif (!$all) $lines[] = 'More jobs ran when the encoded commands of this threat started than could be compared, so a script of Milepost can be missing here.';
     $here = array_filter($jobs, static fn(array $job): bool => ($job['elsewhere'] ?? null) === null);
     if ($here === [] && $checks === []) $lines[] = 'Milepost ran nothing on it in that time.';
     elseif (count($here) >= WESTY_THREAT_JOBS) $lines[] = 'There may be more jobs. These are the ' . WESTY_THREAT_JOBS . ' nearest to the alarm, and those that ran when an encoded command of the threat started.';

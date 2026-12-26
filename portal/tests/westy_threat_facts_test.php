@@ -365,6 +365,12 @@ wtf_check(str_contains($less['text'], "The encoded part of n42 is the script of 
     && preg_match('/^Job .* AS (?:.*, )?n4[25]\b/m', $less['text']) === 0, 'the same script without a run at that time is said to be open: ' . $less['text']);
 wtf_check(!str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'], 'Milepost has no run of it') && str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'], 'no run of it at that time was found among the jobs that were compared, and there was too much to compare all of it. So it is not known whether a job explains this entry.')
     && !str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'] . implode($both33(array_diff_key($runs, [790 => 1]), $with, false)['ours']), 'no job explains'), 'that there is none is only said when all were compared');
+wtf_check(str_contains($both33($runs, $with, false)['text'], 'than could be compared, so a script of Milepost can be missing here.') && !str_contains($got['text'], 'can be missing here'), 'that not everything was compared is said even when every known script has its run');
+// An entry without a time fits every run of its script, and takes no check from the entry that has that time.
+$open33 = $with;
+$open33[2][1]['at'] = null;
+$open = $both33($runs, $open33);
+wtf_check(str_starts_with($open['likely']['n60'] ?? '', 'LIKELY OWN CHECK: job 803') && count($open['likely']) === 7 && str_contains($open['text'], "n2 begins like the script of Milepost's jobs 678 (n2), 803 (n2).") && preg_match_all('/^Job 803: /m', $open['text']) === 1 && preg_match('/^Job 803: .* LIKELY OWN CHECK: n60$/m', $open['text']) === 1, 'an entry without a time: ' . $open['text']);
 // When a run fits.
 $when = static fn(?string $at, array $over = [], array $more = []): array => westy_threat_activity_text([$job(12, $over + ['payload' => $script, 'picked_at' => '2026-12-21 10:00:00', 'finished_at' => '2026-12-21 10:00:20']), ...$more], $details(['nodes' => [bd_test_incident_node(1, ['name' => 'powershell.exe', 'path' => $real, 'trigger' => true, 'at' => $at, 'command' => $agent . $encode($script)])]]));
 foreach (['at once' => ['10:00:00'], 'at its end' => ['10:00:20'], 'a clock behind' => ['09:59:55'], 'a clock ahead' => ['10:00:25'], 'still running' => ['11:30:00', ['finished_at' => null, 'status' => 'running']]] as $what => $of)
