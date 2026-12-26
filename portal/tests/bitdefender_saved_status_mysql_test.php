@@ -526,7 +526,7 @@ ft_same($said($twice), $said(array_column($list(1)['rows'], 'state', 'name')['PC
 // Bitdefender's plain policy is told in the list, before the others with the same status. The name of any other policy is not kept.
 $g->computers[1] = [$computer(1, 'PC-1', ['policy' => ['state' => 'applied', 'name' => 'Default policy']]), $computer(2, 'PC-2')];
 $refresh(1, 'computers');
-ft_same([['state' => 'applied', 'name' => 'Default policy'], null], array_map(static fn(int $n): ?array => $read(1, 'computers')['payload'][$n]['policy'] ?? null, [0, 1]), 'only the plain policy is kept');
+ft_same([['name' => 'Default policy', 'state' => 'applied'], null], array_map(static fn(int $n): ?array => $read(1, 'computers')['payload'][$n]['policy'] ?? null, [0, 1]), 'only the plain policy is kept');
 $plainOnes = static fn(array $list): array => array_map(static fn(array $row): array => [$row['name'], $row['status']['key'], mp_bd_plain_policy($row['state']['record'] ?? null)],
     array_values(array_filter($list['rows'], static fn(array $row): bool => $row['status']['key'] === 'protected')));
 ft_same([['PC-1', 'protected', true], ['PC-2', 'protected', false]], $plainOnes($list(1)), 'the list knows whose policy is the plain one, and the verdict stays');
