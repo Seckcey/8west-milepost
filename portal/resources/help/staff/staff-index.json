@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.16",
+  "version": "0.5.17",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -2014,7 +2014,9 @@
         "stale check",
         "failed check",
         "antivirus coverage",
-        "GravityZone"
+        "GravityZone",
+        "Wrong policy",
+        "Default policy"
       ],
       "ui_labels": [
         "Protection",
@@ -2024,6 +2026,7 @@
         "Protected",
         "Installing",
         "Can't tell",
+        "Wrong policy",
         "Check now",
         "Show new results",
         "Install",
@@ -2058,8 +2061,8 @@
       "order": 232,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-24",
-        "commit": "2580ef937f207ed79e64454a54a02d9a44141547"
+        "date": "2026-12-26",
+        "commit": "25c11096599e3cfe5d85ac8549db8fc46f057616"
       },
       "body": {
         "format": "blocks",
@@ -2098,11 +2101,15 @@
           },
           {
             "type": "paragraph",
-            "text": "**How old the results are and Check now.** Milepost checks every client in the background and shows saved results right away. The line above the tiles shows when they were checked (starting with **Checked**, or **Oldest check** and **newest** on **All clients**). After an hour the page says **This check is older than usual.** After a day the check is too old to show, and most of its computers become **Can't tell**. Open one client to use **Check now**; from **All clients**, a row's **Check now** opens that client and checks it. Long checks run in the background and finish in 5 to 10 minutes. If newer results arrive while you work, press **Show new results**."
+            "text": "**Wrong policy** means Bitdefender runs its own \"Default policy\", not the client's policy. This amber tag is a warning, not an infection. Assign the client's policy in GravityZone, then press **Check now**. Seeing no tag does not prove the policy is right."
           },
           {
             "type": "paragraph",
-            "text": "**When a check fails.** For one client, a notice above the tiles says when the last try failed and why. **All clients** only names the clients; open one to see the reason. Earlier usable results stay shown, and Milepost keeps trying. Wait a minute and press **Check now** on that client to retry sooner. One failed check does not mean the client needs to be linked again. If failures persist or you see **Bitdefender reports are unavailable.**, ask an administrator to check the connection."
+            "text": "**How old the results are and Check now.** Milepost checks every client in the background and shows saved results right away. The line above the tiles says when they were checked. After an hour the page says **This check is older than usual.** After a day the check is too old to show, and most of its computers become **Can't tell**. **Check now** checks one client; from **All clients**, it opens that client first. Long checks run in the background and finish in 5 to 10 minutes. If newer results arrive while you work, press **Show new results**."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When a check fails.** Open the client to see when the last try failed and why. Earlier usable results stay shown, and Milepost keeps trying. Press **Check now** to retry sooner. One failed check does not mean the client needs to be linked again. If failures persist or you see **Bitdefender reports are unavailable.**, ask an administrator to check the connection."
           },
           {
             "type": "paragraph",
@@ -2153,7 +2160,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Modules, logs and uninstalling in both lists, checked against the Milepost code at 2580ef93. The rest is as approved before."
+        "verdict": "The Wrong policy paragraph and the two shortened ones checked against the Milepost code of pull request 1200. The rest is as approved before."
       }
     },
     {
