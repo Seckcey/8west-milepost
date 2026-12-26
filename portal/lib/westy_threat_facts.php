@@ -98,8 +98,9 @@ function westy_threat_files(array $details): array
 }
 
 /**
- * The entries as text: those that raised the alarm, those with the most detections, what led to them, what came from them, then the
- * rest. Files that Bitdefender found nothing on come last, because the end of a long list is left out. @return list<string>
+ * The entries as text: by turns the one with the most detections and one that raised the alarm, so that neither pushes the other out.
+ * Then what led to them, what came from them and the rest. Files that Bitdefender found nothing on come last, because the end of a long
+ * list is left out. @return list<string>
  */
 function westy_threat_entries(array $details, array $ours = [], array $likely = []): array
 {
@@ -112,8 +113,12 @@ function westy_threat_entries(array $details, array $ours = [], array $likely = 
     }
     $found = [];
     foreach ($details['detections'] as $one) foreach (array_unique($one['nodes']) as $id) if (isset($nodes[$id])) $found[$id] = ($found[$id] ?? 0) + 1;
-    arsort($found);
-    $alarms = array_values(array_unique([...array_keys(array_filter($nodes, static fn(array $node): bool => $node['trigger'])), ...array_keys($found)]));
+    uksort($found, static fn(string $a, string $b): int => [$found[$b], $nodes[$b]['trigger']] <=> [$found[$a], $nodes[$a]['trigger']]);
+    $most = array_keys($found);
+    $raised = array_keys(array_filter($nodes, static fn(array $node): bool => $node['trigger']));
+    $alarms = [];
+    foreach (range(0, max(count($most), count($raised))) as $n) array_push($alarms, ...array_slice($most, $n, 1), ...array_slice($raised, $n, 1));
+    $alarms = array_values(array_unique($alarms));
     // Step by step away from the alarm. An id is a string such as n3, so it stays a string as a key.
     $walk = static function (array $links) use ($alarms): array {
         $seen = array_fill_keys($alarms, true);

@@ -78,32 +78,34 @@ function westy_threat_own_shells(array $details): array
         $ours = array_filter($starters, static fn(array $starter): bool => $is($starter['path'] ?: $starter['name'], 'codex.exe') && $is($starter['parent'], 'EightWestAgent.exe'));
         if ($starters !== [] && count($ours) === count($starters)) $shells[$id] = (int)strtotime($node['at']);
     }
-    // What a program did itself can be an entry of its own, with that program as its parent.
-    foreach ($shells as $id => $at) foreach ($nodes as $same => $node) {
-        if (!isset($shells[$same]) && $node['kind'] === 'process' && $node['at'] !== null && $node['pid'] !== null && $node['pid'] === $nodes[$id]['pid']
-            && $node['path'] === $nodes[$id]['path'] && strcasecmp(preg_replace('~^.*\\\\~s', '', $node['parent']), 'powershell.exe') === 0) $shells[$same] = (int)strtotime($node['at']);
-    }
     return $shells;
 }
 
 /**
  * Which entry is likely which check. One check starts one PowerShell: when more of them fit, only one can be it, and that is said.
+ * An entry that fits two checks equally well is left unexplained.
  * @param array<int,array> $checks westy_threat_own_checks()
  * @param array<string,string> $ours entries that are already known by their script
  * @return array{rows:array<int,string>,likely:array<string,string>} rows by job, likely by entry
  */
 function westy_threat_own_fits(array $checks, array $details, array $ours): array
 {
-    $pids = array_column($details['nodes'], 'pid', 'id');
+    $nodes = array_column($details['nodes'], null, 'id');
+    $pids = array_column($nodes, 'pid', 'id');
     $found = $rows = $likely = [];
-    foreach (array_diff_key(westy_threat_own_shells($details), $ours) as $id => $at) {
-        $best = null;
-        foreach ($checks as $job => $check) {
-            if ($check['finished_at'] === null) continue;
-            $off = max(strtotime($check['picked_at'] . ' UTC') - $at, $at - strtotime($check['finished_at'] . ' UTC'), 0);
-            if ($off <= WESTY_THREAT_CLOCK && ($best === null || $off < $best[0])) $best = [$off, $job];
-        }
-        if ($best !== null) $found[$best[1]][] = $id;
+    // The check whose time this is, or null.
+    $job = static function (int $at) use ($checks): ?int {
+        $off = [];
+        foreach ($checks as $id => $check) if ($check['finished_at'] !== null) $off[$id] = max(strtotime($check['picked_at'] . ' UTC') - $at, $at - strtotime($check['finished_at'] . ' UTC'), 0);
+        $best = array_keys($off, $off === [] ? 0 : min($off), true);
+        return count($best) === 1 && $off[$best[0]] <= WESTY_THREAT_CLOCK ? $best[0] : null;
+    };
+    $shells = westy_threat_own_shells($details);
+    foreach (array_diff_key($shells, $ours) as $id => $at) if (($of = $job($at)) !== null) $found[$of][] = $id;
+    // What a program did itself can be an entry of its own, with that program as its parent. Windows uses a number again later, so only during the same check.
+    foreach ($found as $of => $ids) foreach (array_diff_key($nodes, $shells, $ours) as $same => $node) foreach ($ids as $id) {
+        if ($node['kind'] === 'process' && $node['at'] !== null && $node['pid'] !== null && $node['pid'] === $pids[$id] && $node['path'] === $nodes[$id]['path']
+            && strcasecmp(preg_replace('~^.*\\\\~s', '', $node['parent']), 'powershell.exe') === 0 && $job((int)strtotime($node['at'])) === $of) { $found[$of][] = $same; break; }
     }
     foreach (array_intersect_key($checks, $found) as $job => $check) {
         $ids = $found[$job];

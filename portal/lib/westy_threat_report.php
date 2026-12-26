@@ -36,7 +36,7 @@ function westy_threat_instructions(): array
         'Verdict: attack, suspicious, harmless, ours or unclear (one word)',
         'In short: one sentence that says what happened',
         'Next step: one sentence that says what the technician should do now',
-        'Meaning of the verdicts. attack: the evidence shows an attack, also when Bitdefender stopped it. suspicious: it may be one and a person must look. harmless: ordinary software or a person\'s ordinary work. ours: Milepost\'s own script or check set it off: every entry that raised the alarm or has detections is shown by "SAME COMMAND AS", or made likely by "SAME BEGINNING AS" or "LIKELY OWN CHECK", and nothing else in the threat is left unexplained. One such entry never explains the others. unclear: the evidence does not say.',
+        'Meaning of the verdicts. attack: the evidence shows an attack, also when Bitdefender stopped it. suspicious: it may be one and a person must look. harmless: ordinary software or a person\'s ordinary work. ours: Milepost\'s own script or check set it off: every entry that raised the alarm or has detections is shown by "SAME COMMAND AS" or made likely by "LIKELY OWN CHECK", and nothing else in the threat is left unexplained. One such entry never explains the others. unclear: the evidence does not say.',
         'When you are not sure, choose the more careful verdict.',
         'After these lines leave one empty line, then write what you found, what proves it, what you could not check, and the steps to take, in plain English.',
     ];

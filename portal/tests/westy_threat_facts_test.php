@@ -78,7 +78,7 @@ $big = $details(['summary' => array_fill(0, 20, str_repeat('字', 330)), 'cause'
     'techniques' => array_fill(0, 60, ['tactic' => str_repeat('t', 80), 'code' => 'T1', 'name' => str_repeat('n', 120)])], ['name' => str_repeat('n', 200)]);
 $copy = wtf_copy($big);
 foreach ($copy as $key => $text) wtf_check(strlen($text) <= 3800 && strlen($text) > 1000 && mb_check_encoding($text, 'UTF-8'), "$key: at most 3800 bytes");
-wtf_check(str_starts_with($copy['threat_steps'], 'n150 ') && preg_match('/\n19\d more entries are not shown here\.$/', $copy['threat_steps_more']) === 1, 'the alarm comes first, and it says how much is missing');
+wtf_check(array_slice($order($copy), 0, 2) === ['n1', 'n150'] && preg_match('/\n19\d more entries are not shown here\.$/', $copy['threat_steps_more']) === 1, 'the most detections and the alarm come first, and it says how much is missing');
 $sent = westy_untrusted_fields($copy);
 wtf_check($sent['truncated'] === false && !str_contains(implode('', $sent['fields']), '[truncated by server]'), 'the server has nothing left to cut');
 $many = wtf_copy($details(['nodes' => array_map(static fn(int $n): array => bd_test_incident_node($n), range(1, 200))]));
@@ -264,11 +264,17 @@ wtf_check(count($nodes) === 86 && count($found) === 79 && $last === 'n86', 'the 
 $seen = westy_threat_activity_text([$job(650, ['payload' => $check, 'picked_at' => '2026-12-21 09:18:56'])], $real33, [], [], true, $rows);
 $copy = wtf_copy($real33, $seen['ours'], $seen['likely']);
 $steps = $copy['threat_steps'] . "\n" . $copy['threat_steps_more'];
-wtf_check(array_slice($order($copy), 0, 2) === ['n2', $last], 'the alarm, then the entry with the most detections: ' . implode(' ', $order($copy)));
+wtf_check($order($copy)[0] === $last && $order($copy)[1] === 'n2', 'the entry with the most detections, then the alarm: ' . implode(' ', $order($copy)));
 preg_match("/^$last .*?(?=^n\d+ |\z)/ms", $steps, $m);
 foreach (["$last process", 'detections: 60', 'at: 2026-12-21 11:29:32', 'name: powershell.exe', 'started by: codex.exe', 'command: ', 'pid: 3006', 'LIKELY OWN CHECK: job 706, Westy\'s check "startup", blocked by the antivirus. Likely, not certain'] as $words) wtf_check(str_contains($m[0] ?? '', $words), "it says: $words: " . ($m[0] ?? 'nothing'));
 foreach (range(62, 86, 4) as $id) wtf_check(in_array("n$id", $order($copy), true), "every entry with a detection is there: n$id");
-wtf_check(str_contains($copy['threat_steps_more'], ' more entries are not shown here.') && array_filter($order($copy), static fn(string $id): bool => (int)substr($id, 1) > 2 && (int)substr($id, 1) < 59) !== range(3, 58), 'files that nothing was found on are what is left out');
+$gone = array_diff(array_column($nodes, 'id'), $order($copy));
+wtf_check($gone !== [] && array_filter($nodes, static fn(array $node): bool => in_array($node['id'], $gone, true) && $node['kind'] !== 'file') === []
+    && str_contains($copy['threat_steps_more'], count($gone) . ' more entries are not shown here.'), 'only files that nothing was found on are left out: ' . implode(' ', $gone));
+$busy = wtf_copy($details(['nodes' => [...array_map(static fn(int $n): array => bd_test_incident_node($n, ['trigger' => true, 'path' => 'C:\\Windows\\Temp\\' . str_repeat('a', 200) . "$n.exe"]), range(1, 40)), bd_test_incident_node(41)], 'detections' => array_fill(0, 3, ['name' => 'Sample', 'by' => '', 'at' => null, 'nodes' => ['n1', 'n41', 'n41']])]));
+$hits = wtf_copy($details(['nodes' => array_map(static fn(int $n): array => bd_test_incident_node($n, ['trigger' => $n === 41, 'path' => 'C:\\Windows\\Temp\\' . str_repeat('a', 200) . "$n.exe"]), range(1, 41)), 'detections' => [['name' => 'Sample', 'by' => '', 'at' => null, 'nodes' => array_map(static fn(int $n): string => "n$n", range(1, 20))], ['name' => 'Other', 'by' => '', 'at' => null, 'nodes' => array_map(static fn(int $n): string => "n$n", range(21, 40))]]]));
+wtf_check(array_slice($order($hits), 0, 3) === ['n1', 'n41', 'n2'] && count($order($hits)) < 40, 'many detections do not push out the alarm');
+wtf_check(array_slice($order($busy), 0, 3) === ['n1', 'n41', 'n2'] && count($order($busy)) < 41, 'many alarms do not push out an entry with detections, and one that raised the alarm wins a tie');
 wtf_check(str_contains($copy['threat'], '64 more detections are not listed here.'), 'and the detections that are not listed are counted');
 wtf_check($seen['matched_job_id'] === null && count($seen['likely']) === 7 && preg_match('/^Job 706: 2026-12-21 11:29:22 to 2026-12-21 11:29:34, Westy\'s check "startup", started by Westy, blocked by the antivirus\. LIKELY OWN CHECK: n86$/m', $seen['text']) === 1
     && preg_match('/^Job 700: .* Westy\'s check "file", started by Westy, finished\. LIKELY OWN CHECK: n62$/m', $seen['text']) === 1 && str_contains($seen['text'], 'likely, not certain') && str_contains($seen['text'], 'SAME BEGINNING AS n2') && !str_contains($seen['text'], 'starts a check of Westy. That fits'), 'each check is named with its entry, and none counts as proven: ' . $seen['text']);
@@ -290,7 +296,12 @@ $two = $one([], [], [], [bd_test_incident_node(3, ['name' => 'powershell.exe', '
 wtf_check(str_contains($two['text'], 'LIKELY OWN CHECK, but only one of these, and the others stay unexplained: n2, n3') && str_starts_with($two['likely']['n3'], 'It or another entry is'), 'a second PowerShell at that time is not explained away: ' . $two['text']);
 $same = $one([], [], [], [bd_test_incident_node(4, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'powershell.exe', 'pid' => 5, 'at' => $t('11:29:33')])]);
 wtf_check(str_contains($same['text'], 'LIKELY OWN CHECK: n2, n4'), 'two entries of one process are one');
-wtf_check($one([], [], [], [bd_test_incident_node(4, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'powershell.exe', 'pid' => 7, 'at' => $t('11:29:33')])])['likely'] === $one()['likely'], 'but not a process that it started');
+foreach (['a process that it started' => ['pid' => 7], 'its number used again later' => ['at' => $t('15:00:00')]] as $what => $with) wtf_check($one([], [], [], [bd_test_incident_node(4, $with + ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'powershell.exe', 'pid' => 5, 'at' => $t('11:29:33')])])['likely'] === $one()['likely'], "but not $what");
+$both = westy_threat_activity_text([], $details(['nodes' => [bd_test_incident_node(1, ['name' => 'codex.exe', 'parent' => 'eightwestagent.exe', 'pid' => 4, 'at' => $t('11:29:30')]), bd_test_incident_node(2, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'codex.exe', 'pid' => 5, 'at' => $t('11:29:32')]),
+    bd_test_incident_node(3, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'powershell.exe', 'pid' => 5, 'at' => $t('15:00:05')])], 'links' => [$link(1, 2)]]), [], [], true, [706 => $rows[706], 707 => ['id' => 707, 'check' => 'tasks', 'picked_at' => '2026-12-21 15:00:00', 'finished_at' => '2026-12-21 15:00:10'] + $rows[706]]);
+wtf_check(array_keys($both['likely']) === ['n2'], 'and that number in the time of a later check is not that check');
+$tie = westy_threat_activity_text([], $details(['nodes' => [bd_test_incident_node(1, ['name' => 'codex.exe', 'parent' => 'eightwestagent.exe']), bd_test_incident_node(2, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'codex.exe', 'at' => $t('11:29:32')])], 'links' => [$link(1, 2)]]), [], [], true, [706 => $rows[706], 707 => ['id' => 707, 'check' => 'file', 'check_result' => null, 'status' => 'done'] + $rows[706]]);
+wtf_check($tie['likely'] === [] && str_contains($tie['text'], 'Job 706: ') && str_contains($tie['text'], 'Job 707: '), 'two checks at the same time: neither is named');
 $wide33 = $real33; $wide33['incident'] = bd_test_incident(7, ['kind' => 'extended', 'computer' => null, 'computer_count' => 2]);
 wtf_check(westy_threat_activity_text([], $wide33, [], [], true, $rows)['likely'] === [], 'with several computers nobody knows on which one the entry was');
 $crowd = westy_threat_activity_text(array_map(static fn(int $n): array => $job($n), range(100, 139)), $real33, array_map(static fn(int $n): string => "Update: computer $n " . str_repeat('x', 230), range(1, 10)), [], true, $rows, ['Relay: here.']);
