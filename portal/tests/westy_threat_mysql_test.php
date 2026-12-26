@@ -505,7 +505,7 @@ $p->exec("UPDATE jobs SET status='expired', finished_at=NULL WHERE id=$silent");
 $found = westy_threat_activity($p, 3, $wide([$agentShell(1, '2026-12-19T09:00:00Z', "$ownScript # silent", ['trigger' => true])]));
 check(preg_match("/^Job $silent on computer 4: .* never answered\. SAME COMMAND AS n1$/m", $found['text']) === 1 && $found['matched_job_id'] === null && !str_contains($found['text'], 'has no run of it'), 'such a job is told, and confirms nothing: ' . $found['text']);
 $p->exec("INSERT INTO script_runs(id,tenant_id,script_name) VALUES(71,1,'Mine'),(72,2,'Of another tenant')");
-check(westy_threat_run_names($p, [71, null, '71', 72, 73]) === [71 => 'Mine'] && westy_threat_run_names($p, [null]) === [], 'the names of runs are read together, and only of this tenant');
+check(script_run_names($p, [71, null, '71', 72, 73]) === [71 => 'Mine'] && script_run_names($p, [null]) === [], 'the names of runs are read together, and only of this tenant');
 $p->exec('DELETE FROM script_runs');
 $reset();
 $p->exec('DELETE FROM westy_threat_diagnoses');

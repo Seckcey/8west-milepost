@@ -422,7 +422,8 @@ function westy_threat_jobs(PDO $pdo, int $agentId, array $details, ?array $elsew
         LIMIT " . ($then === null ? WESTY_THREAT_JOBS : WESTY_THREAT_JOBS_THEN));
     $st->execute([$agentId, ...($elsewhere === null ? [] : [$agentId]), tenant_require(), ...($then['params'] ?? [$to, $from]), ...$ours['params'], ...($elsewhere['params'] ?? []), gmdate('Y-m-d H:i:s', westy_threat_alarm($details))]);
     $jobs = $st->fetchAll(PDO::FETCH_ASSOC);
-    $called = westy_threat_run_names($pdo, array_column($jobs, 'script_run_id'));
+    require_once __DIR__ . '/script_run_view.php';
+    $called = script_run_names($pdo, array_column($jobs, 'script_run_id'));
     foreach ($jobs as &$job) $job['run_name'] = $job['script_run_id'] === null ? null : ($called[$job['script_run_id']] ?? 'not known');
     unset($job);
     return $jobs;
@@ -557,14 +558,6 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
     if ($jobless > 0) $text .= "\n$jobless more jobs are not shown here.";
     if (count($left) > $jobless) $text .= "\n" . (count($left) - $jobless) . ' more lines about Milepost\'s own work are not shown here.';
     return ['text' => $text, 'matched_job_id' => $whole, 'ours' => $ours + array_diff_key($other, $fits['likely']), 'likely' => $fits['likely']];
-}
-
-/** The names of the scripts that people ran on several computers, by run. @return array<int,string> */
-function westy_threat_run_names(PDO $pdo, array $runs): array
-{
-    $runs = array_values(array_unique(array_filter($runs, static fn(mixed $id): bool => $id !== null)));
-    return $runs === [] ? [] : tenant_query($pdo, 'SELECT id, script_name FROM script_runs WHERE tenant_id = ? AND id IN (' . implode(',', array_fill(0, count($runs), '?')) . ')',
-        [tenant_require(), ...$runs])->fetchAll(PDO::FETCH_KEY_PAIR);
 }
 
 /** Whether these entries raised every alarm of the threat, or without $every one of them, themselves or through what they started. Never when an alarm may be missing here. */
