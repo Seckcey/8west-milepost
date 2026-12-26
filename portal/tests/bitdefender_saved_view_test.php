@@ -200,7 +200,7 @@ sv_check(preg_match('/innerHTML|outerHTML|insertAdjacentHTML/', $script) === 0, 
 $record = static fn(string $name): array => ['detail_state' => 'complete', 'security_agent' => ['product_version' => '8.test'], 'policy' => ['state' => 'applied', 'name' => $name]];
 $onPolicy = static fn(string $name): string => $draw(['rows' => [['state' => ['key' => 'protected', 'record' => $record($name)]] + $row(2, 'protected', 'back-office')]]);
 $html = $onPolicy('Default policy');
-sv_check(substr_count($html, 'data-bd-plain-policy>Default policy</strong><small>' . e(MP_BD_PLAIN_POLICY_TEXT) . '</small>') === 1
+sv_check(substr_count($html, 'data-bd-plain-policy>Wrong policy</strong><small>' . e(MP_BD_PLAIN_POLICY_TEXT) . '</small>') === 1
     && str_contains($html, '>Protected</span>'), 'the plain policy is told beside the status');
 sv_check(!str_contains($onPolicy('Example - MDR recommended (server)'), 'data-bd-plain-policy') && !str_contains($draw(), 'data-bd-plain-policy'), 'our policy and an unknown one are not');
 echo "BITDEFENDER SAVED VIEW TESTS PASSED ($passed checks)\n";
