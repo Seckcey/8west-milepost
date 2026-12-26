@@ -60,8 +60,10 @@ function westy_threat_own_shells(array $details): array
     $nodes = array_column($details['nodes'], null, 'id');
     $from = [];
     foreach ($details['links'] as $link) if (isset($nodes[$link['from']], $nodes[$link['to']])) $from[$link['to']][] = $link['from'];
-    // The bare name, or a program in the folder of the Agent. Anyone can make a folder with this name elsewhere.
-    $is = static fn(string $program, string $file): bool => preg_match('~\A(?:(?:[A-Z]:|\\\\Device\\\\HarddiskVolume\d+)\\\\Program Files\\\\8 West IT\\\\Agent\\\\(?:Runtime\\\\)?)?' . preg_quote($file, '~') . '\z~i', $program) === 1;
+    // The bare name, or the program where it is installed: the Agent, and its module in the folder of its version (ModulePin.StorePath).
+    // Anyone can make a folder with this name elsewhere.
+    $is = static fn(string $program, string $file): bool => strcasecmp($program, $file) === 0 || preg_match('~\A(?:[A-Z]:|\\\\Device\\\\HarddiskVolume\d+)\\\\Program Files\\\\8 West IT\\\\Agent\\\\'
+        . ($file === 'codex.exe' ? 'modules\\\\execution\\\\(?=[\d.]{1,32}\\\\)\d+\.\d+\.\d+\\\\' : '') . preg_quote($file, '~') . '\z~i', $program) === 1;
     $shells = [];
     foreach ($nodes as $id => $node) {
         if ($node['kind'] !== 'process' || $node['at'] === null || !$is($node['parent'], 'codex.exe')) continue;
