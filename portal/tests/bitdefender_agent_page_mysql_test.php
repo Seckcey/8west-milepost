@@ -78,7 +78,7 @@ $with(array_fill_keys(['customer_modules_enabled', 'customer_logs_enabled', 'cus
 $same([404, 404], [$send(1, $page)[0], $send(1, $page, $module())[0]], 'all three switched off');
 $has($send(1, 'agent.php?id=10')[1], ['</html>'], ['id="bitdefender-agent"'], 'and no card');
 $with([]);
-$has($send(1, 'agent.php?id=10')[1], ['id="bitdefender-agent"', '<h3>Bitdefender on this computer</h3>', 'Switch modules, collect logs, uninstall.', 'Open Bitdefender on this computer', 'href="bitdefender_agent.php?id=10"'], ['id="bitdefender-network"'], 'the way in is on the page of the computer');
+$has($send(1, 'agent.php?id=10')[1], ['id="bitdefender-agent"', '<h3>Bitdefender on this computer</h3>', 'See its modules, collect logs, uninstall.', 'Open Bitdefender on this computer', 'href="bitdefender_agent.php?id=10"'], ['id="bitdefender-network"'], 'the way in is on the page of the computer');
 $has($send(3, 'agent.php?id=10')[1], ['</html>'], ['id="bitdefender-agent"'], 'not for a technician');
 [$status, $html, $headers] = $send(1, "$page&client=1&fragment=1");
 $same([200, 'bitdefender-agent', ['GET control']], [$status, $headers['x-milepost-fragment'] ?? null, $g->asked], 'the section asks once');
@@ -100,7 +100,7 @@ foreach ([['module' => 'other'], ['enabled' => '2'], ['form' => 'x']] as $bad) $
 $pdo->exec('RENAME TABLE bitdefender_agent_work TO away');
 $has($section(), ['>Modules</h2>'], ["Bitdefender's logs</h2>", 'Uninstall Bitdefender</h2>'], 'without the table only modules');
 foreach ([$logs(), $uninstall()] as $post) $same([400, [], 0], [$send(1, $page, $post)[0], $g->asked, $rows()], 'without the table: its form is refused');
-$has($send(1, 'agent.php?id=10')[1], ['id="bitdefender-agent"', 'Switch modules.'], ['collect logs', 'uninstall.'], 'the card too');
+$has($send(1, 'agent.php?id=10')[1], ['id="bitdefender-agent"', 'See its modules.'], ['collect logs', 'uninstall.'], 'the card too');
 $pdo->exec('RENAME TABLE away TO bitdefender_agent_work');
 // The page was open in the background while someone moved the computer to another client: nothing of that one comes under the old name.
 $g->asked = [];
@@ -129,13 +129,30 @@ $send(1, $page);
 $records([1 => 10, 3 => 11]);
 
 /* ── Modules ── */
-$g->modules = ['device_control' => 'disabled', 'content_control' => 'unknown'];
-$has($section(), ['Firewall: On → Off.</strong> Milepost asks Bitdefender to change only this module.', 'Device control: Off → On.', 'Not known', 'Without it the computer would have no protection.', 'id="bd-switch-firewall"', 'newest version', 'ask for a restart'],
-    ['id="bd-switch-antimalware"', 'id="bd-switch-power_user"', 'id="bd-switch-content_control"', 'endpoint'], 'each module, what changes, and why another one can not');
-foreach (['another state' => [['modules' => ['firewall' => 'enabled', 'device_control' => 'enabled']], [], 'By now the modules at Bitdefender are not as you saw them.'],
+// As nearly every computer is: a module that Milepost never changes is off. It may be not installed, so nothing can be changed.
+$unreadable = e(MP_BD_ACTION_REASONS['modules_unreadable']);
+foreach (["by the Gateway's word" => ['modules_unreadable', []], "by the modules' states" => ['', ['user_control' => 'disabled', 'power_user' => 'disabled']]] as $what => [$can, $states]) {
+    [$g->can, $g->modules] = [['set_module' => $can], $states];
+    $html = $section();
+    $has($html, ["<p class=\"bd-notice\">$unreadable</p>", 'id="bd-modules"', '<strong>Firewall</strong>', '<strong>User control</strong>', 'Off can also mean that a module is not installed.', 'id="bd-collect-logs"', 'id="bd-do-uninstall"'],
+        ['id="bd-switch-', '<details', '<th scope="col">Change</th>', 'Milepost never changes this one'], "the list without a switch, $what");
+    $same([1, 16, 32], [substr_count($html, $unreadable), substr_count($html, 'data-label="State"'), substr_count(substr($html, strpos($html, 'id="bd-modules"'), strpos($html, "Bitdefender's logs</h2>") - strpos($html, 'id="bd-modules"')), '<td')], "it is said once, $what");
+    $refused($module(), MP_BD_ACTION_REASONS['modules_unreadable'], "nor may one be sent, $what");
+}
+$g->can = [];
+$g->modules = ['device_control' => 'disabled'];
+$html = $section();
+$has($html, ['Here you can only switch <a href="#bd-module-device_control">Device control</a> on.', 'id="bd-switch-device_control"', 'Device control: Off → On.', e("Can't be changed here now."), 'Without it the computer would have no protection.'], [$unreadable, 'id="bd-switch-firewall"'], 'while one is off, only that one can be switched');
+$refused($module(), MP_BD_ACTION_REASONS['modules_unreadable'], 'and no other one may be sent');
+$g->modules = ['encryption' => 'unknown'];
+$has($section(), ['id="bd-switch-firewall"'], [$unreadable, 'Off can also mean'], 'with nothing off there is no word about it');
+$g->modules = [];
+$has($section(), ['Firewall: On → Off.</strong> Milepost asks Bitdefender to change only this module.', 'Not known', 'Without it the computer would have no protection.', 'id="bd-switch-firewall"', 'newest version', 'ask for a restart'],
+    ['id="bd-switch-antimalware"', 'id="bd-switch-power_user"', 'id="bd-switch-content_control"', $unreadable, 'endpoint'], 'each module, what changes, and why another one can not');
+foreach (['another state' => [['modules' => ['device_control' => 'disabled']], [], 'By now the modules at Bitdefender are not as you saw them.'],
     'another record' => [[], ['record' => $ref(2)], 'another record at Bitdefender'], 'another name' => [[], ['computer_name' => 'PC-99'], MP_BD_ACTION_REASONS['computer_changed']],
     'the wrong direction' => [[], ['enabled' => '1'], 'This change is not possible now.'], 'antimalware' => [[], ['module' => 'antimalware'], 'Milepost never changes this one.'],
-    'power user' => [[], ['module' => 'power_user'], 'With it on, the person at the computer'], 'busy at Bitdefender' => [['can' => ['set_module' => 'in_progress']], [], MP_BD_ACTION_MODULE_WAITS]] as $what => [$state, $post, $why]) {
+    'content control' => [[], ['module' => 'content_control'], "This belongs to Bitdefender's web protection."], 'power user' => [[], ['module' => 'power_user'], 'With it on, the person at the computer'], 'busy at Bitdefender' => [['can' => ['set_module' => 'in_progress']], [], MP_BD_ACTION_MODULE_WAITS]] as $what => [$state, $post, $why]) {
     $post += $module();
     $before = clone $g;
     foreach ($state as $key => $value) $g->$key = $value;
@@ -202,6 +219,9 @@ $first = (int)$one('SELECT MAX(id) FROM bitdefender_actions');
 $pdo->exec("INSERT INTO bitdefender_actions(tenant_id,client_id,agent_id,customer_id,kind,subject,target_ref,request_json,idempotency_key,state,reason,requested_by,requested_name,created_at,settled_at)
     SELECT tenant_id,client_id,agent_id,customer_id,kind,subject,target_ref,JSON_SET(request_json,'$.module','device_control'),UUID(),'refused','in_progress',4,'Robin Vale',created_at,settled_at FROM bitdefender_actions WHERE id=$first");
 $has($section(), ['Switch Firewall off: Milepost could not find out', 'ask for the same one again: Switch Firewall off.', 'Switch Device control off: not done.', e(MP_BD_ACTION_MODULE_WAITS)], [], 'both are shown, so it is clear which one to repeat');
+$g->modules = ['user_control' => 'disabled'];
+$has($section(), ['Switch Firewall off: Milepost could not find out', 'Switch Device control off: not done. ' . MP_BD_AGENT_MODULE_WAITED, $unreadable], ['ask for the same', 'ask for it again', 'id="bd-switch-'], 'but nobody is told to repeat what is refused here now');
+$g->modules = [];
 $pdo->exec("UPDATE bitdefender_actions SET reason='modules_unreadable' WHERE id>$first");
 $has($section(), ['Switch Device control off: not done.'], ['Switch Firewall off:', 'ask for the same one again'], 'a refusal for another reason is not about the earlier one');
 $pdo->exec("UPDATE bitdefender_actions SET reason='in_progress' WHERE id>$first");
@@ -224,7 +244,7 @@ bd_agent_test_ends($g, 'succeeded', '', $g->modules + bd_test_module_states());
 $has($section(), ['Firewall was switched off', 'Bitdefender reported before and after: Firewall: On → Off.', 'Changed too, although nobody asked for it:</strong> Device control: On → Off.', 'Avery Quinn'],
     ['data-bd-again', 'Antimalware: On →'], 'what was reported before and after, only the differences');
 $same(['GET receipt', 'GET control'], $g->asked, 'and the computer is read again');
-$has($send(1, 'agent.php?id=10')[1], ['Switch modules, collect logs, uninstall.'], ['Firewall was'], 'what is over is not on the card');
+$has($send(1, 'agent.php?id=10')[1], ['See its modules, collect logs, uninstall.'], ['Firewall was'], 'what is over is not on the card');
 $before = $g->actions;
 $pdo->exec("UPDATE bitdefender_actions SET state='running', settled_at=NULL, result_json=NULL, open_key='set_module:x'");
 bd_agent_test_ends($g, 'failed', 'other_modules_changed', $g->modules + bd_test_module_states());
