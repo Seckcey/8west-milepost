@@ -29,8 +29,8 @@ $action = static fn(string $kind, array $set = []): array => $set + ['id' => 5, 
 $over = ['state' => 'done', 'settled_at' => '2026-12-24 10:01:00'];
 $work = static fn(string $kind, string $step, array $set = []): array => $set + ['id' => 9, 'kind' => $kind, 'step' => $step, 'reason' => '', 'action_id' => 5, 'transfer_id' => 3, 'file_name' => 'ST_PC-10_2026-12-24.zip',
     'file_bytes' => 48234567, 'requested_by' => 1, 'created_at' => '2026-12-24 10:00:00', 'ended_at' => null];
-$live = static function (array $computer = [], array $states = []) use ($ref): array {
-    $live = bd_test_control([], $ref, $computer);
+$live = static function (array $computer = [], array $states = [], array $can = []) use ($ref): array {
+    $live = bd_test_control([], $ref, $computer, $can);
     foreach ($live['modules'] as &$module) $module['state'] = $states[$module['name']] ?? $module['state'];
     return $live;
 };
@@ -48,13 +48,17 @@ $removed = ['uninstall' => $action('uninstall', $over), 'removal' => $work('remo
 echo json_encode([
     'asking' => $draw(['asking' => true]),
     'askingAgain' => $draw(['asking' => true], ['module' => $action('set_module')]),
-    'ready' => $draw(['live' => $live([], ['device_control' => 'disabled', 'edr_sensor' => 'disabled', 'content_control' => 'unknown'])]),
+    'ready' => $draw(['live' => $live()]),
+    // As nearly every computer is: some modules are off, so none can be changed.
+    'unreadable' => $draw(['live' => $live([], ['user_control' => 'disabled', 'device_control' => 'disabled', 'power_user' => 'disabled'], ['set_module' => 'modules_unreadable'])]),
+    'oneOff' => $draw(['live' => $live([], ['device_control' => 'disabled'])]),
     'hostile' => $draw(['live' => $live(['name' => $hostile]), 'check' => ['place' => true, 'replacement' => ['agent_id' => 8, 'name' => $hostile, 'state' => 'proposed']] + $check]),
     'refused' => $draw(['refusal' => MP_BD_ACTION_REASONS['busy']]),
     'switching' => $draw(['live' => []], ['module' => $action('set_module')]),
     // It is not known what came of it, so the page goes on asking. Meanwhile it only explains why no module can be changed.
     'unsure' => $draw(['live' => $live()], ['module' => $action('set_module', ['state' => 'unknown'])]),
-    'switched' => $draw(['live' => $live([], ['firewall' => 'disabled', 'device_control' => 'disabled'])], ['module' => $action('set_module', $over + ['result_json' => json_encode(['before' => ['isolated' => false, 'modules' => $modules],
+    // Someone has switched the firewall on again since.
+    'switched' => $draw(['live' => $live([], ['device_control' => 'disabled'])], ['module' => $action('set_module', $over + ['result_json' => json_encode(['before' => ['isolated' => false, 'modules' => $modules],
         'after' => ['isolated' => false, 'modules' => ['firewall' => 'disabled', 'device_control' => 'disabled'] + $modules]])])]),
     'collecting' => $draw(['live' => []], ['logs' => $work('logs', 'collect'), 'collect' => $action('collect_logs', ['result_json' => '{"progress":"working"}'])]),
     'waiting' => $draw(['live' => $live()], ['logs' => $work('logs', 'collect', ['reason' => 'offline'])]),
@@ -125,7 +129,27 @@ try {
   await t.page.locator('#bd-switch-firewall').waitFor();
   assert.match(await t.page.locator('#bd-module-firewall').textContent(), /Firewall: On → Off\. Milepost asks Bitdefender to change only this module\./);
 
+  await t.page.close();
+
+  // Nothing can be changed: the list says so once, and has no switch. The other parts are as ever.
+  t = await open(drawn.unreadable, []);
+  assert.equal(await t.card.getByText('use Reconfigure agent in GravityZone', { exact: false }).count(), 1);
+  assert.deepEqual(await t.page.locator('#bd-modules th').allTextContents(), ['Module', 'State']);
+  assert.equal(await t.page.locator('#bd-modules :is(details, form, button)').count(), 0);
+  assert.deepEqual([await t.page.locator('#bd-collect-logs').count(), await t.page.locator('#bd-do-uninstall').count()], [1, 1]);
+  await t.page.close();
+
+  // While one is off, the note leads to its row.
+  t = await open(drawn.oneOff, []);
+  await t.card.getByRole('link', { name: 'Device control' }).press('Enter');
+  assert.equal(await t.page.evaluate(() => document.querySelector(':target')?.id), 'bd-module-device_control');
+  await t.page.keyboard.press('Tab');
+  assert.equal(await t.page.evaluate(() => document.activeElement.id), 'bd-why-device_control');
+  await t.page.close();
+
   // One press is one request, with what the person saw.
+  t = await open(drawn.ready, []);
+  await t.page.locator('#bd-module-firewall summary').press('Enter');
   const shown = await t.page.locator('#bd-module-firewall form').evaluate(form => Object.fromEntries(new FormData(form)));
   assert.deepEqual([shown.action, shown.module, shown.enabled, shown.computer_name, shown.seen.length], ['module_change', 'firewall', '0', 'PC-10', 64]);
   const button = t.page.locator('#bd-switch-firewall');

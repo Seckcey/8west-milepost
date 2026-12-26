@@ -32,7 +32,7 @@ remained unknown, so this UI acceptance does not establish new endpoint protecti
 | Check an already-requested installation | Computer panel, live installation review or approved receipt worker | Reads live provider evidence (never saved status); recovers and reconciles existing installations and creates no installation job |
 | Cut a computer off from the network or reconnect it | Active tenant admin | When switched on, open the **Network** card on a Windows computer's page (or **Stop it from spreading** on a threat page), check Bitdefender's live state, and press **Cut off from the network** (typing the computer's Bitdefender name for a server) or **Reconnect**. Technicians can open the page to check whether a computer is cut off. |
 | Exclude an alert from Milepost's Agent or remove an exclusion | Active tenant admin | When switched on (with **Threats** on for adding), open **Exclude this alert…** / **Exclude an alert…** on a threat page where Milepost's own Windows Agent started the flagged program, choose up to 100 connected clients, and press **Exclude this alert**; remove Milepost-shaped exclusions for this tenant's clients under **Excluded alerts**. Technicians can view **Excluded alerts**. |
-| Switch a Bitdefender module on or off on one computer | Active tenant admin | When switched on, open **Bitdefender on this computer** on a Windows computer's page (under **Run**), check Bitdefender's live module list, and switch one of the seven changeable modules on or off (never Antimalware, Power user, web-protection parts, paid extras or any module on a server). |
+| See or switch a Bitdefender module on one computer | Active tenant admin | When switched on, open **Bitdefender on this computer** on a Windows computer's page (under **Run**) to see Bitdefender's live module list. Switching one of the six changeable modules on or off is offered only while every other standard module is reported On (never Antimalware, Power user, web protection, paid extras or any module on a server); on nearly every computer nothing can be switched here, so use **Reconfigure agent** in GravityZone. |
 | Collect Bitdefender's logs from one computer | Active tenant admin | When switched on (with file transfer on and `bitdefender_agent_work` present), open **Bitdefender on this computer** on a Windows computer's page and press **Collect the logs**; Milepost's Agent prepares the folder, Bitdefender collects its logs, and Milepost's Agent copies the file back for the requesting administrator to download for 24 hours and deletes the copy on the computer. |
 | Uninstall Bitdefender from one computer | Active tenant admin | When switched on (with `bitdefender_agent_work` present), open **Bitdefender on this computer** on a Windows computer's page (or the link in a replacement section), review the checks (Windows workstations only, no paid order, and a recorded replacement first for an included place when moving is on), type the computer's Bitdefender name and press **Uninstall Bitdefender**; Milepost's Agent checks the computer itself to confirm **Removed**. |
 | Edit company, package, policy, license or MDR setup | Authorized GravityZone operator | GravityZone owns these settings; Milepost does not sell or edit them (switching a module on one workstation is separate) |
@@ -1801,39 +1801,70 @@ Bitdefender.").
 ## Change a Bitdefender module on a computer
 
 When `security_gateway.customer_modules_enabled` is on for a tenant, an active tenant administrator
-can switch one Bitdefender module at a time on or off on a Windows workstation. Only administrators
-can open this page; technicians and other roles do not see the card and receive HTTP 404 ("Computer
-not found.") from `bitdefender_agent.php`.
+can see Bitdefender's live module list on a Windows computer and, when it is safe, switch one
+Bitdefender module at a time on or off on a Windows workstation. Only administrators can open this
+page; technicians and other roles do not see the card and receive HTTP 404 ("Computer not found.")
+from `bitdefender_agent.php`.
+
+**On nearly every computer, nothing can be switched here.** Bitdefender reports **Off** both for a
+module that is off in the applied policy and for one that is not installed. Sending a change sends
+the whole module list, and a module sent as off can be uninstalled. So Milepost offers a change of
+one module only while every other standard module is reported **On**. The 12 standard modules are
+all 16 except the four extras (**Encryption**, **Update management**, **Integrity monitoring** and
+**Container protection**). On nearly every computer, **User control**, **Device control** or
+**Power user** is off, so there is no switch. To change a module on those computers, use
+**Reconfigure agent** in GravityZone, which can add or remove single modules.
 
 **Where.** On a Windows computer's page (`agent.php`, under the **Run** tab), the **Bitdefender on
 this computer** card appears below **Bitdefender protection** (and **Network**, when isolation is
-on). It asks Bitdefender nothing on page load: it lists the enabled actions (or the latest still-open
-change or Agent work) and links through **Open Bitdefender on this computer** to
-`bitdefender_agent.php`. Opening `bitdefender_agent.php` loads at once and asks Bitdefender live
-("Asking Bitdefender about this computer. This can take a minute…", or **Show it** without
-JavaScript). **What is on is always Bitdefender's live answer** ("Bitdefender's answer at HH:MM UTC,
-for …."), never a saved status. While another change or Agent work on the page is under way, the
-list is hidden ("The list of modules comes back when the work on this page is over. The page updates
-by itself; you can leave it and come back."). While an uninstall is open at Bitdefender, and once
-Bitdefender or Milepost's Agent has confirmed it, the **Modules** section is hidden. If it ends
-without either confirming it, the section comes back.
+on). It asks Bitdefender nothing on page load: it lists what is enabled ("See its modules",
+"collect logs", "uninstall") or the latest still-open change or Agent work, and links through
+**Open Bitdefender on this computer** to `bitdefender_agent.php`. Opening `bitdefender_agent.php`
+loads at once and asks Bitdefender live ("Asking Bitdefender about this computer. This can take a
+minute…", or **Show it** without JavaScript). **What is on is always Bitdefender's live answer**
+("What Bitdefender reported at HH:MM UTC for ….", followed by "Off can also mean that a module is
+not installed." whenever any module is reported **Off**), never a saved status. While another
+change or Agent work on the page is under way, the list is hidden ("The list of modules comes back
+when the work on this page is over. The page updates by itself; you can leave it and come back.").
+While an uninstall is open at Bitdefender, and once Bitdefender or Milepost's Agent has confirmed
+it, the **Modules** section is hidden. If it ends without either confirming it, the section comes
+back.
 
 **What is shown.** Under **Modules**, the table lists all 16 Bitdefender modules in the Security
-Gateway's order with **State** (**On**, **Off** or **Not known**) and **Change**: Antimalware,
-Advanced threat control, Anti-exploit protection, Network attack defense, Firewall, Content control,
-Antiphishing, Traffic scan, User control, Device control, EDR sensor, Power user, Encryption, Update
-management, Integrity monitoring and Container protection. Only seven of them can be switched in
-Milepost: **Advanced threat control**, **Anti-exploit protection**, **Network attack defense**,
-**Firewall**, **Content control**, **Device control** and **EDR sensor**. Opening **Switch on…** or
-**Switch off…** shows what the computer gains or loses (switching **Firewall** off notes to check
-that Windows Firewall is on; switching **EDR sensor** off notes "Milepost then gets no more threats
-from this computer."; switching any module off notes "It stays off until someone switches it on
-again."), then **Switch `<Module>` on** or **Switch `<Module>` off**. Before sending, Milepost
-re-reads Bitdefender live (and the client's plan when switching **EDR sensor** on) and refuses
-without sending if the computer moved to another client, linked to another Bitdefender record,
-changed its Bitdefender name, or any module changed from what the person saw ("By now the modules at
-Bitdefender are not as you saw them. Nothing was sent. Look at them again before you change one.").
-Each drawn form carries a one-time key so submitting it again never sends the change twice.
+Gateway's order with **State** (**On**, **Off** or **Not known**): Antimalware, Advanced threat
+control, Anti-exploit protection, Network attack defense, Firewall, Content control, Antiphishing,
+Traffic scan, User control, Device control, EDR sensor, Power user, Encryption, Update management,
+Integrity monitoring and Container protection. Only six of them can be switched in Milepost:
+**Advanced threat control**, **Anti-exploit protection**, **Network attack defense**, **Firewall**,
+**Device control** and **EDR sensor**.
+
+- **When no changeable module can be changed safely** (which is true on nearly every computer, and
+  whenever the Security Gateway refuses with `modules_unreadable`), the table shows **Module** and
+  **State** only, with no **Change** column and one note above it: "Milepost can't change this
+  safely: it can't tell which modules are installed on this computer, so changing one could remove
+  another. To change a module, use Reconfigure agent in GravityZone: it can add or remove single
+  modules."
+- **When exactly one of the six changeable modules is Off and every other standard module is On**,
+  only that one module can be switched on. When it is offered and no earlier change is open, the
+  note above the table says "Here you can only switch `<Module>` on. It is off, and changing any
+  other module from here could remove it. To change another module, use Reconfigure agent in
+  GravityZone: it can add or remove single modules." If that module cannot be offered or an earlier
+  change is open, the general "Milepost can't change this safely: …" note appears instead. The
+  **Change** column appears, and the other five changeable rows say "Can't be changed here now.
+  Change it in GravityZone." The non-changeable rows keep their own reasons.
+- **When all 12 standard modules are On** on a workstation and the Security Gateway allows changes,
+  the **Change** column appears and any of the six changeable modules can be switched off.
+
+Opening **Switch on…** or **Switch off…** shows what the computer gains or loses (switching
+**Firewall** off notes to check that Windows Firewall is on; switching **EDR sensor** off notes
+"Milepost then gets no more threats from this computer."; switching any module off notes "It stays
+off until someone switches it on again."), then **Switch `<Module>` on** or **Switch `<Module>`
+off**. Before sending, Milepost re-reads Bitdefender live (and the client's plan when switching
+**EDR sensor** on) and refuses without sending if the computer moved to another client, linked to
+another Bitdefender record, changed its Bitdefender name, or any module changed from what the
+person saw ("By now the modules at Bitdefender are not as you saw them. Nothing was sent. Look at
+them again before you change one."). Each drawn form carries a one-time key so submitting it again
+never sends the change twice.
 
 **Why some modules can't be changed here:**
 
@@ -1841,29 +1872,38 @@ Each drawn form carries a one-time key so submitting it again never sends the ch
   protection."
 - **Power user:** "With it on, the person at the computer could change protection settings. Change
   it in GravityZone." Milepost blocks it even if the Security Gateway allows it.
-- **Antiphishing**, **Traffic scan** and **User control:** "This is a part of Bitdefender's web
-  protection. Change it in GravityZone."
+- **Content control**, **Antiphishing**, **Traffic scan** and **User control:** "This belongs to
+  Bitdefender's web protection. Change it in GravityZone." **Content control** stands for the web
+  protection and is not changed here.
 - **Encryption**, **Update management**, **Integrity monitoring** and **Container protection:**
-  "This is a paid extra, or not meant for this kind of computer. Change it in GravityZone."
+  "This is a paid extra, or not meant for this kind of computer. Change it in GravityZone." Whether
+  any of these four is on or off does not hold another module back.
 - **EDR sensor (switching on only):** Milepost reads the client's Bitdefender plan through the
   provisioning identity. If the plan cannot be read, it says "Milepost doesn't know the client's
   Bitdefender plan, so it can't tell whether EDR is included." If the plan is not **Secure Plus**,
   **Secure Extra** or **Secure Unified**, it says "EDR can only be switched on here with the Secure
   Plus, Secure Extra or Secure Unified plan. This client has another plan." Switching **EDR sensor**
   off does not require reading the plan.
-- **State is Not known:** "Bitdefender doesn't say whether this is on."
-- **Gateway refusals:** If Bitdefender does not report all modules cleanly, Milepost blocks every
-  change ("This can't be changed safely. Bitdefender doesn't say everything about this computer's
-  modules, so a change could switch one off by mistake."). The Security Gateway can also mark one
-  module not changeable ("The Security Gateway doesn't allow a change of this module.") or disable
-  module changes for the tenant ("Changing modules is switched off at the Security Gateway for your
-  company."). The Security Gateway checks more when the change is sent, so a change that was offered
-  can still end as "…: not done. Bitdefender doesn't say everything about this computer's modules,
-  so a change could switch one off by mistake." Nothing was changed then.
+- **State is Not known:** "Bitdefender doesn't say whether this is on." A standard module in state
+  **Not known** also blocks changing any other module as unsafe.
+- **Unsafe to change and Gateway refusals:** Whenever another standard module is **Off** or **Not
+  known**, Milepost refuses the change with `modules_unreadable` ("Milepost can't change this
+  safely: it can't tell which modules are installed on this computer, so changing one could remove
+  another. To change a module, use Reconfigure agent in GravityZone: it can add or remove single
+  modules."). The Security Gateway refuses the same with `modules_unreadable` before anything is
+  sent. It also refuses with `modules_unreadable` for other things it cannot prove (the scan
+  engine, licensed extras, PHASR, or a relay or Exchange role). The Security Gateway can also mark
+  one module not changeable ("The Security Gateway doesn't allow a change of this module.") or
+  disable module changes for the tenant ("Changing modules is switched off at the Security Gateway
+  for your company."). Because the Security Gateway checks more when a change is sent, a change
+  that was offered can still end as "…: not done. Milepost can't change this safely: it can't tell
+  which modules are installed on this computer, so changing one could remove another. To change a
+  module, use Reconfigure agent in GravityZone: it can add or remove single modules." Nothing was
+  changed then.
 
 **Servers.** A computer counts as a server if either Bitdefender or Milepost's own operating system
 name says it is a server. Every changeable module is blocked on a server ("Modules are not changed
-on a server here, because Bitdefender may ask for a restart.").
+on a server here, because Bitdefender may ask for a restart. Change them in GravityZone.").
 
 **What Bitdefender may change besides.** Every module review warns of two side effects:
 
@@ -1873,31 +1913,37 @@ on a server here, because Bitdefender may ask for a restart.").
 The Security Gateway receipt also records every module's state before and after the change. Once a
 change settles with both readings, Milepost shows "Bitdefender reported before and after: …." If any
 other module changed state without being asked, the page highlights **"Changed too, although nobody
-asked for it:** …. If that is not wanted, switch it back, here or in GravityZone." When the Gateway
-settles a change as `failed` for `other_modules_changed`, the result says "…: done, but not only
-that. Other modules changed too. Compare what was on before and after."
+asked for it:** …. If that is not wanted, change it back in GravityZone." When the Gateway settles
+a change as `failed` for `other_modules_changed`, the result says "…: done, but not only that.
+Other modules changed too. Compare what was on before and after."
 
 **When the outcome is not known, and the 30-day hold.** While a module change is still open
 ("…: it is not known yet whether this was done. Milepost keeps asking, and doesn't send it again."),
-Milepost holds every module button on the page ("Milepost does not know yet whether the change above
-was done. You can change a module again when it does." / "Waiting for the change above.") and never
-resends the request. The Gateway follows a computer change for up to 24 hours; Milepost stops asking
-after 25 hours and settles it as unknown ("…: Milepost could not find out whether this was done.").
-Because Bitdefender may still carry out that change later (for example when an offline computer
-comes back on), changing a different module would send an outdated module list and could undo it.
-Once an unknown module change settles, the page shows: "If the list doesn't show this change, ask
-for the same one again: `Switch <Module> on/off`. Until Bitdefender shows it, for up to 30 days,
+Milepost holds any offered module button on the page ("Milepost does not know yet whether the
+change above was done. You can change a module again when it does." / "Waiting for the change
+above.") and never resends the request. The Gateway follows a computer change for up to 24 hours;
+Milepost stops asking after 25 hours and settles it as unknown ("…: Milepost could not find out
+whether this was done."). Because Bitdefender may still carry out that change later (for example
+when an offline computer comes back on), changing a different module would send an outdated module
+list and could undo it. Once an unknown module change settles — as long as the page would not
+refuse that module as unsafe now — the page shows: "If the list doesn't show this change, ask for
+the same one again: `Switch <Module> on/off`. Until Bitdefender shows it, for up to 30 days,
 another module can be refused here, because this change may still be carried out."
 
-- The way out is to check the live list and, if the change is not shown, ask for the **same** change
-  again. If even the same change is refused, the earlier task is still waiting for the computer: try
-  again later, or stop it in GravityZone.
+- The way out is to check the live list and, if the change is not shown and the page still offers
+  it, ask for the **same** change again. If even the same change is refused, the earlier task is
+  still waiting for the computer: try again later, or stop it in GravityZone.
 - If an administrator asks for a **different** module during those 30 days and the Gateway refuses
   it (`in_progress`), Milepost keeps showing the earlier unknown change above that refusal so the
   administrator can see which exact change to repeat. Once the 30 days pass (or no earlier unknown
   change is waiting), an old refusal shows "Another change was still open at Bitdefender then, or an
   earlier one could still be carried out. If the list does not show this one and you still want it,
   ask for it again."
+- The page does not ask anyone to repeat a change that it would now refuse as unsafe
+  (`modules_unreadable`). For such a module, it omits the prompt to ask for the same change again
+  on a settled unknown change, and an `in_progress` refusal shows only "Another change was still
+  open at Bitdefender then, or an earlier one could still be carried out." In the module list,
+  Milepost also shows the unsafe notice instead of asking to repeat an open change.
 
 **When Bitdefender has two records of a computer.** When Bitdefender was installed again,
 Bitdefender keeps the earlier record beside the new one and can go on calling the earlier record
@@ -2263,10 +2309,10 @@ is showing:
   it <time> UTC; when it was confirmed is not known)." in the offline alert.
 
 Live page reads separately label the current check time ("Bitdefender's answer at HH:MM UTC." on
-`bitdefender_isolate.php`, "Bitdefender's answer at HH:MM UTC, for …." on `bitdefender_agent.php`,
-and "Read from Bitdefender at HH:MM UTC." on `bitdefender_exclusions.php`). Post-uninstall removal
-confirmation separately shows when Milepost's Agent finished its check on the computer ("Removed.
-Milepost's Agent looked on … and did not find Bitdefender there any more.").
+`bitdefender_isolate.php`, "What Bitdefender reported at HH:MM UTC for …." on
+`bitdefender_agent.php`, and "Read from Bitdefender at HH:MM UTC." on `bitdefender_exclusions.php`).
+Post-uninstall removal confirmation separately shows when Milepost's Agent finished its check on the
+computer ("Removed. Milepost's Agent looked on … and did not find Bitdefender there any more.").
 
 ## Switching cutting off and excluding alerts on and off
 
@@ -2347,7 +2393,8 @@ Switch on in this order:
    or left out and `file_transfer.storage_dir` is present, writable and private.
 4. **Enable each switch on its own in `config.php`** (under `security_gateway`, all default `false`
    and literal boolean `true` only):
-   - `customer_modules_enabled`: switch a Bitdefender module on or off on one workstation.
+   - `customer_modules_enabled`: show Bitdefender's live modules on a Windows computer, and switch
+     one on or off on a workstation when safe.
    - `customer_logs_enabled`: collect Bitdefender's logs from one computer.
    - `customer_uninstall_enabled`: uninstall Bitdefender from one workstation (without an included
      place).
@@ -2431,9 +2478,10 @@ HTTP 404). As long as the reader (`security_gateway.enabled`, `customer_companie
 | "Milepost can't match … to a computer in Bitdefender, so it can't show its detections." | On **Detections** narrowed to one computer: "Milepost can't match … to a computer in Bitdefender, so it can't show its detections." (with **Show all detections for this client**), or "No matching computer known in Milepost" in the **Computer** column. **Technician:** Choose **Show all detections for this client** to see all detections for that client. To link a managed computer, open the client in **Protection → Computers** and answer **Is this the same computer?** with **It is this computer** (or **Link this computer** on the computer page); a shared name alone never links detections, and two Bitdefender references pointing to different computers match neither. **Operator:** Confirm the client's `computers` list is refreshing in syslog tag `milepost-bitdefender-status-refresh` and that staff match answers are readable. |
 | "Bitdefender events: the Security Gateway did not say what changed." / "Bitdefender events failed." | In logs under `milepost-bitdefender-events` or PHP error log: "Bitdefender events: the Security Gateway did not say what changed." (logged on the first failed `event_marks` read in a run; `unread=` > 0 with `marks=0` exits 1), "Bitdefender events failed." (exits 1), or "Bitdefender events: the previous run is still working." (lock held, exits 0). **Operator:** Check Security Gateway reachability, `GATEWAY_EVENT_PUSH_ENABLED` and Gateway logs when marks are unread, and check database reachability if "Bitdefender events failed." appears. If lock warnings repeat or `left=` stays non-zero across runs, check Gateway response times and Bitdefender incident-list pacing; missed clients are still refreshed by the five-minute status refresh job. Re-run `cron_heartbeat_check.php` once fixed. |
 | "Bitdefender status: old detections could not be deleted." | In PHP error log (followed by the exception class); causes `bitdefender_status_refresh.php` to exit 1 even when checks are off and syslog shows "Bitdefender status checks disabled.". **Operator:** Check MySQL reachability, table locks and permissions on `bitdefender_saved_status` and `tenants`. The five-minute job deletes saved detections older than 2 days at the start of every run and keeps exiting 1 (triggering the heartbeat check) until the cleanup succeeds. |
-| "Milepost does not know yet whether the change above was done. You can change a module again when it does." / "Another change of this computer is still open at Bitdefender, or an earlier change of a module may still be carried out. If Milepost could not find out what came of that one, ask for the same change again. If that is not accepted either, it is still waiting for the computer: try again later, or stop it in GravityZone." | **Administrator:** While the earlier module change is still open, wait for Milepost to settle it (up to 25 hours). Once settled as unknown, look at the live module list; if the earlier change is not shown, ask for the **same** module change again (shown above the refusal). If even the same change is refused, the task is still waiting for the computer: try again later, or stop it in GravityZone. |
-| "Changed too, although nobody asked for it:" / "Other modules changed too. Compare what was on before and after." | **Administrator:** Compare the before-and-after module states shown on the page. If the extra change is not wanted, switch that module back on this page or in GravityZone. |
-| "Modules are not changed on a server here, because Bitdefender may ask for a restart." / "This can't be changed safely. Bitdefender doesn't say everything about this computer's modules, so a change could switch one off by mistake." / "By now the modules at Bitdefender are not as you saw them. Nothing was sent. Look at them again before you change one." | **Administrator:** Change modules on a server in GravityZone during a maintenance window. When Bitdefender does not report every module's state cleanly, use GravityZone so no module is switched off by mistake. If modules changed while the page was open, review the refreshed list before submitting again. |
+| "Milepost does not know yet whether the change above was done. You can change a module again when it does." / "Another change of this computer is still open at Bitdefender, or an earlier change of a module may still be carried out. If Milepost could not find out what came of that one, ask for the same change again. If that is not accepted either, it is still waiting for the computer: try again later, or stop it in GravityZone." | **Administrator:** While the earlier module change is still open, wait for Milepost to settle it (up to 25 hours). Once settled as unknown, look at the live module list. If the earlier change is not shown and the page still offers it, ask for the **same** module change again (shown above the refusal). If even the same change is refused, the task is still waiting for the computer: try again later, or stop it in GravityZone. If the page would now refuse that module as unsafe, it does not ask you to repeat it; use **Reconfigure agent** in GravityZone instead. |
+| "Changed too, although nobody asked for it:" / "Other modules changed too. Compare what was on before and after." | **Administrator:** Compare the before-and-after module states shown on the page. If the extra change is not wanted, change it back in GravityZone (using **Reconfigure agent**). |
+| "Milepost can't change this safely: it can't tell which modules are installed on this computer, so changing one could remove another. To change a module, use Reconfigure agent in GravityZone: it can add or remove single modules." / "Here you can only switch … on. It is off, and changing any other module from here could remove it. To change another module, use Reconfigure agent in GravityZone: it can add or remove single modules." / "Can't be changed here now. Change it in GravityZone." | **Administrator:** This is expected on nearly every computer. Bitdefender reports **Off** both for a module off in policy and for one not installed, and changing a module here sends the whole list, which can uninstall any off module. Milepost offers a switch only while every other standard module is **On** (and the Security Gateway can prove the rest of the computer's setup). Use **Reconfigure agent** in GravityZone to add or remove single modules. |
+| "Modules are not changed on a server here, because Bitdefender may ask for a restart. Change them in GravityZone." / "By now the modules at Bitdefender are not as you saw them. Nothing was sent. Look at them again before you change one." | **Administrator:** Use **Reconfigure agent** in GravityZone to change modules on a server during a maintenance window. If modules changed while the page was open, review the refreshed list before submitting again. |
 | "Milepost doesn't know the client's Bitdefender plan, so it can't tell whether EDR is included." / "EDR can only be switched on here with the Secure Plus, Secure Extra or Secure Unified plan. This client has another plan." | **Administrator:** Check the client's Bitdefender plan in GravityZone (upgrade the plan there if EDR is needed). **Operator:** Confirm `security_gateway.customer_provisioning_enabled` and its credentials are configured for the tenant and that the Security Gateway serves the client subscription route. |
 | "File transfer is switched off in Milepost. Without that Milepost can't get the logs." / "File transfer is switched off in Milepost. The file can't be downloaded until it is on again." / "Milepost's Agent on this computer is too old to send files. Without that Milepost can't get the logs." / "Milepost's Agent has not said yet that it can send files. Without that Milepost can't get the logs." | **Administrator:** Update the computer's Milepost Agent (and wait for it to check in) if the Agent is too old or has not reported file transfer yet. **Operator:** Check `file_transfer.enabled` and `file_transfer.storage_dir` in `config.php` (private directory outside the application and document roots). |
 | "The file with the logs is too big for Milepost to copy. The limit is 100 MB." / "Milepost did not get the logs. The file did not arrive completely." / "Milepost did not get the logs. It was not done within 7 days." / "A copy is still on the computer, because it could not be deleted:" | **Administrator:** When the page names a file under `C:\Program Files\8 West IT\BitdefenderLogs`, copy it in a remote session **before** pressing **Collect the logs again** (a new collection empties that folder). If the copy on the computer could not be deleted, delete it on the computer or run another collection to empty the folder. For 7-day timeouts or repeated transfer failures, verify the computer is online and check **Activity** / **Recent commands** on the computer's page. **Operator:** Check syslog tag `milepost-bitdefender-status-refresh` for `work_moved=`, `work_ended=`, `work_failed=` and `work_left=`, and check file-transfer storage space and active transfer slots. |

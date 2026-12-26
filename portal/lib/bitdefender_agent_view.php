@@ -18,7 +18,8 @@ const MP_BD_AGENT_OTHER_SUCCESSOR = "What Milepost knows about paid orders and i
 /** The Gateway holds back a change of another module this long after one that nobody knows the outcome of. */
 const MP_BD_AGENT_MODULE_WAIT = 30 * 86400;
 /** A change that was refused because of an earlier one, once Milepost knows of none that can still be carried out. */
-const MP_BD_AGENT_MODULE_WAITED = 'Another change was still open at Bitdefender then, or an earlier one could still be carried out. If the list does not show this one and you still want it, ask for it again.';
+const MP_BD_AGENT_MODULE_WAITED = 'Another change was still open at Bitdefender then, or an earlier one could still be carried out.';
+const MP_BD_AGENT_MODULE_REPEAT = 'If the list does not show this one and you still want it, ask for it again.';
 const MP_BD_AGENT_STATES = ['enabled' => 'On', 'disabled' => 'Off', 'unknown' => 'Not known'];
 
 /** What a step does while nothing holds it up. */
@@ -389,7 +390,7 @@ function mp_bd_agent_open_text(array $known): string
 /** The card on the page of a computer, for administrators. It asks nobody. */
 function mp_bd_agent_card(array $agent, array $known, array $parts): void
 {
-    $can = array_intersect_key(['modules' => 'switch modules', 'logs' => 'collect logs', 'uninstall' => 'uninstall'], array_flip($parts));
+    $can = array_intersect_key(['modules' => 'see its modules', 'logs' => 'collect logs', 'uninstall' => 'uninstall'], array_flip($parts));
     $line = mp_bd_agent_open_text($known);
     ?>
   <section class="card" id="bitdefender-agent">
@@ -473,8 +474,9 @@ function mp_bd_agent_modules_render(array $m): void
 {
     ['known' => ['module' => $row, 'earlier_module' => $earlier], 'live' => $live] = $m;
     echo "    <h2>Modules</h2>\n";
-    if ($earlier !== null) mp_bd_agent_module_result($earlier);
-    if ($row !== null) mp_bd_agent_module_result($row, $earlier !== null);
+    $modules = ($live ?? []) === [] ? [] : mp_bd_agent_offer($live, $m['agent'], $m['plan']);
+    if ($earlier !== null) mp_bd_agent_module_result($earlier, $modules);
+    if ($row !== null) mp_bd_agent_module_result($row, $modules, $earlier !== null);
     if ($live === null) {
         if ($row === null) mp_bd_agent_unread_render($m);
         return;
@@ -486,16 +488,30 @@ function mp_bd_agent_modules_render(array $m): void
     $seen = mp_bd_agent_seen($live['modules']);
     // Milepost takes no second change of a module while it doesn't know what came of the first.
     $held = $row !== null && mp_bd_action_open($row);
-    if ($held) echo '    <p class="bd-help">Milepost does not know yet whether the change above was done. You can change a module again when it does.</p>', "\n";
+    // One reason for the whole list is said once, above it. When it is the reason for every module that could be changed, there is no column for changes.
+    $unsafe = MP_BD_ACTION_REASONS['modules_unreadable'];
+    $reasons = array_column(array_intersect_key($modules, MP_BD_MODULES_EFFECT), 'why');
+    $column = array_diff($reasons, [$unsafe]) !== [];
+    $offered = array_filter($modules, static fn(array $module): bool => $module['offer'] !== null);
+    if (in_array($unsafe, $reasons, true)) {
+        // While one module is off, that one can be switched on: the change removes nothing else.
+        echo '    <p class="bd-notice">', $offered === [] || $held ? e($unsafe) : 'Here you can only switch <a href="#bd-module-' . e(array_key_first($offered)) . '">' . e(reset($offered)['label'])
+            . '</a> on. It is off, and changing any other module from here could remove it. To change another module, use Reconfigure agent in GravityZone: it can add or remove single modules.', "</p>\n";
+    }
+    if ($held && $offered !== []) echo '    <p class="bd-help">Milepost does not know yet whether the change above was done. You can change a module again when it does.</p>', "\n";
     ?>
-    <p class="bd-help">Bitdefender's answer at <?= gmdate('H:i', $m['now']) ?> UTC, for <?= e($live['computer']['name']) ?>.</p>
-    <div class="bd-table-scroll bd-computer-directory"><table id="bd-modules">
-      <thead><tr><th scope="col">Module</th><th scope="col">State</th><th scope="col">Change</th></tr></thead>
+    <p class="bd-help">What Bitdefender reported at <?= gmdate('H:i', $m['now']) ?> UTC for <?= e($live['computer']['name']) ?>.<?= in_array('disabled', array_column($modules, 'state'), true) ? ' Off can also mean that a module is not installed.' : '' ?></p>
+    <div class="bd-table-scroll bd-computer-directory"><table id="bd-modules"<?= $column ? '' : ' class="bd-modules-short"' ?>>
+      <thead><tr><th scope="col">Module</th><th scope="col">State</th><?php if ($column): ?><th scope="col">Change</th><?php endif; ?></tr></thead>
       <tbody>
-      <?php foreach (mp_bd_agent_offer($live, $m['agent'], $m['plan']) as $name => $module): ?>
+      <?php foreach ($modules as $name => $module): ?>
       <tr><td data-label="Module"><strong><?= e($module['label']) ?></strong></td>
-        <td data-label="State"><span class="tag<?= $module['state'] === 'enabled' ? ' tag-st-resolved' : '' ?>"><?= MP_BD_AGENT_STATES[$module['state']] ?></span></td>
-        <td><?php if ($module['offer'] === null || $held): ?><p class="bd-help"><?= e($module['offer'] === null ? $module['why'] : 'Waiting for the change above.') ?></p>
+        <td data-label="State"><span class="tag<?= $module['state'] === 'enabled' ? ' tag-st-resolved' : '' ?>"><?= MP_BD_AGENT_STATES[$module['state']] ?></span></td><?php if ($column): ?>
+        <td><?php if ($module['offer'] === null || $held): ?><p class="bd-help"><?= e(match (true) {
+            $module['offer'] !== null => 'Waiting for the change above.',
+            $module['why'] === $unsafe => "Can't be changed here now. Change it in GravityZone.",
+            default => $module['why'],
+        }) ?></p>
         <?php else: $on = $module['offer'] === 'on'; ['sentences' => $sentences] = mp_bd_module_review($live['modules'], $name, $on); ?>
         <details id="bd-module-<?= e($name) ?>"><summary id="bd-why-<?= e($name) ?>">Switch <span class="sr-only"><?= e($module['label']) ?></span> <?= $on ? 'on' : 'off' ?>…</summary>
           <p><strong><?= e($module['label']) ?>: <?= MP_BD_AGENT_STATES[$module['state']] ?> → <?= $on ? 'On' : 'Off' ?>.</strong> Milepost asks Bitdefender to change only this module. Afterwards this page shows what Bitdefender reports.</p>
@@ -506,22 +522,25 @@ function mp_bd_agent_modules_render(array $m): void
         <input type="hidden" name="seen" value="<?= e($seen) ?>">
         <div class="bd-mapping-actions"><button class="<?= $on ? 'btn-primary' : 'btn-danger' ?>" type="submit" id="bd-switch-<?= e($name) ?>">Switch <?= e($module['label']) ?> <?= $on ? 'on' : 'off' ?></button></div>
       </form></details>
-        <?php endif; ?></td></tr>
+        <?php endif; ?></td><?php endif; ?></tr>
       <?php endforeach; ?>
       </tbody></table></div>
 <?php
 }
 
-/** The last change of a module, and what Bitdefender reported before and after it. $waits: an earlier one can still hold others back. */
-function mp_bd_agent_module_result(array $row, bool $waits = false): void
+/** The last change of a module, and what Bitdefender reported before and after it. $modules: what is offered now, empty when that is not known. $waits: an earlier one can still hold others back. */
+function mp_bd_agent_module_result(array $row, array $modules, bool $waits = false): void
 {
-    $text = $row['state'] === 'refused' && $row['reason'] === 'in_progress' && !$waits ? mp_bd_action_words($row)['label'] . ': not done. ' . MP_BD_AGENT_MODULE_WAITED : mp_bd_action_text($row);
+    // Nobody is told to ask again for what this page would refuse.
+    $unsafe = ($modules[json_decode($row['request_json'], true)['module']]['why'] ?? '') === MP_BD_ACTION_REASONS['modules_unreadable'];
+    $text = $row['state'] === 'refused' && $row['reason'] === 'in_progress' && ($unsafe || !$waits)
+        ? mp_bd_action_words($row)['label'] . ': not done. ' . MP_BD_AGENT_MODULE_WAITED . ($unsafe ? '' : ' ' . MP_BD_AGENT_MODULE_REPEAT) : mp_bd_action_text($row);
     if (mp_bd_action_open($row)) {
         echo '    <p class="bd-notice" role="status">', e(mp_bd_action_text($row)), "</p>\n";
         return;
     }
     echo '    <p', $row['state'] === 'done' ? '' : ' class="bd-notice"', ' role="status">', e($text), ' Asked for by ', e($row['requested_name']), ', ', e(mp_bd_agent_time($row['created_at'])), ".</p>\n";
-    if (mp_bd_agent_module_waits($row)) echo "    <p class=\"bd-help\">If the list doesn't show this change, ask for the same one again: ", e(mp_bd_action_words($row)['label']), ". Until Bitdefender shows it, for up to 30 days, another module can be refused here, because this change may still be carried out.</p>\n";
+    if (!$unsafe && mp_bd_agent_module_waits($row)) echo "    <p class=\"bd-help\">If the list doesn't show this change, ask for the same one again: ", e(mp_bd_action_words($row)['label']), ". Until Bitdefender shows it, for up to 30 days, another module can be refused here, because this change may still be carried out.</p>\n";
     $result = json_decode((string)$row['result_json'], true);
     [$before, $after] = [$result['before']['modules'] ?? [], $result['after']['modules'] ?? []];
     if ($before === [] || $after === []) return;
@@ -531,7 +550,7 @@ function mp_bd_agent_module_result(array $row, bool $waits = false): void
     $changed = array_keys(array_diff_assoc($after, $before));
     $others = array_values(array_diff($changed, [$asked]));
     echo '    <p class="bd-help">Bitdefender reported before and after: ', e(in_array($asked, $changed, true) ? $line($asked) : $labels[$asked] . ': ' . MP_BD_AGENT_STATES[$after[$asked]] . ', not changed'), ".</p>\n";
-    if ($others !== []) echo '    <p class="bd-notice"><strong>Changed too, although nobody asked for it:</strong> ', e(implode('; ', array_map($line, $others))), ". If that is not wanted, switch it back, here or in GravityZone.</p>\n";
+    if ($others !== []) echo '    <p class="bd-notice"><strong>Changed too, although nobody asked for it:</strong> ', e(implode('; ', array_map($line, $others))), ". If that is not wanted, change it back in GravityZone.</p>\n";
 }
 
 /** The button for a file that this person may download. */

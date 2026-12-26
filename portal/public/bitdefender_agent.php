@@ -143,7 +143,7 @@ $notice = is_array($notice) && ($notice['tenant'] ?? null) === $tenantId && ($no
 if ($notice !== null) unset($_SESSION['bd_agent_notice']);
 layout_header('Bitdefender on a computer', $user);
 ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=20">
 <div class="bd-workspace">
   <p><a href="agent.php?id=<?= $agentId ?>">← <?= e(mp_bd_isolation_name($agent)) ?></a></p>
   <h1>Bitdefender on <?= e(mp_bd_isolation_name($agent)) ?></h1>

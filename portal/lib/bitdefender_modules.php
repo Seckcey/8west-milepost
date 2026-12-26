@@ -19,16 +19,16 @@ const MP_BD_MODULES_EFFECT = [
         'off' => "Bitdefender no longer checks this computer's network traffic for attacks, such as password guessing."],
     'firewall' => ['on' => "Bitdefender's firewall decides which connections this computer may make and accept, by the rules of its policy.",
         'off' => "Bitdefender's firewall no longer controls this computer's connections, so check that Windows Firewall is on."],
-    'content_control' => ['on' => 'Bitdefender applies the rules of its policy for websites and programs on this computer.',
-        'off' => 'Bitdefender no longer blocks the websites and programs that its policy blocks.'],
     'device_control' => ['on' => 'Bitdefender applies the rules of its policy for USB drives and other devices on this computer.',
         'off' => 'Bitdefender no longer blocks the USB drives and other devices that its policy blocks.'],
     'edr_sensor' => ['on' => 'Bitdefender records what happens on this computer and reports suspicious activity.',
         'off' => 'Bitdefender no longer records what happens on this computer, so an attack is harder to notice and to trace.'],
 ];
 
-/** Parts of the web protection: they are shown, and stay as they are. */
-const MP_BD_MODULES_WEB = ['antiphishing', 'traffic_scan', 'user_control'];
+/** The web protection: content control stands for the other three. They are shown, and stay as they are. */
+const MP_BD_MODULES_WEB = ['content_control', 'antiphishing', 'traffic_scan', 'user_control'];
+/** Paid extras, or not for these computers. Whether one is on holds no other module back. */
+const MP_BD_MODULES_EXTRA = ['encryption', 'patch_management', 'integrity_monitoring', 'container_protection'];
 
 /** Every module's name for people. */
 function mp_bd_module_labels(): array
@@ -41,6 +41,9 @@ function mp_bd_module_labels(): array
  * What can be switched on this computer. $modules is data.modules of mp_bd_control_read(), $planModel the client's plan at
  * Bitdefender or null when it is not known, $refusal is can.set_module of the same answer: '' when a change is possible.
  *
+ * Bitdefender calls a module off whether it is installed and off in the policy, or not installed. A change sends all modules, and one
+ * sent as off can be uninstalled. So one can be changed only while every other one is on, apart from the extras.
+ *
  * @return array<string,array{label:string,state:string,offer:?string,why:string}> in the Gateway's order; why is '' for what is offered
  */
 function mp_bd_modules_offer(array $modules, ?string $planModel, bool $server, string $refusal): array
@@ -48,20 +51,22 @@ function mp_bd_modules_offer(array $modules, ?string $planModel, bool $server, s
     $refused = match ($refusal) {
         '' => '',
         'disabled' => 'Changing modules is switched off at the Security Gateway for your company.',
-        'modules_unreadable' => "This can't be changed safely. " . MP_BD_ACTION_REASONS[$refusal],
         'in_progress' => MP_BD_ACTION_MODULE_WAITS,
         default => MP_BD_ACTION_REASONS[$refusal] ?? "The Security Gateway doesn't allow a change of this computer's modules now.",
     };
     $labels = mp_bd_module_labels();
+    $notOn = array_diff(array_keys(array_filter(array_column($modules, 'state', 'name'), static fn(string $state): bool => $state !== 'enabled')), MP_BD_MODULES_EXTRA);
     $rows = [];
     foreach ($modules as ['name' => $name, 'state' => $state, 'can_change' => $canChange]) {
         $why = match (true) {
             $name === 'antimalware' => 'Milepost never changes this one. Without it the computer would have no protection.',
             // The Gateway may allow it. Milepost does not.
             $name === 'power_user' => 'With it on, the person at the computer could change protection settings. Change it in GravityZone.',
-            in_array($name, MP_BD_MODULES_WEB, true) => "This is a part of Bitdefender's web protection. Change it in GravityZone.",
+            in_array($name, MP_BD_MODULES_WEB, true) => "This belongs to Bitdefender's web protection. Change it in GravityZone.",
             !isset(MP_BD_MODULES_EFFECT[$name]) => 'This is a paid extra, or not meant for this kind of computer. Change it in GravityZone.',
-            $server => 'Modules are not changed on a server here, because Bitdefender may ask for a restart.',
+            $server => 'Modules are not changed on a server here, because Bitdefender may ask for a restart. Change them in GravityZone.',
+            // Asking for an open change again would not help then either.
+            in_array($refusal, ['', 'in_progress'], true) && array_diff($notOn, [$name]) !== [] => MP_BD_ACTION_REASONS['modules_unreadable'],
             $refused !== '' => $refused,
             !in_array($state, ['enabled', 'disabled'], true) => "Bitdefender doesn't say whether this is on.",
             $canChange !== true => "The Security Gateway doesn't allow a change of this module.",
