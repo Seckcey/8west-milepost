@@ -365,7 +365,7 @@ preg_match('/connect-src ([^;]+)/', $headers['content-security-policy'] ?? '', $
 ft_check($status === 200 && str_contains($html, '>Ask Westy to investigate</button>') && str_contains($html, 'Computer: <strong>PC-11</strong>') && str_contains($html, 'Westy permission is Ask first') && strpos($html, 'id="westy-threat"') < strpos($html, 'id="bd-threat"'), 'the card stands above the threat and knows its computer');
 ft_check(str_ends_with($connect[1] ?? '', '/bitdefender_threat.php') && !str_contains($connect[1], ' ') && !str_contains($html, 'westy.8westit.com') && str_contains($html, 'assets/js/westy-threat.js'), 'its script asks this one page, and still no script from Westy\'s own address is there');
 preg_match('~<section id="westy-threat".*?</section>~s', $html, $section);
-ft_check(!str_contains($section[0], 'Bad ') && !str_contains($section[0], '501'), 'nothing Bitdefender wrote is in the card');
+ft_check(!str_contains($section[0], 'Bad ') && !str_contains(str_replace($csrf, '', $section[0]), '501'), 'nothing Bitdefender wrote is in the card');
 [$status, $part, $headers] = $send(3, $card);
 ft_same([200, 'westy-threat', $section[0], []], [$status, $headers['x-milepost-fragment'] ?? '', trim($part), $asked()], 'the card alone is what the page shows, and Bitdefender is not asked');
 ft_same(["default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'no-referrer', $views], [$headers['content-security-policy'] ?? '', $headers['referrer-policy'] ?? '', $viewed()], 'under the strictest rules, and it is no view of the threat');
