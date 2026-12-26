@@ -704,7 +704,7 @@ foreach(['moved','busy','lost','here'] as $where){
     $probe=westy_diag_probe_add($p,$sid,1,'Synthetic','Synthetic',$body,'read_only','pending',$review);
     westy_diag_session_set_open($p,1,$sid,'awaiting_approval');
     if($where==='moved')$p->exec('UPDATE agents SET client_id=2 WHERE id=3');
-    if($where==='busy')$p->exec("INSERT INTO jobs(agent_id,job_type,payload,status,created_at) VALUES(3,'powershell','Get-Printer','queued',UTC_TIMESTAMP())");
+    if($where==='busy')$routine=mp_job_insert($p,3,1,'powershell','Get-Printer',['execution'=>[]]);
     if($where==='lost')$p->exec("CREATE TRIGGER s4m_lost BEFORE UPDATE ON westy_diag_probes FOR EACH ROW BEGIN IF NEW.job_id IS NOT NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic'; END IF; END");
     $approve=['action'=>'approve','session_id'=>$sid,'probe_id'=>$probe['id'],'script_sha256'=>$probe['script_sha256']];
     $response=s4m_diag_post($p,$root,$approve);
@@ -712,7 +712,7 @@ foreach(['moved','busy','lost','here'] as $where){
     if($where==='busy'){
         check($response->status===409&&str_contains($response->body['error'],'Other work')&&$saved['decision']==='pending'&&$saved['job_id']===null
             &&westy_diag_session_get($p,1,$sid)['status']==='awaiting_approval','a busy computer keeps the question open '.json_encode($response->body));
-        $p->exec("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP() WHERE payload='Get-Printer'");
+        $p->exec("DELETE FROM repair_executions WHERE job_id=$routine");$p->exec("DELETE FROM jobs WHERE id=$routine");
         $response=s4m_diag_post($p,$root,$approve);$saved=s4m_probe($p,$session,(int)$probe['id']);
     }
     if($where==='moved')check($response->status===409&&$saved['decision']==='pending'&&$saved['job_id']===null&&str_contains($response->body['error'],'no longer allowed'),'a check for a moved computer is refused before the approval is saved');
