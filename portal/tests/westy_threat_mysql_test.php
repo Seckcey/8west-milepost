@@ -471,12 +471,13 @@ $startup = $checked(3, 'startup', $when[0], $when[1], "Exit code 1.\n" . WESTY_T
 $maybeJob = $checked(3, 'tasks', '2026-12-21 09:05:00', '2026-12-21 09:05:09', WESTY_THREAT_MAYBE_BLOCKED);
 $others = [$checked(4, 'startup', $when[0], $when[1], WESTY_THREAT_BLOCKED), $checked($away['client'], 'startup', $when[0], $when[1], WESTY_THREAT_BLOCKED), $checked($away['tenant'], 'startup', $when[0], $when[1], WESTY_THREAT_BLOCKED),
     $checked(3, 'startup', $when[0], $when[1], WESTY_THREAT_BLOCKED, 2), $checked(3, 'startup', '2026-12-21 12:00:00', '2026-12-21 12:00:10', WESTY_THREAT_BLOCKED)];
-$GLOBALS['CONFIG']['rustdesk'] = ['relay_host' => '192.0.2.44', 'relay_key' => 'synthetic-relay-key'];
+$unsaid = str_repeat('not told ', 3);
+$GLOBALS['CONFIG']['rustdesk'] = ['relay_host' => '192.0.2.44', 'relay_key' => $unsaid];
 $found = westy_threat_activity($p, 3, $module('2026-12-21T09:00:10Z'));
 check($found['matched_job_id'] === null && array_keys($found['likely']) === ['n2'] && preg_match("/^Job $startup: .* Westy's check \"startup\", started by Westy, blocked by the antivirus\. LIKELY OWN CHECK: n2$/m", $found['text']) === 1, 'the blocked check of an earlier investigation is found, days after the alarm: ' . $found['text']);
 check(preg_match("/^Job $maybeJob: .* Westy's check \"tasks\", started by Westy, maybe blocked by the antivirus\.$/m", $found['text']) === 1, 'and the other checks of that time are told');
 foreach ($others as $not) check(preg_match("/\b$not\b/", $found['text']) === 0, 'not those of another computer, client or tenant, from before the computer came to this client, or of another time');
-check(str_contains($found['text'], "Milepost's own relay 192.0.2.44. n3 has this address.") && !str_contains($found['text'], 'synthetic-relay-key'), 'the relay of the settings is recognised, and its key is not told');
+check(str_contains($found['text'], "Milepost's own relay 192.0.2.44. n3 has this address.") && !str_contains($found['text'], $unsaid), 'the relay of the settings is recognised, and its key is not told');
 check(westy_threat_activity($p, 3, $module('2026-12-21T09:02:00Z'))['likely'] === [], 'a PowerShell at another time stays unexplained');
 unset($GLOBALS['CONFIG']['rustdesk']);
 check(!str_contains(westy_threat_activity($p, 3, $module('2026-12-21T09:02:00Z'))['text'], 'Relay: '), 'without a relay nothing is said about one');
