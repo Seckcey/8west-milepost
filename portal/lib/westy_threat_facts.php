@@ -337,7 +337,7 @@ function westy_threat_jobs_elsewhere(PDO $pdo, int $agentId, array $details): ar
     // First only the ids and times: reading every script the client ever ran would take long.
     $st = $pdo->prepare("SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
         WHERE a.id<>? AND a.client_id=(SELECT o.client_id FROM agents o WHERE o.id=? AND o.tenant_id=a.tenant_id) AND a.tenant_id=? AND j.job_type='powershell' AND j.picked_at<=?
-          AND ((j.finished_at IS NULL AND j.status='running') OR COALESCE(j.finished_at,j.picked_at)>=?)
+          AND ((j.finished_at IS NULL AND j.status='running') OR COALESCE(j.finished_at,j.picked_at + INTERVAL " . WESTY_THREAT_NO_END . " SECOND)>=?)
         ORDER BY ABS(TIMESTAMPDIFF(SECOND,?,j.picked_at)), j.id LIMIT " . (WESTY_THREAT_JOBS_ELSEWHERE + 1));
     $st->execute([$agentId, $agentId, tenant_require(), $to, $from, gmdate('Y-m-d H:i:s', westy_threat_alarm($details))]);
     $ids = $st->fetchAll(PDO::FETCH_COLUMN);
@@ -416,18 +416,14 @@ function westy_threat_jobs(PDO $pdo, int $agentId, array $details, ?array $elsew
         LEFT JOIN scripts s ON s.id = COALESCE(u.script_id, c.script_id) AND (s.tenant_id IS NULL OR s.tenant_id = a.tenant_id)
         LEFT JOIN westy_diag_probes p ON p.job_id = j.id
         WHERE " . ($elsewhere === null ? 'a.id = ?' : 'a.id <> ? AND a.client_id = (SELECT o.client_id FROM agents o WHERE o.id = ? AND o.tenant_id = a.tenant_id)') . " AND a.tenant_id = ?
-          AND " . ($then === null ? "j.picked_at <= ? AND ((j.finished_at IS NULL AND j.status = 'running') OR COALESCE(j.finished_at, j.picked_at) >= ?)" : "j.job_type = 'powershell' AND ({$then['sql']})") . "
+          AND " . ($then === null ? "j.picked_at <= ? AND ((j.finished_at IS NULL AND j.status = 'running') OR COALESCE(j.finished_at, j.picked_at" . ($elsewhere === null ? '' : ' + INTERVAL ' . WESTY_THREAT_NO_END . ' SECOND') . ") >= ?)" : "j.job_type = 'powershell' AND ({$then['sql']})") . "
           AND {$ours['sql']}" . ($elsewhere === null ? '' : " AND j.job_type = 'powershell' AND {$elsewhere['sql']}") . "
         ORDER BY ABS(TIMESTAMPDIFF(SECOND, ?, j.picked_at)), j.id
         LIMIT " . ($then === null ? WESTY_THREAT_JOBS : WESTY_THREAT_JOBS_THEN));
     $st->execute([$agentId, ...($elsewhere === null ? [] : [$agentId]), tenant_require(), ...($then['params'] ?? [$to, $from]), ...$ours['params'], ...($elsewhere['params'] ?? []), gmdate('Y-m-d H:i:s', westy_threat_alarm($details))]);
     $jobs = $st->fetchAll(PDO::FETCH_ASSOC);
-    foreach ($jobs as &$job) {
-        $job['run_name'] = null;
-        if ($job['script_run_id'] === null) continue;
-        require_once __DIR__ . '/script_run_view.php';
-        $job['run_name'] = script_run_job_command($pdo, (int)$job['script_run_id'], 0)['script_name'] ?? 'not known';
-    }
+    $called = westy_threat_run_names($pdo, array_column($jobs, 'script_run_id'));
+    foreach ($jobs as &$job) $job['run_name'] = $job['script_run_id'] === null ? null : ($called[$job['script_run_id']] ?? 'not known');
     unset($job);
     return $jobs;
 }
@@ -480,13 +476,14 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
     $times = array_column($details['nodes'], 'at', 'id');
     [$from, $to] = westy_threat_window($details);
     $there = static fn(array $job): string => ($job['elsewhere'] ?? null) === null ? '' : " on computer {$job['agent_id']}";
-    $exact = $missing = [];   // exact: script => the entries that a run of it explains
+    $exact = $missing = [];   // exact: script => the entries that a run of it explains, only with a time that is known to fit
     foreach ($alike as $id => $runs) {
         $then = array_map(static fn(int $of): ?bool => westy_threat_ran_then($byId[$of], $times[$id]), array_combine(array_keys($runs), array_keys($runs)));
         $tied[$id] = array_keys($then, true, true) ?: array_keys($then, null, true);
-        foreach ($tied[$id] as $of) if ($runs[$of] === 'same') $exact[$scripts[$of]][$id] = $id;
+        foreach ($tied[$id] as $of) if ($runs[$of] === 'same' && $then[$of] === true) $exact[$scripts[$of]][$id] = $id;
         if ($tied[$id] !== []) continue;
-        $sure = $all && (!$many || (strtotime($times[$id]) >= $from && strtotime($times[$id]) <= $to));
+        // On the other computers only the window was compared, and a run that fits may lie a little outside it.
+        $sure = $all && (!$many || (strtotime($times[$id]) >= $from + WESTY_THREAT_CLOCK && strtotime($times[$id]) <= $to - WESTY_THREAT_CLOCK));
         $missing[array_key_first($runs) . ' ' . $runs[array_key_first($runs)] . ($sure ? ' sure' : '')][] = $id;
     }
     $tells = [];
@@ -496,7 +493,9 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
         foreach ($tied as $id => $runs) if (in_array($job['id'], $runs, true)) $fit[$alike[$id][$job['id']]][] = $id;
         ['same' => $same, 'start' => $start, 'holds' => $holds] = $fit;
         if (($job['elsewhere'] ?? null) !== null) $names["computer {$job['agent_id']}"] = (string)$job['elsewhere'];
-        if ($same !== [] && $whole === null && westy_threat_explains($details, array_values($exact[$scripts[$job['id']]]))) $whole = (int)$job['id'];
+        // The first run that has to do with an alarm itself: another run of the same script may only stand beside it.
+        $sure = $same === [] ? [] : array_values(array_intersect($same, $exact[$scripts[$job['id']]] ?? []));
+        if ($sure !== [] && $whole === null && westy_threat_explains($details, array_values($exact[$scripts[$job['id']]])) && westy_threat_explains($details, $sure, false)) $whole = (int)$job['id'];
         // A person can send the text of a check too, and a browser sends its lines with CRLF.
         $check = $same === [] && $start === [] ? null : westy_threat_check_identity(str_replace("\r\n", "\n", $job['payload']));
         $check = $check === null ? '' : ' The script of that job is Westy\'s check "' . substr($check, 7) . '".';
@@ -529,9 +528,11 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
         [$of, $how, $sure] = explode(' ', "$key ");
         $job = $byId[(int)$of];
         $like = match ($how) { 'same' => 'is', 'start' => 'begins like', 'holds' => 'has the text of' } . " the script of Milepost's job $of{$there($job)}";
-        $none = $sure !== '' ? 'Milepost has no run of it at that time' : 'no run of it at that time was found, and there was too much to compare all of it';
-        $asked[] = 'The encoded part of ' . $list($ids) . " $like, which ran at {$job['picked_at']}, but $none. So no job explains " . (count($ids) === 1 ? 'this entry' : 'these entries') . ', and why it ran then is a question for a person.';
-        foreach ($ids as $id) $other[$id] = "$like, but $none, so no job explains it";
+        $one = count($ids) === 1 ? 'this entry' : 'these entries';
+        [$none, $so, $short] = $sure !== '' ? ['Milepost has no run of it at that time', "So no job explains $one, and why it ran then is a question for a person.", 'so no job explains it']
+            : ['no run of it at that time was found among the jobs that were compared, and there was too much to compare all of it', "So it is not known whether a job explains $one. That is a question for a person.", 'so it is not known whether a job explains it'];
+        $asked[] = 'The encoded part of ' . $list($ids) . " $like, which ran at {$job['picked_at']}, but $none. $so";
+        foreach ($ids as $id) $other[$id] = "$like, but $none, $short";
     }
     // Westy's own checks, first those that fit an entry. A threat on several computers doesn't say on which of them an entry was.
     $fits = $many ? ['rows' => [], 'likely' => []] : westy_threat_own_fits($checks, $details, $ours);
@@ -555,8 +556,16 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
     return ['text' => $text, 'matched_job_id' => $whole, 'ours' => $ours + array_diff_key($other, $fits['likely']), 'likely' => $fits['likely']];
 }
 
-/** Whether these entries raised every alarm of the threat, themselves or through what they started. Never when an alarm may be missing here. */
-function westy_threat_explains(array $details, array $ids): bool
+/** The names of the scripts that people ran on several computers, by run. @return array<int,string> */
+function westy_threat_run_names(PDO $pdo, array $runs): array
+{
+    $runs = array_values(array_unique(array_filter($runs, static fn(mixed $id): bool => $id !== null)));
+    return $runs === [] ? [] : tenant_query($pdo, 'SELECT id, script_name FROM script_runs WHERE tenant_id = ? AND id IN (' . implode(',', array_fill(0, count($runs), '?')) . ')',
+        [tenant_require(), ...$runs])->fetchAll(PDO::FETCH_KEY_PAIR);
+}
+
+/** Whether these entries raised every alarm of the threat, or without $every one of them, themselves or through what they started. Never when an alarm may be missing here. */
+function westy_threat_explains(array $details, array $ids, bool $every = true): bool
 {
     if (array_intersect(['nodes', 'links', 'detections'], $details['cut']) !== []) return false;
     $known = array_fill_keys(array_column($details['nodes'], 'id'), true);
@@ -570,7 +579,7 @@ function westy_threat_explains(array $details, array $ids): bool
         if ($found['nodes'] === []) return false;   // nobody can say what it is about
         $alarms = [...$alarms, ...$found['nodes']];
     }
-    return $alarms !== [] && array_diff($alarms, array_keys($seen)) === [];
+    return $alarms !== [] && ($every ? array_diff($alarms, array_keys($seen)) === [] : array_intersect($alarms, array_keys($seen)) !== []);
 }
 
 /** A name that a computer chose: letters, numbers and little else, so it can't look like a sentence of Milepost. */

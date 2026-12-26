@@ -499,6 +499,14 @@ check(str_contains($found['ours']['n1'], "is the script of Milepost's job $atAla
 check(str_contains($found['text'], 'The encoded part of n3 is the script of') && str_contains($found['text'], 'but Milepost has no run of it at that time. So no job explains this entry') && str_contains($found['ours']['n3'], 'no job explains it'), 'and without one it says so');
 foreach ($notHere as $not) check(preg_match("/\b$not\b/", $found['text'] . json_encode($found['ours'])) === 0, 'a run on another computer, of another client or tenant explains nothing here');
 check(str_contains($found['ours']['n4'], "begins like the script of Milepost's job $byPerson") && array_keys($found['likely']) === ['n6'] && str_contains($found['likely']['n6'], "job $own, Westy's check \"connections\"") && $found['matched_job_id'] === $atAlarm, 'a check that a person ran before does not take the entry of Westy\'s own run');
+// A job of another computer that never answered: it may have started its script long after it was picked up, and that is no proof.
+$silent = $ran(4, "$ownScript # silent", '2026-12-19 08:10:00');
+$p->exec("UPDATE jobs SET status='expired', finished_at=NULL WHERE id=$silent");
+$found = westy_threat_activity($p, 3, $wide([$agentShell(1, '2026-12-19T09:00:00Z', "$ownScript # silent", ['trigger' => true])]));
+check(preg_match("/^Job $silent on computer 4: .* never answered\. SAME COMMAND AS n1$/m", $found['text']) === 1 && $found['matched_job_id'] === null && !str_contains($found['text'], 'has no run of it'), 'such a job is told, and confirms nothing: ' . $found['text']);
+$p->exec("INSERT INTO script_runs(id,tenant_id,script_name) VALUES(71,1,'Mine'),(72,2,'Of another tenant')");
+check(westy_threat_run_names($p, [71, null, '71', 72, 73]) === [71 => 'Mine'] && westy_threat_run_names($p, [null]) === [], 'the names of runs are read together, and only of this tenant');
+$p->exec('DELETE FROM script_runs');
 $reset();
 $p->exec('DELETE FROM westy_threat_diagnoses');
 $p->exec('DELETE FROM westy_diag_sessions');
