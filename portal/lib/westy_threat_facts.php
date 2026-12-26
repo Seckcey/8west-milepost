@@ -17,6 +17,10 @@ const WESTY_THREAT_JOBS = 40;
 const WESTY_THREAT_SCRIPT_MAX = 9000;
 /** Jobs of the client's other computers whose scripts are compared, nearest to the alarm first. */
 const WESTY_THREAT_JOBS_ELSEWHERE = 5000;
+/** Beginnings of scripts that are compared with those jobs. Any command that may be cut has one. */
+const WESTY_THREAT_BEGINNINGS = 100;
+/** Bitdefender cut a command after this many characters without a mark. One of exactly this length counts as cut, so it is never the whole script. */
+const WESTY_THREAT_SILENT_CUT = 511;
 const WESTY_THREAT_COMPUTER_NAME = "COALESCE(NULLIF(a.display_name,''),a.hostname)";
 
 /** The Agent's way to start a script (JobRunner.cs). Anyone can copy it, so it proves nothing. */
@@ -133,7 +137,7 @@ function westy_threat_entries(array $details, array $ours = []): array
             $encoded = westy_threat_encoded($node['command']);
             if (isset($ours[$id])) $facts[] = "the encoded part {$ours[$id]}";
             elseif ($encoded !== null) {
-                $facts[] = 'the encoded part is a script: ' . westy_threat_describe($encoded['text'], true) . '; ' . mb_strlen($encoded['text']) . ' characters' . ($encoded['cut'] ? ', and its end is missing' : '');
+                $facts[] = 'the encoded part is a script: ' . westy_threat_describe($encoded['text'], true) . '; ' . mb_strlen($encoded['text']) . ' characters' . match ($encoded['cut']) { true => ', and its end is missing', null => ', and its end may be missing', false => '' };
                 if (preg_match(WESTY_THREAT_OWN_WAY, $node['command']) === 1) $facts[] = "it was started the way Milepost's Agent starts its scripts, and it was not recognised as a job of that time. Anyone can start a script this way, so this proves nothing";
             }
         }
@@ -145,14 +149,20 @@ function westy_threat_entries(array $details, array $ours = []): array
     return $out;
 }
 
-/** The script behind -EncodedCommand in a command, or null. cut: the threat only has the beginning. @return ?array{payload:string,cut:bool,text:string} */
+/**
+ * The script behind -EncodedCommand in a command, or null. cut: true when the threat only has the beginning, null when that can't be told:
+ * Bitdefender can cut a command without a mark, so one that ends with this part and without "=" may go on.
+ * @return ?array{payload:string,cut:?bool,text:string}
+ */
 function westy_threat_encoded(string $command): ?array
 {
     // PowerShell takes every short form of the name down to -e, and -ec.
     if (preg_match('~(?:^|\s)[-/–—―](?:ec|e(?:n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)?)[\s:]+["\']?([A-Za-z0-9+/]{16,}={0,2})(…)?~iu', $command, $m) !== 1) return null;
     $bytes = base64_decode(substr($m[1], 0, intdiv(strlen($m[1]), 4) * 4), true);
     if ($bytes === false) return null;
-    return ['payload' => $m[1], 'cut' => isset($m[2]), 'text' => mb_convert_encoding(substr($bytes, 0, intdiv(strlen($bytes), 2) * 2), 'UTF-8', 'UTF-16LE')];
+    $open = !str_ends_with($m[1], '=') && str_ends_with($command, $m[1]);
+    $cut = isset($m[2]) || ($open && in_array(WESTY_THREAT_SILENT_CUT, [strlen($command), mb_strlen($command, 'UTF-8')], true)) ? true : ($open ? null : false);
+    return ['payload' => $m[1], 'cut' => $cut, 'text' => mb_convert_encoding(substr($bytes, 0, intdiv(strlen($bytes), 2) * 2), 'UTF-8', 'UTF-16LE')];
 }
 
 /** Whether Windows PowerShell itself ran exactly this command, the way JobRunner.cs starts it. The text of a script alone can stand in any command. */
@@ -290,12 +300,12 @@ function westy_threat_jobs_elsewhere(PDO $pdo, int $agentId, array $details): ar
     foreach ($nodes as $node) {
         $script = westy_threat_encoded($node['command']);
         if ($script === null) continue;
-        if (!$script['cut']) $whole[hash('sha256', $script['text'])] = true;
+        if ($script['cut'] !== true) $whole[hash('sha256', $script['text'])] = true;
         // The last character may be half there.
-        elseif (strlen($script['payload']) >= 40) $begin[mb_substr($script['text'], 0, -1, 'UTF-8')] = true;
+        if ($script['cut'] !== false && strlen($script['payload']) >= 40) $begin[mb_substr($script['text'], 0, -1, 'UTF-8')] = true;
     }
-    $all = count($begin) <= 20 && array_intersect(['nodes', 'text'], $details['cut']) === [];
-    $begin = array_map(strval(...), array_slice(array_keys($begin), 0, 20));
+    $all = count($begin) <= WESTY_THREAT_BEGINNINGS && array_intersect(['nodes', 'text'], $details['cut']) === [];
+    $begin = array_map(strval(...), array_slice(array_keys($begin), 0, WESTY_THREAT_BEGINNINGS));
     if ($whole === [] && $begin === []) return ['jobs' => [], 'all' => $all];
     [$from, $to] = array_map(static fn(int $time): string => gmdate('Y-m-d H:i:s', $time), westy_threat_window($details));
     require_once __DIR__ . '/tenancy.php';
@@ -309,14 +319,19 @@ function westy_threat_jobs_elsewhere(PDO $pdo, int $agentId, array $details): ar
     if (count($ids) > WESTY_THREAT_JOBS_ELSEWHERE) { array_pop($ids); $all = false; }
     $jobs = [];
     $marks = static fn(array $list): string => implode(',', array_fill(0, count($list), '?'));
-    $same = [...($whole === [] ? [] : ['SHA2(j.payload,256) IN (' . $marks($whole) . ')']), ...array_fill(0, count($begin), 'BINARY LEFT(j.payload,?)=?')];
-    $params = array_map(strval(...), array_keys($whole));
+    $params = [];
     foreach ($begin as $text) array_push($params, mb_strlen($text, 'UTF-8'), $text);
-    foreach (array_chunk($ids, 500) as $some) {
-        if (count($jobs) >= WESTY_THREAT_JOBS) { $all = false; break; }
-        array_push($jobs, ...westy_threat_jobs($pdo, $agentId, $details, ['sql' => 'j.id IN (' . $marks($some) . ') AND (' . implode(' OR ', $same) . ')', 'params' => [...$some, ...$params]]));
+    // Whole scripts first, on all of them: many jobs that only begin alike must not take the place of the one that decides.
+    $looks = [];
+    if ($whole !== []) $looks[] = ['SHA2(j.payload,256) IN (' . $marks($whole) . ')', array_map(strval(...), array_keys($whole))];
+    if ($begin !== []) $looks[] = [implode(' OR ', array_fill(0, count($begin), 'BINARY LEFT(j.payload,?)=?')), $params];
+    foreach ($looks as [$same, $values]) foreach (array_chunk($ids, 500) as $some) {
+        if (count($jobs) >= WESTY_THREAT_JOBS) { $all = false; break 2; }
+        $found = westy_threat_jobs($pdo, $agentId, $details, ['sql' => 'j.id IN (' . $marks($some) . ") AND ($same)", 'params' => [...$some, ...$values]]);
+        if (count($found) >= WESTY_THREAT_JOBS) $all = false;
+        $jobs += array_column($found, null, 'id');   // a whole one also begins that way
     }
-    return ['jobs' => $jobs, 'all' => $all && count($jobs) < WESTY_THREAT_JOBS];
+    return ['jobs' => array_values($jobs), 'all' => $all && count($jobs) < WESTY_THREAT_JOBS];
 }
 
 /**
@@ -387,21 +402,27 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
     $rows = $close = $said = $ours = [];   // close: the rows of a job that has to do with the threat
     $list = static fn(array $ids): string => implode(', ', array_slice($ids, 0, 20)) . (count($ids) > 20 ? ' and ' . (count($ids) - 20) . ' more' : '');
     $whole = null;
+    $scripts = $known = [];   // known: the commands that are the whole script of a job, so never the beginning of another
+    foreach ($jobs as $job) if (is_string($job['payload'] ?? null) && $job['payload'] !== '') $scripts[$job['id']] = base64_encode(mb_convert_encoding($job['payload'], 'UTF-16LE', 'UTF-8'));
+    foreach ($commands as $id => $command) foreach ($scripts as $sent) if ($command['cut'] !== true && rtrim($command['payload'], '=') === rtrim($sent, '=')) $known[$id] = true;
     foreach ($jobs as $job) {
         $same = $start = $holds = [];
-        if (is_string($job['payload'] ?? null) && $job['payload'] !== '') {
-            $sent = base64_encode(mb_convert_encoding($job['payload'], 'UTF-16LE', 'UTF-8'));
+        if (isset($scripts[$job['id']])) {
+            $sent = $scripts[$job['id']];
             $script = rtrim($sent, '=');
             foreach ($commands as $id => $command) {
                 $payload = rtrim($command['payload'], '=');
-                if (!$command['cut'] && $payload === $script) { if ($launched[$id] && $command['payload'] === $sent) $same[] = $id; else $holds[] = $id; }
-                elseif ($command['cut'] && strlen($payload) >= 40 && str_starts_with($script, $payload)) $start[] = $id;
+                if ($command['cut'] !== true && $payload === $script) { if ($launched[$id] && $command['payload'] === $sent) $same[] = $id; else $holds[] = $id; }
+                elseif ($command['cut'] !== false && !isset($known[$id]) && strlen($payload) >= 40 && str_starts_with($script, $payload)) $start[] = $id;
             }
         }
         $there = ($job['elsewhere'] ?? null) === null ? '' : " on computer {$job['agent_id']}";
+        // A person can send the text of a check too, and a browser sends its lines with CRLF.
+        $check = $same === [] && $start === [] ? null : westy_threat_check_identity(str_replace("\r\n", "\n", $job['payload']));
+        $check = $check === null ? '' : ' The script of that job is Westy\'s check "' . substr($check, 7) . '".';
         if ($there !== '') $names["computer {$job['agent_id']}"] = (string)$job['elsewhere'];
-        if ($same !== []) { if ($whole === null && westy_threat_explains($details, $same)) $whole = (int)$job['id']; $said[] = $list($same) . " ran exactly the script of Milepost's job {$job['id']}$there."; }
-        if ($start !== []) { $said[] = $list($start) . " begins like the script of Milepost's job {$job['id']}$there. The end of the command was cut, so it is likely but not certain that they are the same."; }
+        if ($same !== []) { if ($whole === null && westy_threat_explains($details, $same)) $whole = (int)$job['id']; $said[] = $list($same) . " ran exactly the script of Milepost's job {$job['id']}$there.$check"; }
+        if ($start !== []) { $said[] = $list($start) . " begins like the script of Milepost's job {$job['id']}$there. The threat doesn't have the whole script, so it is likely but not certain that they are the same.$check"; }
         if ($holds !== []) $said[] = $list($holds) . " has the text of the script of Milepost's job {$job['id']}$there in its command, but the threat doesn't show that Windows PowerShell ran it the way Milepost's Agent does. That only fits and proves nothing.";
         foreach ($same as $id) $ours[$id] ??= "is the script of Milepost's job {$job['id']}$there";
         foreach ($start as $id) $ours[$id] ??= "begins like the script of Milepost's job {$job['id']}$there, which is likely but not certain to be the same";

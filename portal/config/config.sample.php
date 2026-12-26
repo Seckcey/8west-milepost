@@ -799,6 +799,9 @@ return [
         // Westy's diagnosis on the page of a threat: a person asks, and Westy looks at that computer with read-only checks
         // and emails the alert address. It never changes anything. Exactly true switches it on. Needs customer_incidents_enabled.
         'threat_diagnosis_enabled' => false,
+        // Only for a test: the agent id of ONE computer of our own on which Westy may also run the checks that are off everywhere
+        // else (WESTY_THREAT_CHECKS_OFF in lib/westy_threat_checks.php), and runs them first. A whole number; 0 is off.
+        'threat_checks_trial_agent_id' => 0,
         // Protection > Detections, and threats that usually show up within a minute: what Bitdefender sends to the Security Gateway by
         // itself. It only reads, and the Gateway answers from its own records. Exactly true switches it on, with
         // customer_companies_enabled and customer_tenant_slugs. Threats are read again by it only with customer_incidents_enabled.

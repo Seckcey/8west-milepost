@@ -99,6 +99,7 @@ $long = $encode('Get-Service | Select-Object Name');
 foreach (['-EncodedCommand ', '-encodedcommand ', '-enc ', '-e ', '-ec ', '/e ', '-EncodedCommand "', '-Enc:', "\u{2013}enc "] as $flag) wtf_check((westy_threat_encoded("powershell $flag$long")['payload'] ?? '') === $long, "known: $flag");
 foreach (['', 'powershell -Command x', "powershell -ExecutionPolicy $long", "powershell -encoding $long", 'powershell -enc short', "name-enc $long"] as $none) wtf_check(westy_threat_encoded($none) === null, "not one: $none");
 wtf_check(westy_threat_encoded("x -enc $long")['cut'] === false && westy_threat_encoded('x -enc ' . substr($long, 0, 41) . '…') === ['payload' => substr($long, 0, 41), 'cut' => true, 'text' => 'Get-Service | S'], 'a cut one is still readable');
+foreach ([substr($long, 0, 41) => null, substr($long, 0, 44) => null, '"' . substr($long, 0, 41) => null, substr($long, 0, 44) . '"' => false, substr($long, 0, 44) . ' -NoExit' => false, $long => false] as $rest => $cut) wtf_check(westy_threat_encoded("x -enc $rest")['cut'] === $cut, "whether it can be cut without a mark: $rest");
 
 /* ── Milepost's own work ── */
 $job = static fn(int $id, array $over = []): array => array_replace(['id' => $id, 'job_type' => 'powershell', 'status' => 'done', 'exit_code' => 0, 'created_by' => 1, 'picked_at' => '2026-12-21 09:00:00', 'finished_at' => '2026-12-21 09:00:05',
@@ -112,7 +113,28 @@ foreach (["$script ", str_replace("\r\n", "\n", $script), substr($script, 1), $s
 $out = $ran($agent . substr($encode($script), 0, 90) . '…', [$job(12, ['payload' => $script])]);
 wtf_check($out['matched_job_id'] === null && str_contains($out['text'], 'SAME BEGINNING AS n3') && str_contains($out['text'], 'likely but not certain') && !str_contains($out['text'], 'SAME COMMAND'), 'a cut command: said with less certainty');
 wtf_check($ran($agent . substr($encode($script), 0, 39) . '…', [$job(12, ['payload' => $script])])['matched_job_id'] === null, 'too short to say');
-wtf_check($ran($agent . substr($encode($script), 0, 90), [$job(12, ['payload' => $script])])['matched_job_id'] === null, 'a shorter command that was not cut is another command');
+// Bitdefender also cuts without a mark: threat 33 had 511 characters of a longer command, sent by a browser and so with CRLF.
+$check = str_replace("\n", "\r\n", westy_threat_check_script('connections'));
+$silent = substr($agent . $encode($check), 0, 511);
+$threat = $details(['nodes' => [bd_test_incident_node(3, ['command' => $silent, 'trigger' => true])]]);
+$out = westy_threat_activity_text([$job(12, ['payload' => $script]), $job(14, ['payload' => $check]), $job(15, ['payload' => str_replace("\n", "\r\n", westy_threat_check_script('services'))])], $threat);
+wtf_check(strlen($silent) === 511 && $out['matched_job_id'] === null && str_contains($out['text'], "n3 begins like the script of Milepost's job 14") && preg_match('/^Job 14: .* SAME BEGINNING AS n3$/m', $out['text']) === 1 && substr_count($out['text'], 'SAME ') === 1
+    && str_contains($out['text'], 'likely but not certain') && str_contains($out['text'], 'Westy\'s check "connections"') && !str_contains($out['text'], 'No command in the threat was recognised'), 'cut without a mark: likely, and only the job it fits: ' . $out['text']);
+wtf_check(str_contains(implode("\n", wtf_copy($threat, $out['ours'])), "the encoded part begins like the script of Milepost's job 14") && str_contains(implode("\n", wtf_copy($threat)), 'its end is missing')
+    && str_contains(implode("\n", wtf_copy($details(['nodes' => [bd_test_incident_node(3, ['command' => substr($silent, 0, 500)])]]))), 'its end may be missing'), 'also in the entry, and without a job it says that the end is missing, or may be at another length');
+wtf_check($ran($agent . substr($encode($script), 0, 90), [$job(12, ['payload' => $script])])['matched_job_id'] === null, 'a beginning is never the whole script');
+foreach ([substr($encode($script), 0, 90) . '"', substr($encode($script), 0, 90) . ' -NoExit', substr($encode($script), 0, 39), $encode(substr($script, 0, 16)), 'A' . substr($encode($script), 1, 90)] as $other) wtf_check(!str_contains($ran($agent . $other, [$job(12, ['payload' => $script])])['text'], 'SAME '), "something follows it, it is too short, it ends by itself or it is another: $other");
+// At the length where Bitdefender cuts, even a job with exactly those characters is only likely, and so is the longer one.
+$bare = substr($check, 0, intdiv(strlen(substr($silent, strlen($agent))), 8) * 3);
+$length = static fn(int $n): string => str_pad('"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"', $n - strlen($encode($bare)) - strlen(' -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ')) . ' -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' . $encode($bare);
+foreach ([511 => [null, 2], 512 => [14, 0]] as $n => [$matched, $likely]) {
+    $out = $ran($length($n), [$job(14, ['payload' => $bare]), $job(15, ['payload' => $check])]);
+    wtf_check(strlen($length($n)) === $n && $out['matched_job_id'] === $matched && substr_count($out['text'], 'SAME BEGINNING AS n3') === $likely, "$n characters: " . $out['text']);
+}
+// A whole script that another job only continues.
+$short = substr($script, 0, 30);
+$out = $ran($agent . $encode($short), [$job(13, ['payload' => $script]), $job(12, ['payload' => $short])]);
+wtf_check(!str_ends_with($encode($short), '=') && $out['matched_job_id'] === 12 && !str_contains($out['text'], 'SAME BEGINNING'), 'the job that ran it whole is the only one');
 $two = westy_threat_activity_text([$job(12, ['payload' => $script]), $job(13, ['payload' => "$script\nmore"])], $details(['nodes' => [bd_test_incident_node(1, ['command' => $agent . substr($encode($script), 0, 90) . '…']), bd_test_incident_node(2, ['trigger' => true, 'command' => $agent . $encode("$script\nmore")])]]));
 wtf_check($two['matched_job_id'] === 13 && array_keys($two['ours']) === ['n1', 'n2'] && str_contains($two['ours']['n2'], 'is the script of Milepost\'s job 13') && str_contains($two['ours']['n1'], 'begins like the script of Milepost\'s job 12, which is likely but not certain'), 'an exact match wins from a likely one, and both entries are known');
 // A customer's secret can stand in a script of Milepost. Bitdefender repeats the command, but the AI gets neither the text nor its code.

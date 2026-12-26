@@ -451,7 +451,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         require_once __DIR__.'/westy_threat_checks.php';
         require_once __DIR__.'/westy_threat_report.php';
         $case=json_decode((string)$threat['threat'],true,8,JSON_THROW_ON_ERROR);
-        foreach(westy_threat_instructions() as $line)$instructions[]=$line;
+        foreach(westy_threat_instructions((int)$threat['agent_id']) as $line)$instructions[]=$line;
     }
     $aiSelection = ai_resolve_selection([]);
     // In a threat investigation every planner call is booked together with its answer (westy_threat_book), and a pass goes on
@@ -599,7 +599,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         $seq   = $count + 1;
         // Decided here, before a reviewer or a person sees it. The gate, the reservation and the delivery decide it again.
         if ($threat!==null && $retry===null) {
-            $by=!westy_threat_check_allowed((string)$t['probe_script'])?'server'
+            $by=!westy_threat_check_allowed((string)$t['probe_script'],(int)$threat['agent_id'])?'server'
                 :(westy_threat_check_blocked((string)$t['probe_script'],westy_diag_probes_for($pdo,$sid))?'antivirus':null);
             if($by!==null){diag_threat_refuse($pdo,$session,$uid,$t,$class,$by);return null;}
         }

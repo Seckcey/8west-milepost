@@ -129,7 +129,7 @@ function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $
             if($threat!==null&&!$off&&$script!==null){
                 require_once __DIR__.'/westy_threat_checks.php';
                 require_once __DIR__.'/westy_diag.php';
-                $off=!westy_threat_check_allowed($script)||westy_threat_check_blocked($script,westy_diag_probes_for($pdo,(int)$session['id']));
+                $off=!westy_threat_check_allowed($script,(int)$threat['agent_id'])||westy_threat_check_blocked($script,westy_diag_probes_for($pdo,(int)$session['id']));
             }
         }
         catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$off=true;}

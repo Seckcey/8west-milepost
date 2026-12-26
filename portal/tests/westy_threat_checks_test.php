@@ -150,8 +150,14 @@ wtc_check(westy_threat_check_blocked(westy_threat_check_script('file', $at('C:\a
 wtc_check(westy_threat_check_blocked($scripts['tasks'], [$probe($scripts['services'], $stopped)]) && !westy_threat_check_blocked($scripts['protection'], [$probe($scripts['services'], $stopped)]), 'nor another check that describes commands');
 $describing = array_values(array_filter($keys, static fn(string $key): bool => str_contains($scripts[$key], 'function Say(')));
 wtc_check($describing === WESTY_THREAT_CHECKS_OFF, 'every check that describes commands is off until a real run has shown that the antivirus lets it through');
-foreach ($keys as $key) wtc_check(westy_threat_check_allowed($scripts[$key]) === !in_array($key, WESTY_THREAT_CHECKS_OFF, true) && westy_threat_check_identity($scripts[$key]) === "threat:$key", "$key: known, and on or off");
-wtc_check(!westy_threat_check_allowed('Get-Date'), 'and nothing else is allowed');
+foreach ($keys as $key) wtc_check(westy_threat_check_allowed($scripts[$key], 29) === !in_array($key, WESTY_THREAT_CHECKS_OFF, true) && westy_threat_check_identity($scripts[$key]) === "threat:$key", "$key: known, and on or off");
+wtc_check(!westy_threat_check_allowed('Get-Date', 29), 'and nothing else is allowed');
+// One computer of our own can try those that are off.
+$GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => 29];
+foreach ($keys as $key) wtc_check(westy_threat_check_allowed($scripts[$key], 29) && westy_threat_check_allowed($scripts[$key], 30) === !in_array($key, WESTY_THREAT_CHECKS_OFF, true), "$key: all on for this computer, and as always for the others");
+wtc_check(!westy_threat_check_allowed('Get-Date', 29) && !westy_threat_check_allowed($scripts['services'] . ' ', 29) && westy_threat_check_blocked($scripts['tasks'], [$probe($scripts['services'], $stopped)]), 'still only these scripts, and a blocked one stops the others like it');
+foreach ([0, -29, '29', 29.0, true, [29], null] as $odd) { $GLOBALS['CONFIG']['security_gateway'] = ['threat_checks_trial_agent_id' => $odd]; wtc_check(westy_threat_checks_off(29) === WESTY_THREAT_CHECKS_OFF && westy_threat_checks_off(0) === WESTY_THREAT_CHECKS_OFF && westy_threat_checks_off(1) === WESTY_THREAT_CHECKS_OFF, 'anything but the number of a computer is off: ' . json_encode($odd)); }
+unset($GLOBALS['CONFIG']);
 
 /* ── The answer of a computer that somebody else controls: only the fields of this check, each in its form ── */
 $mark = 'Zq9Foreign';

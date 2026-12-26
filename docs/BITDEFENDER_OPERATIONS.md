@@ -1100,22 +1100,24 @@ Milepost wrote itself. Six of the eleven checks are currently on:
 - `protection` (security services, antivirus status, firewall, Microsoft Defender settings and
   detections, and cleared logs).
 
-The other five checks describe commands and are switched off for now in `WESTY_THREAT_CHECKS_OFF`
-(there is no configuration setting for it): `startup` (startup entries), `tasks` (scheduled tasks),
-`services` (services), `programs` (running programs) and `powershell_log` (the PowerShell log).
-Their older text held a list of words that attacks use, and Bitdefender took some of them for an
-attack, stopped them and raised a new threat. That list is no longer in the scripts. They stay off
-until a real run on a computer with Bitdefender has shown that Bitdefender lets them through; any
-check that is still blocked there is dropped for good, never reworded just to get past an antivirus.
-While they are off, Westy is told to say in the report when a technician needs to look at one of
-them on the computer.
+The other five checks describe commands and are switched off for now in `WESTY_THREAT_CHECKS_OFF`:
+`startup` (startup entries), `tasks` (scheduled tasks), `services` (services), `programs` (running
+programs) and `powershell_log` (the PowerShell log). Their older text held a list of words that
+attacks use, and Bitdefender took some of them for an attack, stopped them and raised a new threat.
+That list is no longer in the scripts. They stay off until a real run on a computer with Bitdefender
+has shown that Bitdefender lets them through; any check that is still blocked there is dropped for
+good, never reworded just to get past an antivirus. For that test on a computer of our own (never a
+client's), `security_gateway.threat_checks_trial_agent_id` (whole number, default `0`) lets the five
+run on that one Milepost agent ID and tells Westy to ask for them first; after one is blocked (or
+maybe blocked), the server refuses the rest of them in that investigation. While they are off, Westy
+is told to say in the report when a technician needs to look at one of them on the computer.
 
 Everything else (any free-form script, any change or repair, any check in
-`WESTY_THREAT_CHECKS_OFF`, any check already blocked in the same investigation, and even Milepost's
-other diagnostic scripts) is refused on the server before any reviewer or person sees it, and
-re-checked at the autonomy gate, reservation and delivery. A person cannot approve anything else,
-whatever their Westy permission or client settings. A refused proposal never runs and still counts
-as one of the 8 checks.
+`WESTY_THREAT_CHECKS_OFF` except on the `threat_checks_trial_agent_id` computer, any check already
+blocked in the same investigation, and even Milepost's other diagnostic scripts) is refused on the
+server before any reviewer or person sees it, and re-checked at the autonomy gate, reservation and
+delivery. A person cannot approve anything else, whatever their Westy permission or client settings.
+A refused proposal never runs and still counts as one of the 8 checks.
 
 When the requester's Westy permission and the client's Westy settings allow automatic read-only
 checks and the computer has a current Milepost Agent with independent review, checks run
@@ -1228,9 +1230,11 @@ verdicts with Milepost's own fixed guidance, followed by **In short**, **Next st
   under `Windows\System32` or `Windows\SysWOW64`) ran only that exact command the way Milepost's
   Agent starts scripts (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand`), and
   that job explains every alarm and detection entry in a threat whose entries, links and detections
-  are uncut. A copy of the same script text inside another command, a cut command whose beginning
-  matches, or Agent work that is not a job (updates, Westy's startup entry and network scans) only
-  fits, proves nothing and never confirms this verdict.
+  are uncut. A command matched only by its beginning (marked with `…` or ending with its encoded
+  part without `=`) is only "likely but not certain", never proven as Milepost's own work, and never
+  sets the matched job or confirms this verdict. A copy of the same script text inside another
+  command, or Agent work that is not a job (updates, Westy's startup entry and network scans), only
+  fits, proves nothing and never confirms it either.
   - When Westy chooses `ours` without that server-side confirmation, the card instead shows a
     warning tag **Needs a closer look: may be Milepost's own work** with a warning notice: "Milepost
     can't confirm that its own work set this off. Read the report and look at the computer before
@@ -1297,16 +1301,22 @@ computer is sent to the AI inside an untrusted-data envelope, never as instructi
   fields or values are dropped and counted). Milepost's own activity includes:
   - **Jobs on the chosen computer:** up to 40 jobs nearest the alarm, noting whether an encoded
     command in the threat ran the exact script of a Milepost job the way the Agent starts it, began
-    like it when the command was cut, or merely held the script's text in another command.
+    like it, or merely held the script's text in another command. Because Bitdefender can cut a
+    command without a `…` mark, a command with at least 40 encoded characters that is marked with
+    `…` or ends with its encoded part without `=` is compared by its beginning unless a job matches
+    it whole (a command of exactly 511 characters, where Bitdefender was seen to cut, always counts
+    as cut); that is told as "likely but not certain", never as Milepost's own proven work, and
+    never sets the matched job. When a whole or beginning match is one of Westy's checks, the text
+    names the check.
   - **Jobs on the client's other computers (multi-computer threats):** when a threat spans more than
     one computer, Milepost also compares encoded scripts in the threat against PowerShell jobs on
     all other computers of that client in the same time window, checking at most 5,000 jobs nearest
-    the alarm (and up to 20 cut script beginnings), sending only matching jobs and stopping once at
-    least 40 matches are found. Westy still checks only the one chosen computer and must not advise
-    action against another computer without saying it has not checked it. When not all jobs could be
-    compared (more than 5,000 jobs in the window, more than 20 cut beginnings, 40 or more matches
-    found, or cut threat entries or text), the text tells the AI "There was too much to compare all
-    of it, so a script of Milepost can be missing here."
+    the alarm (and up to 100 script beginnings, `WESTY_THREAT_BEGINNINGS`), sending only matching
+    jobs and stopping once at least 40 matches are found. Westy still checks only the one chosen
+    computer and must not advise action against another computer without saying it has not checked
+    it. When not all jobs could be compared (more than 5,000 jobs in the window, more than 100
+    beginnings, 40 or more matches found, or cut threat entries or text), the text tells the AI
+    "There was too much to compare all of it, so a script of Milepost can be missing here."
   - **Milepost Agent work that is not a job:** Agent updates recorded in `audit_log` during the same
     window (for the chosen computer, or across the client's computers on a multi-computer threat, up
     to 5 computers), noting that an update replaces programs in the Agent folder and writes Westy's
@@ -1456,6 +1466,15 @@ threat alerts, cutting computers off and exclusions all keep working normally ei
 - **Already-finished investigations:** any investigation whose Westy session had already finished or
   failed before that pass still settles with its result and sends its email, and any email already
   queued for delivery is still sent by `cron/westy_workflow.php`.
+
+**Testing the five switched-off checks on one computer.** Set
+`security_gateway.threat_checks_trial_agent_id` in `config.php` to a whole number (default `0`,
+off; needs `security_gateway.threat_diagnosis_enabled` on). Use it only for a test on a computer of
+our own, never a client's. On exactly that one computer (its Milepost agent ID), the five checks in
+`WESTY_THREAT_CHECKS_OFF` may run and Westy is told to ask for them first; after one of the five is
+blocked (or maybe blocked), the server refuses the rest of them in that investigation. It takes
+effect at the next check without a deploy, and setting it back to `0` switches it off at once, also
+for a check that is still waiting.
 
 ## Switching detections and the one-minute job on and off
 
