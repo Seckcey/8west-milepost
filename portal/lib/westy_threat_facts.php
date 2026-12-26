@@ -9,6 +9,7 @@ declare(strict_types=1);
  * (westy_threat_describe.php): they may hold secrets. The person sees them on the page of the threat.
  */
 require_once __DIR__ . '/westy_threat_checks.php';
+require_once __DIR__ . '/westy_threat_own.php';
 
 /** A little below WESTY_UNTRUSTED_FIELD_BYTES, so the server never cuts a field and drops its end. */
 const WESTY_THREAT_FIELD = 3800;
@@ -38,9 +39,10 @@ function westy_threat_fit(array $lines, int $max): array
 /**
  * @param array<string,string> $ours the entries that run a script of Milepost, and which. Such a script can hold a customer's secrets, so
  *        it is named and not even described.
+ * @param array<string,string> $likely the entries that are likely a check of Westy, and which (westy_threat_own_fits)
  * @return array{threat:string,threat_steps:string,threat_steps_more:string,files:array} files stays on the server: no AI gets it
  */
-function westy_threat_copy(array $details, array $ours = []): array
+function westy_threat_copy(array $details, array $ours = [], array $likely = []): array
 {
     $incident = $details['incident'];
     $line = static fn(string $label, string $value, int $max = 200): string => $value === '' ? '' : "$label: " . westy_threat_line($value, $max);
@@ -56,11 +58,12 @@ function westy_threat_copy(array $details, array $ours = []): array
     foreach (array_slice($details['detections'], 0, 15) as $found) {
         $lines[] = $line('Detection', $found['name'] . ($found['by'] === '' ? '' : " (by {$found['by']})"), 160) . ($found['nodes'] === [] ? '' : ' on ' . implode(', ', array_slice($found['nodes'], 0, 6)));
     }
+    if (count($details['detections']) > 15) $lines[] = count($details['detections']) - 15 . ' more detections are not listed here. Each entry says how many it has.';
     foreach (array_slice($details['techniques'], 0, 15) as $technique) $lines[] = $line('Technique', trim("{$technique['code']} {$technique['name']} ({$technique['tactic']})"), 120);
     if ($details['cut'] !== []) $lines[] = 'Bitdefender had more than this of: ' . implode(', ', $details['cut']) . '. A text that ends with "…" was cut.';
     [$threat] = westy_threat_fit(array_values(array_filter($lines, static fn(string $text): bool => $text !== '')), WESTY_THREAT_FIELD);
 
-    $entries = westy_threat_entries($details, $ours);
+    $entries = westy_threat_entries($details, $ours, $likely);
     [$first, $left] = westy_threat_fit($entries, WESTY_THREAT_FIELD);
     // Room for the last line, which says how much is missing.
     [$more, $left] = westy_threat_fit($left, WESTY_THREAT_FIELD - 100);
@@ -94,8 +97,12 @@ function westy_threat_files(array $details): array
     return $files;
 }
 
-/** The entries as text: those that raised the alarm, what led to them, what came from them, then the rest. @return list<string> */
-function westy_threat_entries(array $details, array $ours = []): array
+/**
+ * The entries as text: by turns the one with the most detections and one that raised the alarm, so that neither pushes the other out.
+ * Then what led to them, what came from them and the rest. Files that Bitdefender found nothing on come last, because the end of a long
+ * list is left out. @return list<string>
+ */
+function westy_threat_entries(array $details, array $ours = [], array $likely = []): array
 {
     $nodes = array_column($details['nodes'], null, 'id');
     $files = westy_threat_files($details);
@@ -104,7 +111,14 @@ function westy_threat_entries(array $details, array $ours = []): array
         if (!isset($nodes[$from], $nodes[$to]) || $from === $to) continue;
         $parents[$to][$from] = $children[$from][$to] = true;
     }
-    $alarms = array_keys(array_filter($nodes, static fn(array $node): bool => $node['trigger']));
+    $found = [];
+    foreach ($details['detections'] as $one) foreach (array_unique($one['nodes']) as $id) if (isset($nodes[$id])) $found[$id] = ($found[$id] ?? 0) + 1;
+    uksort($found, static fn(string $a, string $b): int => [$found[$b], $nodes[$b]['trigger']] <=> [$found[$a], $nodes[$a]['trigger']]);
+    $most = array_keys($found);
+    $raised = array_keys(array_filter($nodes, static fn(array $node): bool => $node['trigger']));
+    $alarms = [];
+    foreach (range(0, max(count($most), count($raised))) as $n) array_push($alarms, ...array_slice($most, $n, 1), ...array_slice($raised, $n, 1));
+    $alarms = array_values(array_unique($alarms));
     // Step by step away from the alarm. An id is a string such as n3, so it stays a string as a key.
     $walk = static function (array $links) use ($alarms): array {
         $seen = array_fill_keys($alarms, true);
@@ -114,8 +128,10 @@ function westy_threat_entries(array $details, array $ours = []): array
         }
         return array_keys($seen);
     };
+    $order = array_unique([...$alarms, ...$walk($parents), ...$walk($children), ...array_keys($nodes)]);
+    $plain = static fn(string $id): bool => $nodes[$id]['kind'] === 'file' && !$nodes[$id]['trigger'] && !isset($found[$id]) && $nodes[$id]['done'] === [];
     $out = [];
-    foreach (array_unique([...$walk($parents), ...$walk($children), ...array_keys($nodes)]) as $id) {
+    foreach ([...array_filter($order, static fn(string $id): bool => !$plain($id)), ...array_filter($order, $plain)] as $id) {
         $node = $nodes[$id];
         // Only what names a program, a file, a person or a computer is a name. The others can be any text.
         $name = match ($node['kind']) {
@@ -123,6 +139,8 @@ function westy_threat_entries(array $details, array $ours = []): array
             'address' => westy_threat_address($node['name']), default => '',
         };
         $facts = ["$id {$node['kind']}" . ($node['trigger'] ? ' RAISED THE ALARM' : '')];
+        if (isset($found[$id])) $facts[] = "detections: {$found[$id]}";
+        if (isset($likely[$id])) $facts[] = $likely[$id];
         if (isset($parents[$id])) $facts[] = 'comes from: ' . implode(', ', array_slice(array_keys($parents[$id]), 0, 5));
         if ($node['at'] !== null) $facts[] = 'at: ' . gmdate('Y-m-d H:i:s', (int)strtotime($node['at']));
         foreach (['name' => $name, isset($files[$id]) ? 'path (can be checked)' : 'path' => westy_threat_path($node['path'], 260), 'started by' => westy_threat_path($node['parent'], 260), 'user' => westy_threat_line($node['user'], 80),
@@ -169,7 +187,7 @@ function westy_threat_encoded(string $command): ?array
 function westy_threat_own_launch(array $node): bool
 {
     if (preg_match('~\A(?:"([^"]+)"|([^\s"]+))\s+-NoProfile -NonInteractive -ExecutionPolicy Bypass\s+-EncodedCommand\s+[A-Za-z0-9+/]+={0,2}\s*\z~', $node['command'], $m) !== 1) return false;
-    $real = static fn(string $path): bool => preg_match('~\A(?:[A-Z]:|\\\\Device\\\\HarddiskVolume\d+)\\\\Windows\\\\(?:System32|SysWOW64)\\\\WindowsPowerShell\\\\v1\.0\\\\powershell\.exe\z~i', $path) === 1;
+    $real = westy_threat_powershell(...);
     $named = $m[1] . ($m[2] ?? '');
     // Without a path in the threat only a command that begins with the whole path says which program it was.
     return $node['kind'] === 'process' && ($node['path'] === '' ? $real($named) : $real($node['path']) && ($real($named) || strcasecmp($named, 'powershell.exe') === 0));
@@ -209,14 +227,15 @@ function westy_threat_alarm(array $details): int
  * What Milepost ran on this computer in that window. Most threats found so far were set off by Milepost's own scripts, so
  * this is the first thing to compare.
  *
- * @return array{text:string,matched_job_id:?int,ours:array<string,string>}
+ * @return array{text:string,matched_job_id:?int,ours:array<string,string>,likely:array<string,string>}
  */
 function westy_threat_activity(PDO $pdo, int $agentId, array $details): array
 {
     $jobs = westy_threat_jobs($pdo, $agentId, $details);
     $others = westy_threat_many($details) ? westy_threat_jobs_elsewhere($pdo, $agentId, $details) : ['jobs' => [], 'all' => true];
     $own = westy_threat_own_work($pdo, $agentId, $details);
-    return westy_threat_activity_text([...$jobs, ...$others['jobs']], $details, $own['lines'], $own['names'], $others['all']);
+    return westy_threat_activity_text([...$jobs, ...$others['jobs']], $details, $own['lines'], $own['names'], $others['all'],
+        westy_threat_own_checks($pdo, $agentId, $details), westy_threat_relay($details, (string)(cfg('rustdesk', [])['relay_host'] ?? '')));
 }
 
 /** A threat with more than one computer. Bitdefender doesn't say on which of them an entry was, so Milepost looks at all of the client. */
@@ -381,31 +400,34 @@ function westy_threat_jobs(PDO $pdo, int $agentId, array $details, ?array $elsew
  *
  * @param array<string,string> $names what computers and devices call themselves. They stand apart from what Milepost says
  * @param bool $all whether all jobs of the client's other computers in that time were compared
- * @return array{text:string,matched_job_id:?int,ours:array<string,string>}
+ * @param array<int,array> $checks westy_threat_own_checks()
+ * @param list<string> $relay westy_threat_relay()
+ * @return array{text:string,matched_job_id:?int,ours:array<string,string>,likely:array<string,string>}
  */
-function westy_threat_activity_text(array $jobs, array $details, array $own = [], array $names = [], bool $all = true): array
+function westy_threat_activity_text(array $jobs, array $details, array $own = [], array $names = [], bool $all = true, array $checks = [], array $relay = []): array
 {
     $many = westy_threat_many($details);
     $jobs = array_values(array_column($jobs, null, 'id'));   // one row for each job
-    $commands = $launched = $agent = [];
+    $commands = $launched = $agent = $pipes = [];
     foreach ($details['nodes'] as $node) {
         $encoded = westy_threat_encoded($node['command']);
         if ($encoded !== null) $commands[$node['id']] = $encoded;
         if ($encoded !== null) $launched[$node['id']] = westy_threat_own_launch($node);
         // TerminalExecution.cs: the script itself comes through a pipe with this name.
-        if ($encoded !== null && preg_match('/\b8West-Westy-Terminal-[0-9a-f]{32}\b/', $encoded['text']) === 1) $agent["was started the way Milepost's Agent starts a check of Westy. That fits a job \"Westy check\" at the same time. Its script is not in the command and anyone can start one this way, so this proves nothing."][] = $node['id'];
+        if ($encoded !== null && preg_match('/\b8West-Westy-Terminal-[0-9a-f]{32}\b/', $encoded['text']) === 1) $pipes["was started the way Milepost's Agent starts a check of Westy. That fits a job \"Westy check\" at the same time. Its script is not in the command and anyone can start one this way, so this proves nothing."][] = $node['id'];
         // Anyone can make a folder with this name elsewhere. Only an administrator can write to this one.
         if (preg_match('~^(?:[A-Z]:|\\\\Device\\\\HarddiskVolume\d+)\\\\Program Files(?: \(x86\))?\\\\8 West IT\\\\Agent\\\\(?!.*\\\\\.\.?\\\\)~i', $node['path']) === 1) $agent["is a program in the folder of Milepost's Agent on this computer."][] = $node['id'];
         // Bitdefender gives only the name of the program that started another.
         if (preg_match('~^(?:.*\\\\)?EightWestAgent\.exe$~i', $node['parent']) === 1) $agent["was started by a program with the name of Milepost's Agent. Its folder is not given and anyone can use that name, so this proves nothing."][] = $node['id'];
     }
-    $rows = $close = $said = $ours = [];   // close: the rows of a job that has to do with the threat
+    $rows = $close = $said = $ours = $checked = [];   // close: the rows of a job that has to do with the threat
     $list = static fn(array $ids): string => implode(', ', array_slice($ids, 0, 20)) . (count($ids) > 20 ? ' and ' . (count($ids) - 20) . ' more' : '');
     $whole = null;
     $scripts = $known = [];   // known: the commands that are the whole script of a job, so never the beginning of another
     foreach ($jobs as $job) if (is_string($job['payload'] ?? null) && $job['payload'] !== '') $scripts[$job['id']] = base64_encode(mb_convert_encoding($job['payload'], 'UTF-16LE', 'UTF-8'));
     foreach ($commands as $id => $command) foreach ($scripts as $sent) if ($command['cut'] !== true && rtrim($command['payload'], '=') === rtrim($sent, '=')) $known[$id] = true;
     foreach ($jobs as $job) {
+        $job += $checks[$job['id']] ?? [];
         $same = $start = $holds = [];
         if (isset($scripts[$job['id']])) {
             $sent = $scripts[$job['id']];
@@ -428,27 +450,31 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
         foreach ($start as $id) $ours[$id] ??= "begins like the script of Milepost's job {$job['id']}$there, which is likely but not certain to be the same";
         foreach ($holds as $id) $ours[$id] ??= "has the text of the script of Milepost's job {$job['id']}$there, which proves nothing alone";
         $row = westy_threat_job_line($job) . ($same === [] ? '' : ' SAME COMMAND AS ' . $list($same)) . ($start === [] ? '' : ' SAME BEGINNING AS ' . $list($start)) . ($holds === [] ? '' : ' SAME TEXT IN ' . $list($holds));
-        if ($same === [] && $start === [] && $holds === []) $rows[] = $row;
-        elseif ($whole === (int)$job['id']) array_unshift($close, $row);
-        else $close[] = $row;
+        if ($same === [] && $start === [] && $holds === []) { if (!isset($checks[$job['id']])) $rows[] = $row; continue; }
+        unset($checks[$job['id']]);
+        if ($whole === (int)$job['id']) array_unshift($close, $row); else $close[] = $row;
     }
+    // Westy's own checks, first those that fit an entry. A threat on several computers doesn't say on which of them an entry was.
+    $fits = $many ? ['rows' => [], 'likely' => []] : westy_threat_own_fits($checks, $details, $ours);
+    foreach (array_diff_key($checks, $fits['rows']) as $check) $checked[] = westy_threat_job_line($check);
+    foreach ($pipes as $how => $ids) if (array_diff($ids, array_keys($fits['likely'])) !== []) $agent[$how] = array_values(array_diff($ids, array_keys($fits['likely'])));
     [$from, $to] = westy_threat_window($details);
     $lines = ['Times are UTC. Milepost looked at what it ran on this computer from ' . gmdate('Y-m-d H:i', $from) . ' to ' . gmdate('Y-m-d H:i', $to) . '.'];
     if ($many) $lines[] = "This threat is about more than one computer, so Milepost also looked for its scripts on all other computers of this client. Only this computer can be checked now." . ($all ? '' : ' There was too much to compare all of it, so a script of Milepost can be missing here.');
     $here = array_filter($jobs, static fn(array $job): bool => ($job['elsewhere'] ?? null) === null);
-    if ($here === []) $lines[] = 'Milepost ran nothing on it in that time.';
+    if ($here === [] && $checks === []) $lines[] = 'Milepost ran nothing on it in that time.';
     elseif (count($here) >= WESTY_THREAT_JOBS) $lines[] = 'There may be more than these ' . WESTY_THREAT_JOBS . ' jobs. They are the ones nearest to the alarm.';
     // What decides comes first: the end of a long text is left out.
     $decides = $whole === null ? [] : array_splice($close, 0, 1);
-    $lines = [...$lines, ...$decides, ...array_slice($said, 0, 5), ...array_slice($close, 0, 5), ...$own];
-    if ($said === [] && $jobs !== []) $lines[] = 'No command in the threat was recognised as one of these jobs.';
+    $lines = [...$lines, ...$decides, ...($fits['rows'] === [] ? [] : [WESTY_THREAT_LIKELY, ...array_values($fits['rows'])]), ...array_slice($said, 0, 5), ...$relay, ...array_slice($close, 0, 5), ...$own];
+    if ($said === [] && $fits['rows'] === [] && $jobs !== []) $lines[] = 'No command in the threat was recognised as one of these jobs.';
     $last = $names === [] ? [] : ['Names that these computers and devices give themselves, never evidence: ' . implode(', ', array_map(static fn(string $of, string $name): string => "$of = \"" . westy_threat_own_name($name) . '"', array_keys(array_slice($names, 0, 12)), array_slice($names, 0, 12))) . '.'];
     foreach ($agent as $how => $ids) $lines[] = implode(', ', array_slice($ids, 0, 20)) . " $how";
-    [$text, $left] = westy_threat_fit([...$lines, ...$last, ...array_slice($close, 5), ...$rows], WESTY_THREAT_FIELD - 100);
+    [$text, $left] = westy_threat_fit([...$lines, ...$last, ...array_slice($close, 5), ...$checked, ...$rows], WESTY_THREAT_FIELD - 100);
     $jobless = count(array_filter($left, static fn(string $line): bool => preg_match('/\AJob \d/', $line) === 1));
     if ($jobless > 0) $text .= "\n$jobless more jobs are not shown here.";
     if (count($left) > $jobless) $text .= "\n" . (count($left) - $jobless) . ' more lines about Milepost\'s own work are not shown here.';
-    return ['text' => $text, 'matched_job_id' => $whole, 'ours' => $ours];
+    return ['text' => $text, 'matched_job_id' => $whole, 'ours' => $ours, 'likely' => $fits['likely']];
 }
 
 /** Whether these entries raised every alarm of the threat, themselves or through what they started. Never when an alarm may be missing here. */
@@ -480,6 +506,7 @@ function westy_threat_job_line(array $job): string
     $name = static fn(string $key): string => westy_threat_line((string)($job[$key] ?? ''), 80);
     $kind = $job['owner_kind'] ?? '';
     [$what, $who] = match (true) {
+        ($job['check'] ?? null) !== null => ["Westy's check \"{$job['check']}\"", 'Westy'],
         ($job['run_name'] ?? null) !== null => ['script "' . $name('run_name') . '"', 'a person'],
         ($job['automation_name'] ?? null) !== null => ['script "' . $name('script_name') . '" of the automation "' . $name('automation_name') . '"', 'an automation'],
         ($job['schedule_name'] ?? null) !== null => ['script "' . $name('script_name') . '" of the schedule "' . $name('schedule_name') . '"', 'a schedule'],
@@ -489,7 +516,7 @@ function westy_threat_job_line(array $job): string
             ($job['created_by'] ?? null) !== null => 'a person', default => 'Milepost itself',
         }],
     };
-    $result = match ($job['status']) {
+    $result = $job['check_result'] ?? match ($job['status']) {
         'done' => 'finished', 'error' => 'failed' . ($job['exit_code'] === null ? '' : " with exit code {$job['exit_code']}"),
         'running' => 'still running', 'expired' => 'never answered', default => 'not known',
     };

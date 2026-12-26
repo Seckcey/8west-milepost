@@ -404,7 +404,7 @@ function westy_threat_read(PDO $pdo, array $row, string $slug, array $raw, calla
         if ($named !== null && $named !== (int)$row['agent_id']) return ['error' => 'other_computer', 'final' => true];
         $activity = westy_threat_activity($pdo, (int)$row['agent_id'], $answer['data']);
         return ['data' => [
-            'threat' => json_encode(westy_threat_copy($answer['data'], $activity['ours']) + ['milepost_activity' => $activity['text']],
+            'threat' => json_encode(westy_threat_copy($answer['data'], $activity['ours'], $activity['likely']) + ['milepost_activity' => $activity['text']],
                 JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
             'number' => is_int($incident['number'] ?? null) && $incident['number'] > 0 ? $incident['number'] : null,
             'severity' => mp_bd_incident_severity(is_int($incident['score'] ?? null) ? $incident['score'] : null),

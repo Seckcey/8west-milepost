@@ -1240,10 +1240,12 @@ verdicts with Milepost's own fixed guidance, followed by **In short**, **Next st
   sets the matched job or confirms this verdict. A copy of the same script text inside another
   command, or Agent work that is not a job (updates, Westy's startup entry and network scans), only
   fits, proves nothing and never confirms it either.
-  - When Westy chooses `ours` without that server-side confirmation, the card instead shows a
-    warning tag **Needs a closer look: may be Milepost's own work** with a warning notice: "Milepost
-    can't confirm that its own work set this off. Read the report and look at the computer before
-    you close the threat."
+  - Westy may choose `ours` when every entry that raised the alarm or has detections ran exactly a
+    script of Milepost or is likely Westy's own check, and nothing else in the threat is
+    unexplained. Milepost does not confirm a likely check, so whenever Westy chooses `ours` without
+    server-side confirmation, the card instead shows a warning tag **Needs a closer look: may be
+    Milepost's own work** with a warning notice: "Milepost can't confirm that its own work set this
+    off. Read the report and look at the computer before you close the threat."
   - If Milepost did confirm its own matching command while Westy picked another verdict, the card
     adds "Milepost itself ran the command that Bitdefender flagged."
 - **Westy can't tell** (`unclear`, also used whenever Westy's report does not begin in the agreed
@@ -1303,7 +1305,13 @@ computer is sent to the AI inside an untrusted-data envelope, never as instructi
   (from 15 minutes before the first entry to 15 minutes after the last, up to 24 hours around the
   alarm); and the schema-checked JSON answers from the read-only checks Westy runs (or Milepost's
   fixed blocked, maybe-blocked or unreadable notice), which can hold account names (unexpected
-  fields or values are dropped and counted). Milepost's own activity includes:
+  fields or values are dropped and counted). At most 15 detections are listed by name and the rest
+  are counted. Among threat entries, those with detections (each says how many it has) and those
+  that raised the alarm take turns at the front: the entry with the most detections, then one that
+  raised the alarm, and so on, so that neither pushes the other out. Next come what led to them,
+  what came from them and the rest; files that did not raise the alarm and have no detection or
+  Bitdefender action come last, so in a big threat they are what is left out, with a count.
+  Milepost's own activity includes:
   - **Jobs on the chosen computer:** up to 40 jobs nearest the alarm, noting whether an encoded
     command in the threat ran the exact script of a Milepost job the way the Agent starts it, began
     like it, or merely held the script's text in another command. Because Bitdefender can cut a
@@ -1313,6 +1321,24 @@ computer is sent to the AI inside an untrusted-data envelope, never as instructi
     as cut); that is told as "likely but not certain", never as Milepost's own proven work, and
     never sets the matched job. When a whole or beginning match is one of Westy's checks, the text
     names the check.
+  - **Westy's own checks on the chosen computer:** up to 100 checks of Westy's threat
+    investigations, earlier ones included, for the same tenant, client and computer, from 15 minutes
+    before the first entry to 15 minutes after the last (here without the 24-hour limit), blocked
+    and maybe-blocked checks first: job, name of the check (also of a check Milepost no longer has),
+    times, and blocked, maybe blocked or the job's result. On a threat about one computer, a process
+    entry not already matched by its script is marked "LIKELY OWN CHECK" only when it is Windows
+    PowerShell, the threat shows it was started by `codex.exe` and that this `codex.exe` was
+    started by `EightWestAgent.exe`, and its time lies within a finished check job (5 seconds each
+    side for the computer's clock). A further entry of the same process (same process ID and path,
+    started by PowerShell) counts too, but only during the same check. What its command says is not
+    used. An entry that fits two checks equally well stays unexplained. When more than one process
+    fits one check, the text says that only one can be it and the others stay unexplained. It is
+    labelled "likely, not certain", never sets the matched job and explains no other entry.
+  - **Milepost's own relay:** when set, the name in `rustdesk.relay_host` and the address it has at
+    that moment (up to 4 addresses, looked up when the threat is read), and which entries of the
+    threat have that name or address (up to 10). The AI is told that a connection of RustDesk to it
+    means that Milepost's remote control is running, not who used it, and that it explains no other
+    program and no other address. The relay key is never sent.
   - **Jobs on the client's other computers (multi-computer threats):** when a threat spans more than
     one computer, Milepost also compares encoded scripts in the threat against PowerShell jobs on
     all other computers of that client in the same time window, checking at most 5,000 jobs nearest
