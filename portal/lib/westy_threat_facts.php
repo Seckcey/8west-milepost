@@ -542,7 +542,7 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
     foreach ($pipes as $how => $ids) if (array_diff($ids, array_keys($fits['likely'])) !== []) $agent[$how] = array_values(array_diff($ids, array_keys($fits['likely'])));
     $lines = ['Times are UTC. Milepost looked at what it ran on this computer from ' . gmdate('Y-m-d H:i', $from) . ' to ' . gmdate('Y-m-d H:i', $to) . '.'];
     if ($many) $lines[] = "This threat is about more than one computer, so Milepost also looked for its scripts on all other computers of this client. Only this computer can be checked now." . ($all ? '' : ' There was too much to compare all of it, so a script of Milepost can be missing here.');
-    elseif (!$all) $lines[] = 'More jobs ran when the encoded commands of this threat started than could be compared, so a script of Milepost can be missing here.';
+    elseif (!$all) $lines[] = 'Not all times and jobs of the encoded commands could be compared, so a script of Milepost can be missing here.';
     $here = array_filter($jobs, static fn(array $job): bool => ($job['elsewhere'] ?? null) === null);
     if ($here === [] && $checks === []) $lines[] = 'Milepost ran nothing on it in that time.';
     elseif (count($here) >= WESTY_THREAT_JOBS) $lines[] = 'There may be more jobs. These are the ' . WESTY_THREAT_JOBS . ' nearest to the alarm, and those that ran when an encoded command of the threat started.';

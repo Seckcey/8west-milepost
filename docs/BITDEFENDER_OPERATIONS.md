@@ -1229,17 +1229,21 @@ verdicts with Milepost's own fixed guidance, followed by **In short**, **Next st
 - **Set off by Milepost's own work** (`ours`, confirmed by Milepost): "Milepost itself ran the
   command that Bitdefender flagged. Read the report, then close the threat in GravityZone." This is
   the only verdict with a green tag. Milepost confirms it only when a `process` entry of the threat
-  ran an uncut encoded script byte-for-byte identical to one of Milepost's own PowerShell jobs in
-  the threat's time window (on that computer, or on any other computer of the same client when the
+  ran an uncut encoded script byte-for-byte identical to one of Milepost's own PowerShell jobs (on
+  that computer, or on any other computer of the same client in the threat's time window when the
   threat spans more than one computer), Windows PowerShell (`WindowsPowerShell\v1.0\powershell.exe`
   under `Windows\System32` or `Windows\SysWOW64`) ran only that exact command the way Milepost's
-  Agent starts scripts (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand`), and
-  that job explains every alarm and detection entry in a threat whose entries, links and detections
-  are uncut. A command matched only by its beginning (marked with `…` or ending with its encoded
-  part without `=`) is only "likely but not certain", never proven as Milepost's own work, and never
-  sets the matched job or confirms this verdict. A copy of the same script text inside another
-  command, or Agent work that is not a job (updates, Westy's startup entry and network scans), only
-  fits, proves nothing and never confirms it either.
+  Agent starts scripts (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand`), each
+  entry that ran that script also started while such a job was running (from pick-up to finish, or
+  while still running, 5 seconds each side for the computer's clock), and the runs of that one
+  script together explain every alarm and detection entry in a threat whose entries, links and
+  detections are uncut. The matched job named is the first run that has to do with an alarm or
+  detection. Without a time in the threat, or when a job never answered, nothing is confirmed. A
+  command matched only by its beginning (marked with `…` or ending with its encoded part without
+  `=`) is only "likely but not certain", never proven as Milepost's own work, and never sets the
+  matched job or confirms this verdict. A copy of the same script text inside another command, or
+  Agent work that is not a job (updates, Westy's startup entry and network scans), only fits, proves
+  nothing and never confirms it either.
   - Westy may choose `ours` when every entry that raised the alarm or has detections ran exactly a
     script of Milepost or is likely Westy's own check, and nothing else in the threat is
     unexplained. Milepost does not confirm a likely check, so whenever Westy chooses `ours` without
@@ -1312,28 +1316,39 @@ computer is sent to the AI inside an untrusted-data envelope, never as instructi
   what came from them and the rest; files that did not raise the alarm and have no detection or
   Bitdefender action come last, so in a big threat they are what is left out, with a count.
   Milepost's own activity includes:
-  - **Jobs on the chosen computer:** up to 40 jobs nearest the alarm, noting whether an encoded
+  - **Jobs on the chosen computer:** up to 40 jobs nearest the alarm in the window, plus the
+    PowerShell jobs that were running when an encoded command of the threat started, also outside
+    the 24-hour window (at most 100 such times and 200 jobs). Milepost notes whether an encoded
     command in the threat ran the exact script of a Milepost job the way the Agent starts it, began
-    like it, or merely held the script's text in another command. Because Bitdefender can cut a
-    command without a `…` mark, a command with at least 40 encoded characters that is marked with
-    `…` or ends with its encoded part without `=` is compared by its beginning unless a job matches
-    it whole (a command of exactly 511 characters, where Bitdefender was seen to cut, always counts
-    as cut); that is told as "likely but not certain", never as Milepost's own proven work, and
-    never sets the matched job. When a whole or beginning match is one of Westy's checks, the text
-    names the check.
+    like it, or merely held the script's text in another command. An entry is only tied to a run
+    whose time fits (from pick-up to finish, or while still running, 5 seconds each side for the
+    clock), when both times are known; a job that never answered can still be tied up to an hour
+    after pick-up when no known run fits. An entry without a time is tied to every run of its
+    script. It confirms nothing, and it takes no check of Westy away from the entry that has the
+    time of that check. An entry with a script of Milepost but no run at its time is told as
+    exactly that: no job explains it, and why it ran then is a question for a person. When not
+    everything was compared, the text instead says that no run was found among the compared jobs
+    and that it is not known whether a job explains it. The text then also says at its start that a
+    script of Milepost can be missing. Because Bitdefender can cut a command without a `…` mark, a
+    command with at least 40 encoded characters that is marked with `…` or ends with its encoded
+    part without `=` is compared by its beginning unless a job matches it whole (a command of
+    exactly 511 characters, where Bitdefender was seen to cut, always counts as cut); that is told
+    as "likely but not certain", never as Milepost's own proven work, and never sets the matched
+    job. When a whole or beginning match is one of Westy's checks, the text names the check.
   - **Westy's own checks on the chosen computer:** up to 100 checks of Westy's threat
     investigations, earlier ones included, for the same tenant, client and computer, from 15 minutes
     before the first entry to 15 minutes after the last (here without the 24-hour limit), blocked
     and maybe-blocked checks first: job, name of the check (also of a check Milepost no longer has),
     times, and blocked, maybe blocked or the job's result. On a threat about one computer, a process
-    entry not already matched by its script is marked "LIKELY OWN CHECK" only when it is Windows
-    PowerShell, the threat shows it was started by `codex.exe` and that this `codex.exe` was
-    started by `EightWestAgent.exe`, and its time lies within a finished check job (5 seconds each
-    side for the computer's clock). A further entry of the same process (same process ID and path,
-    started by PowerShell) counts too, but only during the same check. What its command says is not
-    used. An entry that fits two checks equally well stays unexplained. When more than one process
-    fits one check, the text says that only one can be it and the others stay unexplained. It is
-    labelled "likely, not certain", never sets the matched job and explains no other entry.
+    entry not already matched by its script at that time is marked "LIKELY OWN CHECK" only when it
+    is Windows PowerShell, the threat shows it was started by `codex.exe` and that this `codex.exe`
+    was started by `EightWestAgent.exe`, and its time lies within a finished check job (5 seconds
+    each side for the computer's clock); a check that also ran at another time keeps its own entry.
+    A further entry of the same process (same process ID and path, started by PowerShell) counts
+    too, but only during the same check. What its command says is not used. An entry that fits two
+    checks equally well stays unexplained. When more than one process fits one check, the text says
+    that only one can be it and the others stay unexplained. It is labelled "likely, not certain",
+    never sets the matched job and explains no other entry.
   - **Milepost's own relay:** when set, the name in `rustdesk.relay_host` and the address it has at
     that moment (up to 4 addresses, looked up when the threat is read), and which entries of the
     threat have that name or address (up to 10). The AI is told that a connection of RustDesk to it
@@ -1343,11 +1358,12 @@ computer is sent to the AI inside an untrusted-data envelope, never as instructi
     one computer, Milepost also compares encoded scripts in the threat against PowerShell jobs on
     all other computers of that client in the same time window, checking at most 5,000 jobs nearest
     the alarm (and up to 100 script beginnings, `WESTY_THREAT_BEGINNINGS`), sending only matching
-    jobs and stopping once at least 40 matches are found. Westy still checks only the one chosen
-    computer and must not advise action against another computer without saying it has not checked
-    it. When not all jobs could be compared (more than 5,000 jobs in the window, more than 100
-    beginnings, 40 or more matches found, or cut threat entries or text), the text tells the AI
-    "There was too much to compare all of it, so a script of Milepost can be missing here."
+    jobs and stopping once at least 40 matches are found. There too an entry is only tied to a run
+    whose time fits, when both times are known. Westy still checks only the one chosen computer and
+    must not advise action against another computer without saying it has not checked it. When not
+    all jobs could be compared (more than 5,000 jobs in the window, more than 100 beginnings, 40 or
+    more matches found, or cut threat entries or text), the text tells the AI "There was too much to
+    compare all of it, so a script of Milepost can be missing here."
   - **Milepost Agent work that is not a job:** Agent updates recorded in `audit_log` during the same
     window (for the chosen computer, or across the client's computers on a multi-computer threat, up
     to 5 computers), noting that an update replaces programs in the Agent folder and writes Westy's

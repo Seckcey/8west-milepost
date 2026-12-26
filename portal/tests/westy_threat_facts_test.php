@@ -365,7 +365,7 @@ wtf_check(str_contains($less['text'], "The encoded part of n42 is the script of 
     && preg_match('/^Job .* AS (?:.*, )?n4[25]\b/m', $less['text']) === 0, 'the same script without a run at that time is said to be open: ' . $less['text']);
 wtf_check(!str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'], 'Milepost has no run of it') && str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'], 'no run of it at that time was found among the jobs that were compared, and there was too much to compare all of it. So it is not known whether a job explains this entry.')
     && !str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'] . implode($both33(array_diff_key($runs, [790 => 1]), $with, false)['ours']), 'no job explains'), 'that there is none is only said when all were compared');
-wtf_check(str_contains($both33($runs, $with, false)['text'], 'than could be compared, so a script of Milepost can be missing here.') && !str_contains($got['text'], 'can be missing here'), 'that not everything was compared is said even when every known script has its run');
+wtf_check(str_contains($both33($runs, $with, false)['text'], 'encoded commands could be compared, so a script of Milepost can be missing here.') && !str_contains($got['text'], 'can be missing here'), 'that not everything was compared is said even when every known script has its run');
 // An entry without a time fits every run of its script, and takes no check from the entry that has that time.
 $open33 = $with;
 $open33[2][1]['at'] = null;
