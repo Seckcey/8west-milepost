@@ -216,7 +216,7 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
                 $offline = $row['protection_state'] === 'stale';
                 if ($offline) $row['protection_state'] = 'attention_required';
                 $items[] = $row + ['detail_state' => 'complete', 'online_state' => 'unknown',
-                    'policy' => ['state' => 'applied'] + ($row['milepost_agent_id'] === 1001 ? ['name' => 'Default policy'] : []), 'modules' => $modules, 'license_state' => 'active',
+                    'policy' => ['state' => 'applied'] + ($row['name'] === 'CRD-FRONT-01' ? ['name' => 'Default policy'] : []), 'modules' => $modules, 'license_state' => 'active',
                     'security_agent' => ['signatures_outdated' => $offline ? 'yes' : 'no',
                         'last_update_at' => $offline ? $row['last_seen_at'] : $iso(3600), 'product_version' => '7.9.sample'],
                     'malware' => ['detected_last_24h' => 'no', 'infected' => 'no']];
