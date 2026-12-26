@@ -284,9 +284,13 @@ $one = static function (array $shell = [], array $module = [], array $over = [],
         bd_test_incident_node(2, $shell + ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'codex.exe', 'pid' => 5, 'trigger' => true, 'at' => $t('11:29:32'), 'command' => $wrapper]), ...$more], 'links' => $chain ?? [$link(1, 2), $link(1, 3), $link(2, 4)]]), [], [], true, [706 => $over + $rows[706]]);
 };
 foreach (['as it was' => [], 'without a command' => [['command' => '']], 'without a path' => [['path' => '']], 'a clock 5 seconds off' => [['at' => $t('11:29:39')]], 'maybe blocked' => [[], [], ['check_result' => 'maybe blocked by the antivirus']],
-    'the module with its path' => [[], ['path' => 'C:\Program Files\8 West IT\Agent\Runtime\codex.exe']]] as $what => $with) wtf_check(array_keys($one(...$with)['likely']) === ['n2'] && $one(...$with)['matched_job_id'] === null, "likely: $what");
+    'the module with its path' => [[], ['path' => 'C:\Program Files\8 West IT\Agent\modules\execution\0.160.1\codex.exe']], 'a later version of it, and the path as a device' => [[], ['path' => '\Device\HarddiskVolume3\Program Files\8 West IT\Agent\modules\execution\1.2.34\codex.exe']],
+    'the Agent with its path' => [[], ['parent' => 'C:\Program Files\8 West IT\Agent\EightWestAgent.exe']]] as $what => $with) wtf_check(array_keys($one(...$with)['likely']) === ['n2'] && $one(...$with)['matched_job_id'] === null, "likely: $what");
 foreach (['another time' => [['at' => $t('11:29:40')]], 'before it' => [['at' => $t('11:29:16')]], 'no time' => [['at' => null]], 'another parent' => [['parent' => 'cmd.exe']], 'the Agent itself, as every script' => [['parent' => 'eightwestagent.exe']], 'no parent' => [['parent' => '']],
     'another codex.exe' => [['parent' => 'C:\Users\x\codex.exe']], 'a codex.exe that a person started' => [[], ['parent' => 'explorer.exe']], 'a codex.exe of nobody' => [[], ['parent' => '']], 'a codex.exe in another folder' => [[], ['path' => 'C:\Users\x\codex.exe']],
+    ...array_combine($off = ['C:\Program Files\8 West IT\Agent\codex.exe', 'C:\Program Files\8 West IT\Agent\modules\codex.exe', 'C:\Program Files\8 West IT\Agent\modules\execution\codex.exe', 'C:\Program Files\8 West IT\Agent\modules\execution\new\codex.exe',
+        'C:\Program Files\8 West IT\Agent\modules\execution\0.160.1\x\codex.exe', 'C:\Program Files\8 West IT\Agent\modules\computer_use\0.160.1\codex.exe', 'C:\Users\x\8 West IT\Agent\modules\execution\0.160.1\codex.exe', 'modules\execution\0.160.1\codex.exe'], array_map(static fn(string $path): array => [[], ['path' => $path]], $off)),
+    'an Agent in the folder of the module' => [[], ['parent' => 'C:\Program Files\8 West IT\Agent\modules\execution\0.160.1\EightWestAgent.exe']],
     'no codex.exe in the threat' => [[], ['name' => 'other.exe']], 'no link to it' => [[], [], [], [], []], 'two codex.exe, one of them of a person' => [[], [], [], [bd_test_incident_node(3, ['name' => 'codex.exe', 'parent' => 'explorer.exe'])], [$link(1, 2), $link(3, 2)]],
     'another program' => [['name' => 'other.exe', 'path' => 'C:\Temp\other.exe']], 'a powershell.exe elsewhere' => [['path' => 'C:\Temp\powershell.exe']], 'a file' => [['kind' => 'file']], 'a check that has not ended' => [[], [], ['finished_at' => null]]] as $what => $with) {
     $none = $one(...$with);
@@ -302,6 +306,36 @@ $both = westy_threat_activity_text([], $details(['nodes' => [bd_test_incident_no
 wtf_check(array_keys($both['likely']) === ['n2'], 'and that number in the time of a later check is not that check');
 $tie = westy_threat_activity_text([], $details(['nodes' => [bd_test_incident_node(1, ['name' => 'codex.exe', 'parent' => 'eightwestagent.exe']), bd_test_incident_node(2, ['name' => 'powershell.exe', 'path' => $real, 'parent' => 'codex.exe', 'at' => $t('11:29:32')])], 'links' => [$link(1, 2)]]), [], [], true, [706 => $rows[706], 707 => ['id' => 707, 'check' => 'file', 'check_result' => null, 'status' => 'done'] + $rows[706]]);
 wtf_check($tie['likely'] === [] && str_contains($tie['text'], 'Job 706: ') && str_contains($tie['text'], 'Job 707: '), 'two checks at the same time: neither is named');
+// Paths, parents, times and links as Bitdefender gave them for a real threat. The files that nothing hangs on are made up.
+$home = 'c:\program files\8 west it\agent\\';
+$windows = 'c:\windows\system32\windowspowershell\v1.0\powershell.exe';
+$tree = [1 => [3, ['name' => 'eightwestagent.exe', 'path' => $home . 'eightwestagent.exe', 'parent' => 'services.exe', 'pid' => 4120, 'at' => '2026-12-22T05:13:34Z']], 3 => [null, ['name' => 'services.exe']]];
+foreach ([2 => [7656, '25T22:19:00'], 5 => [13300, '25T22:17:53'], 42 => [1900, '25T23:51:04'], 43 => [11060, '26T00:17:23'], 44 => [11108, '25T23:17:45'], 45 => [7124, '25T23:00:31'], 46 => [13180, '26T00:00:13']] as $id => [$pid, $at])
+    $tree[$id] = [1, ['name' => 'powershell.exe', 'path' => $windows, 'parent' => 'eightwestagent.exe', 'pid' => $pid, 'at' => "2026-12-{$at}Z", 'trigger' => $id === 2]];
+foreach ([40 => [9524, '26T00:29:30', 3368, '26T00:29:32', 84], 53 => [3432, '25T22:44:35', 5472, '25T22:44:36', 56], 59 => [8692, '25T22:43:42', 8512, '25T22:43:43', 61], 64 => [7912, '25T22:42:48', 948, '25T22:42:49', 66],
+    69 => [2192, '25T22:40:41', 4248, '25T22:40:42', 71], 74 => [6004, '25T22:41:48', 940, '25T22:41:49', 76], 79 => [8904, '25T22:45:47', 1132, '25T22:45:48', 81]] as $id => [$pid, $at, $its, $then, $file]) {
+    $tree[$id] = [1, ['name' => 'codex.exe', 'path' => $home . 'modules\execution\0.160.1\codex.exe', 'parent' => 'eightwestagent.exe', 'pid' => $pid, 'at' => "2026-12-{$at}Z"]];
+    $tree[$id + 1] = [$id, ['name' => 'powershell.exe', 'path' => $windows, 'parent' => 'codex.exe', 'pid' => $its, 'at' => "2026-12-{$then}Z"]];
+    foreach (['applypatch.bat', 'apply_patch.bat'] as $k => $name) $tree[$file + $k] = [$id, ['kind' => 'file', 'name' => $name, 'path' => "c:\\windows\\system32\\config\\systemprofile\\.westy-terminal\\runtime\\sample$id\\tmp\\arg0\\codex-arg0sample\\$name", 'at' => null]];
+}
+foreach (range(1, 87) as $id) $tree[$id] ??= [2, ['kind' => 'file', 'name' => "sample-$id.tmp", 'at' => null]];
+ksort($tree);
+$checked = [];
+foreach (['file' => ['25 22:40:33', '25 22:40:45'], 'new_files' => ['25 22:41:43', '25 22:42:05'], 'sign_ins' => ['25 22:42:44', '25 22:42:54'], 'connections' => ['25 22:43:34', '25 22:43:49'], 'protection' => ['25 22:44:30', '25 22:44:58'],
+    'accounts' => ['25 22:45:43', '25 22:45:53'], 'startup' => ['26 00:29:22', '26 00:29:34'], 'file again' => ['26 00:30:13', '26 00:30:22'], 'protection again' => ['26 00:31:09', '26 00:31:26'], 'new_files again' => ['26 00:32:11', '26 00:32:35']] as $name => [$from, $to])
+    $checked[800 + count($checked)] = $job(800 + count($checked), ['picked_at' => "2026-12-$from", 'finished_at' => "2026-12-$to", 'check' => explode(' ', $name)[0], 'check_result' => $name === 'startup' ? 'blocked by the antivirus' : null]);
+$live = static fn(array $tree): array => westy_threat_activity_text([], $details(['nodes' => array_map(static fn(int $id): array => bd_test_incident_node($id, $tree[$id][1]), array_keys($tree)),
+    'links' => array_values(array_map(static fn(int $id): array => $link($tree[$id][0], $id), array_keys(array_filter($tree, static fn(array $of): bool => $of[0] !== null))))]), [], [], true, $checked);
+$got = $live($tree);
+preg_match_all('/^Job (\d+): .*? LIKELY OWN CHECK: (n\d+)$/m', $got['text'], $m);
+$pairs = array_combine($m[1], $m[2]); ksort($pairs);
+wtf_check(count($tree) === 87 && $pairs === [800 => 'n70', 801 => 'n75', 802 => 'n65', 803 => 'n60', 804 => 'n54', 805 => 'n80', 806 => 'n41'], 'each of the seven has its check: ' . $got['text']);
+$known = array_keys($got['likely']); sort($known);
+wtf_check($known === ['n41', 'n54', 'n60', 'n65', 'n70', 'n75', 'n80'] && $got['matched_job_id'] === null && $got['ours'] === [], 'and nothing else is explained: ' . implode(' ', $known));
+foreach (['another folder' => ['path' => 'c:\users\x\codex.exe'], 'another parent' => ['parent' => 'explorer.exe']] as $what => $with) {
+    $odd = $tree; $odd[40][1] = $with + $odd[40][1];
+    wtf_check(array_values(array_diff(array_keys($got['likely']), array_keys($live($odd)['likely']))) === ['n41'] && count($live($odd)['likely']) === 6, "a codex.exe with $what explains nothing");
+}
 $wide33 = $real33; $wide33['incident'] = bd_test_incident(7, ['kind' => 'extended', 'computer' => null, 'computer_count' => 2]);
 wtf_check(westy_threat_activity_text([], $wide33, [], [], true, $rows)['likely'] === [], 'with several computers nobody knows on which one the entry was');
 $crowd = westy_threat_activity_text(array_map(static fn(int $n): array => $job($n), range(100, 139)), $real33, array_map(static fn(int $n): string => "Update: computer $n " . str_repeat('x', 230), range(1, 10)), [], true, $rows, ['Relay: here.']);
