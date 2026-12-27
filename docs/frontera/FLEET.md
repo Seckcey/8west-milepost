@@ -2,6 +2,10 @@
 
 Keep a verified connection or local operator until access works. A new offline PC cannot accept remote sessions. The 1.36.0 core MSI includes RustDesk. The 1.40.2 core MSI brings the Agent, Westy and Frontera. On 1.40.2 RustDesk downloads first after enrollment and installer commit.
 
+## Agent 1.41.0
+
+Agent 1.41.0 brings the same Frontera (helper 0.1.27, payload `frontera_console_v2`) and Westy 0.1.45 as 1.40.2. Its forward recovery is 1.41.1 with Westy 0.1.46; `agent/New-FronteraRecoverySource.ps1` and `agent/installer/Watch-FronteraUpgrade.ps1` now use these numbers. Add the `1.41.0` entry (and the `1.41.1` recovery entry when staging recovery media) to `fleet.releases` in the same change that moves `agent_update.core_target_version`, `windows-package-catalog-v2.json` and `installer_delivery.core_catalog_sha256`, and keep the `1.40.2` entry in `fleet.releases` so PCs still on 1.40.2 stay working until they upgrade. The rest of this document remains the record for 1.40.2.
+
 ## Prepare once
 
 1. Back up the database, portal, viewer, relay, proxy and protected settings. Leave the running 1.36.0 rollout enabled. Omit `fleet` until the two-PC test. Apply `portal/db/migrations/2026-12-20_frontera_fleet.sql`. Ship compatible portal readers and the reviewed `viewer.js`, `viewer.css` and `manifest.json` under `portal/config/frontera-staff-tunnel/`. Verify hashes and switch both asset pins together.
