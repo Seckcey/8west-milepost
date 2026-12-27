@@ -112,7 +112,6 @@ test('the editor never substitutes an ineligible script and recovers only after 
 test('operator status copy distinguishes valid v2, drift, unavailable evidence, and real legacy rows', () => {
   for (const phrase of [
     'Checks that the alert cleared (recommended)',
-    'Its script, trigger or safety settings no longer match the built-in fix it was made from.',
     'Its safety record could not be read.',
     "'Result unknown'",
     'A finished job does not prove the alert cleared.',
@@ -121,7 +120,8 @@ test('operator status copy distinguishes valid v2, drift, unavailable evidence, 
   assert.match(HUB, /\$runOutcomesAvailable\s*=\s*false/);
   assert.match(HUB, /self_healing_v2_recent_outcome_map_by_job/);
   assert.match(APPROVALS, /\$validV2\s*=.*automation_approval_v2_contract_valid/s);
-  assert.match(APPROVALS, /It cannot run: its script, trigger or safety settings no longer match the built-in fix it was made from\./);
+  assert.match(HUB, /\$hard = automation_broken_builtin_words\(/, 'a fix that no longer fits its built-in says why and what to do');
+  assert.match(APPROVALS, /'It cannot run\. ' \. automation_broken_builtin_words\(/);
 });
 
 test('the hub retains exactly the standing nine POST actions', () => {

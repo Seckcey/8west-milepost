@@ -83,6 +83,7 @@ file_put_contents($root . '/lib/automation.php', <<<'PHP'
 function automations_list_with_v2(): array { return $GLOBALS['fx']['automations']; }
 function automation_set_enabled(int $id, bool $on): array { return $GLOBALS['fx']['toggle_result']; }
 function automation_v2_contract(array $row, array $script): array { return ['ok' => !empty($row['contract_ok']), 'mode' => isset($row['v2_policy']) ? 'v2' : 'legacy']; }
+function automation_broken_builtin_words(array $script): string { return 'Synthetic way out for script ' . ($script['id'] ?? 'none') . '.'; }
 function automation_playbook_templates(): array { return $GLOBALS['fx']['templates']; }
 function automation_enabled(): bool { return (bool)$GLOBALS['fx']['gates']['event']; }
 function automation_recent_runs(int $limit = 30): array { return $GLOBALS['fx']['runs']; }
