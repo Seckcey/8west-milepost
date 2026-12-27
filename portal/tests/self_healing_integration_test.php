@@ -147,7 +147,21 @@ $imported = static function (string $key) use ($script): array {
 foreach (['fix_ensure_bits_running', 'fix_ensure_wuauserv_running', 'fix_restart_overdue'] as $key) {
     sht("$key never runs by itself any more, so its fix says to delete it",
         automation_broken_builtin_words($imported($key)) === ['Milepost no longer runs this built-in fix by itself.', 'You can delete it.']);
+    sht("$key: once it has run it cannot be deleted, so its fix says to turn it off",
+        automation_broken_builtin_words($imported($key), true) === ['Milepost no longer runs this built-in fix by itself.', 'Turn it off, and it leaves this list.']);
+    $old = ['id' => 6, 'is_enabled' => 0, 'v2_policy' => $automation['v2_policy']];
+    sht("$key: a fix that is off and has run is only history", automation_is_history($old, $imported($key), [6 => true]));
+    sht("$key: a fix that is on, has never run, or is not made from the built-in's own settings stays on the lists",
+        !automation_is_history(['is_enabled' => 1] + $old, $imported($key), [6 => true])
+        && !automation_is_history($old, $imported($key), [])
+        && !automation_is_history($old, $imported($key), [7 => true])
+        && !automation_is_history(['v2_policy' => null] + $old, $imported($key), [6 => true]));
 }
+sht('a fix that Milepost still runs is never only history, whatever its script looks like now',
+    !automation_is_history(['id' => 6, 'is_enabled' => 0] + $automation, $script, [6 => true])
+    && !automation_is_history(['id' => 6, 'is_enabled' => 0] + $automation, $driftedScript, [6 => true])
+    && !automation_is_history(['id' => 6, 'is_enabled' => 0] + $automation, [], [6 => true])
+    && !automation_is_history([], [], [6 => true]));
 $again = ['Its script is not the current built-in version.',
     'To let it run again: open the Fix library tab, choose “Import built-in scripts”, tick this script, then choose “Import selected scripts”.'];
 sht('a fix with an older or edited copy of its script says to import the script again',
