@@ -31,7 +31,7 @@ remained unknown, so this UI acceptance does not establish new endpoint protecti
 | Quick Scan from the existing endpoint action surface | Authorized admin or tech | Separate action identity/gate, exact confirmation and provider task receipt |
 | Check an already-requested installation | Computer panel, live installation review or approved receipt worker | Reads live provider evidence (never saved status); recovers and reconciles existing installations and creates no installation job |
 | Cut a computer off from the network or reconnect it | Active tenant admin | When switched on, open the **Network** card on a Windows computer's page (or **Stop it from spreading** on a threat page), check Bitdefender's live state, and press **Cut off from the network** (typing the computer's Bitdefender name for a server) or **Reconnect**. Technicians can open the page to check whether a computer is cut off. |
-| Exclude an alert from Milepost's Agent or remove an exclusion | Active tenant admin | When switched on (with **Threats** on for adding), open **Exclude this alert…** / **Exclude an alert…** on a threat page where Milepost's own Windows Agent started the flagged program, choose up to 100 connected clients, and press **Exclude this alert**; remove Milepost-shaped exclusions for this tenant's clients under **Excluded alerts**. Technicians can view **Excluded alerts**. |
+| Exclude an alert from Milepost's Agent or remove an exclusion | Active tenant admin | When switched on (with **Threats** on for adding), open **Exclude this alert…** / **Exclude an alert…** on a threat page where Milepost's own Windows Agent started the flagged program and no antivirus part raised an alert on a program it started, choose up to 100 connected clients, and press **Exclude this alert** to ask Bitdefender to make no new threat from that EDR alert (an exclusion covers only alerts of Bitdefender's EDR, not its antivirus); remove Milepost-shaped exclusions for this tenant's clients under **Excluded alerts**. Technicians can view **Excluded alerts**. |
 | See or switch a Bitdefender module on one computer | Active tenant admin | When switched on, open **Bitdefender on this computer** on a Windows computer's page (under **Run**) to see Bitdefender's live module list. Switching one of the six changeable modules on or off is offered only while every other standard module is reported On (never Antimalware, Power user, web protection, paid extras or any module on a server); on nearly every computer nothing can be switched here, so use **Reconfigure agent** in GravityZone. |
 | Collect Bitdefender's logs from one computer | Active tenant admin | When switched on (with file transfer on and `bitdefender_agent_work` present), open **Bitdefender on this computer** on a Windows computer's page and press **Collect the logs**; Milepost's Agent prepares the folder, Bitdefender collects its logs, and Milepost's Agent copies the file back for the requesting administrator to download for 24 hours and deletes the copy on the computer. |
 | Uninstall Bitdefender from one computer | Active tenant admin | When switched on (with `bitdefender_agent_work` present), open **Bitdefender on this computer** on a Windows computer's page (or the link in a replacement section), review the checks (Windows workstations only, no paid order, and a recorded replacement first for an included place when moving is on), type the computer's Bitdefender name and press **Uninstall Bitdefender**; Milepost's Agent checks the computer itself to confirm **Removed**. |
@@ -1688,43 +1688,79 @@ confirms the computer is not cut off.
 ## Exclude an alert
 
 When `security_gateway.customer_exclusions_enabled` is on for a tenant, an active tenant
-administrator can create exclusions for alerts set off by Milepost's own Windows Agent (when
-**Threats** is also on) and remove Milepost-shaped exclusions. Technicians can open **Excluded
-alerts** to view the list, but cannot add or remove exclusions (HTTP 403, "Administrator access
-required"). Other users receive HTTP 403 ("Unavailable"). While `customer_exclusions_enabled` is
-off, links are hidden and direct requests to `bitdefender_exclude.php` and
-`bitdefender_exclusions.php` return HTTP 404.
+administrator can ask Bitdefender to exclude an alert of its EDR set off by Milepost's own Windows
+Agent (when **Threats** is also on) and remove Milepost-shaped exclusions. Technicians can open
+**Excluded alerts** to view the list, but cannot add or remove exclusions (HTTP 403, "Administrator
+access required"). Other users receive HTTP 403 ("Unavailable"). While
+`customer_exclusions_enabled` is off, links are hidden and direct requests to
+`bitdefender_exclude.php` and `bitdefender_exclusions.php` return HTTP 404.
+
+**EDR alerts only, not Bitdefender's antivirus.** An exclusion asks Bitdefender to make no new
+threat, and that covers only alerts of Bitdefender's EDR. An alert raised by one of Bitdefender's
+antivirus parts — class `Hyper Detect Report`, `AntiMalware` or `Antimalware Scan Interface`, or an
+alert whose name begins with `Illusion.` — still becomes a threat. Seen live on 2026-12-27 (UTC) on
+one of our own computers: a HyperDetect alert made a new threat while two rules for that exact
+alert were switched on, one of them of Milepost's shape and days old, the other one hour old.
+Whether a rule keeps an EDR alert from making a new threat has not been seen live yet either way;
+Milepost only asks Bitdefender to make no new threat. Under **What Bitdefender detected** on a
+threat page (`bitdefender_threat.php`), Milepost names those antivirus parts **Antivirus
+(HyperDetect)** (for `Hyper Detect Report`), **Antivirus** (for `AntiMalware`) and **Antivirus
+(script check)** (for `Antimalware Scan Interface`).
 
 **Which alerts can be excluded, and why only those.** Milepost makes only one kind of exclusion
-rule: one exact alert name, only when Milepost's own Windows Agent
+rule: one exact alert name of Bitdefender's EDR, only when Milepost's own Windows Agent
 (`C:\Program Files\8 West IT\Agent\EightWestAgent.exe`) started the program, for chosen connected
-clients. It is limited to Milepost's own Agent so false alarms from scripts, tasks and commands run
-through Milepost can be silenced without hiding the same alert when an attacker or another program
-triggers it. Because Bitdefender usually reports only the parent's file name, Milepost recognizes a
-flagged program started by its Agent when the parent is either the whole path or
-`EightWestAgent.exe` alone (unless the threat tells of `EightWestAgent.exe` in another folder, when
-only the whole path counts). The rule sent to Bitdefender always names the whole path, so it never
-stops another program's alerts, though it still hides that alert whenever Milepost's own Agent
-sets it off for the chosen clients. While Bitdefender does not give the folder of every program
-named `EightWestAgent.exe` in the threat, the card says "may have set off" and both the threat page
-and `bitdefender_exclude.php` warn "Bitdefender doesn't give the folder of every program named
-EightWestAgent.exe here. One may be another program with that name. If so, treat this threat as a
-real one: an exclusion would not stop that program's alerts, but it would hide this alert whenever
-Milepost's own Agent sets it off, for every client you choose." When `EightWestAgent.exe` runs from
-another folder, both pages also show "A program named EightWestAgent.exe, like Milepost's own
-Agent, runs here from another folder. Treat this threat as a real one." beside any alert that can
-still be excluded. An alert name must also be complete and contain no characters forbidden in a
-rule (no `<`, `>`, `'`, `"`, `*`, `?` or `…`, and at most 200 bytes). On a threat page
-(`bitdefender_threat.php`), once live details load, an administrator sees the **False alarm from
-Milepost?** card:
+clients. It is limited to Milepost's own Agent so Milepost can ask Bitdefender to make no new
+threat from false alarms caused by scripts, tasks and commands run through Milepost, without asking
+it to ignore the same alert when an attacker or another program triggers it. Milepost offers no
+exclusion on a threat when an antivirus part raised an alert on a program Milepost's Agent started,
+also when alerts of Bitdefender's EDR are beside it. Because Bitdefender usually reports only the
+parent's file name, Milepost recognizes a flagged program started by its Agent when the parent is
+either the whole path or `EightWestAgent.exe` alone (unless the threat tells of
+`EightWestAgent.exe` in another folder, when only the whole path counts). The rule sent to
+Bitdefender always names the whole path, so it asks Bitdefender nothing about another program,
+though it still applies to that alert whenever Milepost's own Agent sets it off for the chosen
+clients. While Bitdefender does not give the folder of every program named `EightWestAgent.exe` in
+the threat, the card says "may have set off" (or "may have started" for an antivirus alert) and,
+when alerts are offered, both the threat page and `bitdefender_exclude.php` warn "Bitdefender
+doesn't give the folder of every program named EightWestAgent.exe here. One may be another program
+with that name. If you can't rule that out, treat this threat as a real one: an exclusion would not
+stop that program's alerts, but it would hide this alert whenever Milepost's own Agent sets it off,
+for every client you choose." When `EightWestAgent.exe` runs from another folder, both pages also
+show "A program named EightWestAgent.exe, like Milepost's own Agent, runs here from another folder.
+Treat this threat as a real one." beside any alert that can still be excluded. An alert name must
+also be complete and contain no characters forbidden in a rule (no `<`, `>`, `'`, `"`, `*`, `?` or
+`…`, and at most 200 bytes). On a threat page (`bitdefender_threat.php`), once live details load,
+an administrator sees the **False alarm from Milepost?** card:
 
-- If one or more alerts fit, the card offers **Exclude this alert…** (or **Exclude an alert…**),
-  which opens `bitdefender_exclude.php`, with the warning above when Bitdefender does not give the
-  folder of every program named `EightWestAgent.exe` in the threat or names `EightWestAgent.exe` in
-  another folder.
+- If one or more alerts fit, the card says "Milepost's own Agent set off an alert here. If it was
+  your own script or task, you can ask Bitdefender to make no threat from it." (with "may have set
+  off" when Bitdefender does not give the folder of every program named `EightWestAgent.exe` in the
+  threat, and "N alerts" when more than one fits) and offers **Exclude this alert…** (or **Exclude
+  an alert…**), which opens `bitdefender_exclude.php`, with the warning above when Bitdefender does
+  not give the folder of every program named `EightWestAgent.exe` in the threat or names
+  `EightWestAgent.exe` in another folder. The link at the bottom of the card reads **Excluded
+  alerts**.
 - If a program named `EightWestAgent.exe` runs from another folder and nothing fits, it says "A
   program named EightWestAgent.exe, like Milepost's own Agent, runs here from another folder. Treat
   this threat as a real one. Milepost excludes nothing here."
+- If an antivirus part raised an alert on a program Milepost's own Agent started (also when alerts
+  of the EDR are beside it), no exclusion is offered. Without the folder warning, the card says
+  "Bitdefender's antivirus raised this alarm, on a program that Milepost's own Agent started.
+  Milepost can't exclude it: an exclusion covers only alerts of Bitdefender's EDR, not those of its
+  antivirus.", then "If it was your own script or task, set the threat to False positive in
+  GravityZone.", then "If the alarm comes back every time that script or task runs, switch it off."
+  When Bitdefender does not give the folder of every program named `EightWestAgent.exe` here, the
+  first paragraph uses "may have started" instead of "started" ("Bitdefender's antivirus raised
+  this alarm, on a program that Milepost's own Agent may have started. Milepost can't exclude it:
+  an exclusion covers only alerts of Bitdefender's EDR, not those of its antivirus."), followed by
+  the highlighted warning "Bitdefender doesn't give the folder of every program named
+  EightWestAgent.exe here. One may be another program with that name. If you can't rule that out,
+  treat this threat as a real one.", and then the same two paragraphs ("If it was your own script
+  or task, set the threat to False positive in GravityZone." and "If the alarm comes back every
+  time that script or task runs, switch it off."). The link at the bottom of the card reads **See
+  the alerts that are excluded now** (as on every card where no alert can be excluded, instead of
+  **Excluded alerts**).
 - If an alert's name cannot be used, it says "Milepost's own Agent set off an alert here, but
   Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule
   can't have. Use GravityZone for it." (with "may have set off" when Bitdefender does not give the
@@ -1738,38 +1774,57 @@ Milepost?** card:
   use GravityZone."
 
 `bitdefender_exclude.php` reads the threat live from Bitdefender when opened and again on submit,
-taking the alert name from Bitdefender's answer rather than from the form or URL. Like the threat
-page, it is drawn without Westy scripts. The administrator chooses one alert (if more than one fits)
-and ticks 1 to 100 connected clients (the threat's client starts ticked; the Security Gateway checks
-every chosen client again and refuses the whole rule if any client fails), then presses **Exclude
-this alert**. If an active rule of Milepost's shape already covers that alert for all chosen
-clients, nothing changes ("<alert> was already excluded for these clients. Nothing was changed.").
+taking the alert name from Bitdefender's answer rather than from the form or URL (if no alert can
+be excluded, it shows the same text as the card). Like the threat page, it is drawn without Westy
+scripts. The administrator chooses one alert (if more than one fits) and ticks 1 to 100 connected
+clients (the threat's client starts ticked; the Security Gateway checks every chosen client again
+and refuses the whole rule if any client fails), then presses **Exclude this alert**. If an active
+rule of Milepost's shape already covers that alert for all chosen clients, nothing changes
+("<alert> was already excluded for these clients. Nothing was changed.").
 
-**What Bitdefender stops turning into threats, and what it still reports:**
+Before an administrator presses **Exclude this alert**, **What changes** on
+`bitdefender_exclude.php` states:
 
-- For all computers of the ticked clients, Bitdefender stops turning that exact alert into a new
-  threat when Milepost's own Agent started the program (covering scripts, tasks and commands run
-  through Milepost).
-- Bitdefender still reports that same alert when any other program sets it off, and still reports
-  every other alert.
-- If someone misuses Milepost to run something harmful, that excluded alert will not warn you.
-- The threat you came from stays as it is; close it in GravityZone.
+- "For all computers of the clients you tick, Milepost asks Bitdefender to make no new threat from
+  this alert when Milepost's own Agent started the program. That covers scripts, tasks and commands
+  you run through Milepost."
+- "This covers only alerts of Bitdefender's EDR. If its antivirus raises the alarm too, a threat
+  still comes."
+- "Bitdefender still reports this alert when any other program sets it off. It still reports every
+  other alert."
+- "If someone misuses Milepost to run something harmful, this alert will not warn you."
+- "The threat you came from stays as it is. Close it in GravityZone."
 
-**The page with all exclusions.** **Excluded alerts** (`bitdefender_exclusions.php`, linked from
-**Protection → Threats**, from a threat's **False alarm from Milepost?** card, from
-`bitdefender_exclude.php`, and — when **Threats** is off — from "What Milepost can and can't do with
-Bitdefender" on **Protection**) reads every exclusion rule live from Bitdefender ("Asking
-Bitdefender for its exclusions…", or **Show the exclusions** without JavaScript; then "Read from
-Bitdefender at HH:MM UTC."). A list that cannot be read completely is never shown as empty ("This
-does not mean that there are none."). Any open exclusion add or removal appears at the top while it
-is unsettled. The page splits rules into two sections:
+**The page with all exclusions.** **Excluded alerts** (`bitdefender_exclusions.php`, subtitle
+"Alerts that Bitdefender's EDR is asked not to turn into threats.", linked from **Protection →
+Threats**, from a threat's **False alarm from Milepost?** card, from `bitdefender_exclude.php`,
+and — when **Threats** is off — from "What Milepost can and can't do with Bitdefender" on
+**Protection**) reads every exclusion rule live from Bitdefender ("Asking Bitdefender for its
+exclusions…", or **Show the exclusions** without JavaScript; then "Read from Bitdefender at HH:MM
+UTC."). A list that cannot be read completely is never shown as empty ("This does not mean that
+there are none."). Any open exclusion add or removal appears at the top while it is unsettled. The
+page splits rules into two sections:
 
 - **Alerts from Milepost's own Agent**: rules matching Milepost's shape (including any created with
-  that shape in GravityZone), showing the alert name, a **Switched off** tag if inactive, and the
+  that shape in GravityZone), introduced with "Each one asks Bitdefender to make no threat from its
+  alert when Milepost's own Agent started the program. That covers only alerts of Bitdefender's
+  EDR. Alerts of its antivirus still become threats." (when empty and **Threats** is on: "No
+  exclusions. An administrator can exclude an alert of Bitdefender's EDR on the page of a threat
+  that Milepost's Agent set off."). Each rule shows the alert name, a **Switched off** tag if
+  inactive or a **Has no effect** tag if active and its alert name begins with `Illusion.`, and the
   clients covered.
 - **Other exclusions in GravityZone**: all other rules in GravityZone, read-only here, showing the
-  rule name (or "Exclusion without a name"), **Switched off** if inactive, clients or tags, alert,
-  description and rule criteria.
+  rule name (or "Exclusion without a name"), **Switched off** if inactive or **Has no effect** if
+  active and its alert name begins with `Illusion.`, clients or tags, alert, description and rule
+  criteria.
+
+Any active rule in either section whose alert name begins with `Illusion.` (a HyperDetect antivirus
+alert) carries the **Has no effect** tag with "Bitdefender's antivirus (HyperDetect) raises this
+alert. An exclusion covers only alerts of Bitdefender's EDR, so Bitdefender still makes threats
+from this one." below it. Only an administrator viewing a rule that can be removed here also reads
+"You can remove it." at the end of that sentence ("Bitdefender's antivirus (HyperDetect) raises
+this alert. An exclusion covers only alerts of Bitdefender's EDR, so Bitdefender still makes
+threats from this one. You can remove it.").
 
 **What can be removed here, and what only in GravityZone.** An active administrator can remove a
 rule under **Alerts from Milepost's own Agent** (even if someone added it in GravityZone) as long as
@@ -1785,12 +1840,14 @@ GravityZone:
 
 **Removing one of two leaves the other.** Bitdefender can hold more than one active rule of
 Milepost's shape for the same alert. Removing one rule deletes only that rule and leaves any other
-active rule in place. When another active rule still covers some or all of the same clients for that
-alert, the removal confirmation warns "Another exclusion in this list is for the same alert. It
-stays, so the alert stays excluded for <clients>." and lists only the remaining clients (if any) for
-whom Bitdefender can report the alert again. If the rule is already **Switched off**, the
-confirmation notes "It is switched off, so Bitdefender reports the same as before when you remove
-it."
+active rule in place. Before removing an active rule marked **Has no effect**, the confirmation says
+"This exclusion has no effect. Bitdefender reports the same as before when you remove it." (and
+shows no overlap notice). For any other active rule, when another active rule still covers some or
+all of the same clients for that alert, the removal confirmation warns "Another exclusion in this
+list is for the same alert. It stays, so the alert stays excluded for <clients>." and lists only
+the remaining clients (if any) with "After that, Bitdefender can report this alert again for
+<clients>." If the rule is already **Switched off**, the confirmation notes "It is switched off, so
+Bitdefender reports the same as before when you remove it."
 
 Exclusion rules have no receipt at the Security Gateway: Bitdefender's live exclusions list is the
 truth. If the response to adding or removing a rule is lost, Milepost checks the live list in the
