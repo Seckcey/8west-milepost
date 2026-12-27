@@ -111,10 +111,6 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
                         }
                     }
                 }
-                // A ready tool, sleep and the opened alert each end the wait.
-                if (!$waiting && array_key_exists($id, $waits)) {
-                    $tx->prepare("DELETE FROM alert_state WHERE agent_id=? AND rule_key='remote_access_lost'")->execute([$id]);
-                }
                 foreach ($conditions as $key => $alarm) {
                     $active = $open[$id][$key] ?? null;
                     if ($alarm === null || $alarm === (bool)$active || maintenance_active_for_agent($id, $at)) continue;
@@ -125,10 +121,11 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
                                 : 'Heartbeat stopped during a Windows Agent update',
                             'frontera_receipt' => 'No matching Frontera installation receipt. Check the signed local MSI source and helper.',
                             'rustdesk_repair' => 'RustDesk setup requires repair or is unconfirmed. Check the service and repair the installation.',
-                            'remote_access_lost' => 'Neither Frontera nor RustDesk has reported ready for '
+                            'remote_access_lost' => 'Neither Frontera nor RustDesk has reported ready for at least '
                                 . MP_REMOTE_ACCESS_WAIT_MINUTES . ' minutes on this online PC',
                         };
                         $active = alert_insert($tx, $id, $key, $key, '', $key === 'remote_access_lost' ? 'critical' : 'warning', 'gt', 0, 1, $message, $now);
+                        if ($key === 'remote_access_lost') $waiting = false;
                         $totals['opened']++;
                     } else {
                         alert_resolve($tx, $active, null, $now);
@@ -136,6 +133,10 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
                     }
                     alert_enqueue($tx, $active, $alarm ? 'open' : 'resolve', [], alert_dependency_reason($tx, $id));
                     svc_notify_alert_event($tx, $active, $alarm ? 'opened' : 'resolved');
+                }
+                // A ready tool, sleep and the opened alert each end the wait.
+                if (!$waiting && array_key_exists($id, $waits)) {
+                    $tx->prepare("DELETE FROM alert_state WHERE agent_id=? AND rule_key='remote_access_lost'")->execute([$id]);
                 }
             }
             return count($rows);

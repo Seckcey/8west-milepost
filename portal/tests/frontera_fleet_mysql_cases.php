@@ -353,9 +353,10 @@ frt_check($sweep()['resolved'] === 1 && $waiting() === 0, 'A fresh guarded conso
 $pdo->exec('UPDATE frontera_health SET polled_at=UTC_TIMESTAMP()-INTERVAL 5 MINUTE');
 $sweep();
 $waited(15);
-frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0 && $waiting() === 0, 'Lost access opens one incident');
+frt_check($sweep()['opened'] === 1 && $waiting() === 0, 'The opened alert ends the wait');
+frt_check($sweep()['opened'] === 0 && $waiting() === 0, 'Lost access opens one incident');
 $lost = $pdo->query("SELECT id,severity,message FROM alerts WHERE rule_key='remote_access_lost' AND status='open'")->fetchAll(PDO::FETCH_ASSOC);
-frt_check(count($lost) === 1 && $lost[0]['severity'] === 'critical' && str_contains($lost[0]['message'], 'for 15 minutes'),
+frt_check(count($lost) === 1 && $lost[0]['severity'] === 'critical' && str_contains($lost[0]['message'], 'for at least 15 minutes'),
     'The critical alert says how long access has been missing');
 frt_check(alert_manual_resolve((int)$lost[0]['id'], $pdo) && $sweep()['opened'] === 0 && $waiting() === 1,
     'Closing the alert by hand starts a new wait');
