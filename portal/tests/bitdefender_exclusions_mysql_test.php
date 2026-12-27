@@ -70,12 +70,12 @@ tenant_bind(1);
 
 /** What Bitdefender really answers for the parent of a program our Agent started: the file name alone, in small letters. */
 const BD_TEST_AGENT = 'eightwestagent.exe';
-/** A threat: [[alert, parent program], ...], each alert on its own program. */
+/** A threat: [[alert, parent program, the part of Bitdefender that found it], ...], each alert on its own program. */
 $threat = static function (array $found): array {
     $out = ['nodes' => [], 'detections' => []];
     foreach ($found as $i => [$name, $parent]) {
         $out['nodes'][] = bd_test_incident_node($i + 1, ['parent' => $parent]);
-        $out['detections'][] = ['name' => $name, 'by' => 'EDR', 'at' => null, 'nodes' => ['n' . ($i + 1)]];
+        $out['detections'][] = ['name' => $name, 'by' => $found[$i][2] ?? 'EDR Detection', 'at' => null, 'nodes' => ['n' . ($i + 1)]];
     }
     return $out;
 };
@@ -99,6 +99,16 @@ $same([], mp_bd_exclusion_alerts(['detections' => [['name' => 'One', 'by' => '',
 $same([], $alerts([['A*', $path], ['<b>', $path], ['Cut short…', $path], ['', $path]]), 'names that no rule is made for');
 $same([true, true], [str_contains(mp_bd_exclusion_none($threat([['Cut short…', $path]])), 'gives its name cut short'), str_contains(mp_bd_exclusion_none($threat([['One', "$path.exe"]])), 'did not start a program that set off an alert')], 'and why nothing can be excluded');
 $same([hash('sha256', 'One') => 'One'], mp_bd_exclusion_alerts($threat([['One', $path], ['One', $path], ['Other', 'C:\Tools\other.exe']])), 'the same alert once, another program\'s not at all');
+
+/* ── Bitdefender's antivirus makes a threat whatever its exclusions say, so none is offered for one that it set off ── */
+foreach (['Hyper Detect Report', 'AntiMalware', 'Antimalware Scan Interface'] as $by) {
+    $found = $threat([['One', $path], ['Two', $path, $by]]);
+    $same([[], true], [mp_bd_exclusion_alerts($found), str_starts_with(mp_bd_exclusion_none($found), "Bitdefender's antivirus raised this alarm")], "nothing beside an alert of $by");
+}
+$same([], $alerts([['Illusion.Sample.01@0A0A0A0A.16.1', $path, '']]), 'HyperDetect by its name, when the part is not said');
+$same(['One'], $alerts([['One', $path], ['Two', 'C:\Tools\other.exe', 'Hyper Detect Report'], ['Illusion.Sample.01@0A0A0A0A.16.1', 'C:\Tools\other.exe']]), 'what another program set off changes nothing');
+$same(['One', 'Two'], $alerts([['One', $path, 'Anomaly Detection'], ['Two', $path, '']]), 'any other part, or one that is not said');
+$same(true, str_starts_with(mp_bd_exclusion_none($threat([['One', BD_TEST_AGENT, 'AntiMalware'], ['Two', 'C:\Temp\EightWestAgent.exe']])), MP_BD_EXCLUSION_ELSEWHERE), 'a program of that name in another folder is still said first');
 
 /* ── The shape Bitdefender really answers with ── */
 $agent = static fn(array $over = []): array => bd_test_incident_node(200, $over + ['name' => BD_TEST_AGENT, 'path' => strtolower(MP_BD_AGENT_PATH), 'parent' => 'services.exe']);
@@ -231,6 +241,10 @@ $has($html, ['Evil &amp;lt;script&amp;gt; &amp; co', 'Second.Alert', 'Which aler
 $same(2, substr_count($html, 'type="radio"'), 'one of them is to be chosen');
 $set($threat([['Sample.Script', 'C:\Tools\other.exe']]));
 $has($send(1, $url)[1], ['own Agent did not start a program that set off an alert'], ['<form method="post" action="bitdefender_exclude'], 'an alert of another program');
+$set($threat([['Sample.Script', $path], ['Sample.Heur', $path, 'Hyper Detect Report']]));
+$has($send(1, $url)[1], ["Bitdefender&#039;s antivirus raised this alarm"], ['<form method="post" action="bitdefender_exclude', 'did not start'], 'an alarm of the antivirus');
+$has($send(1, $url, $post)[1], ['Choose one of the alerts.'], [], 'also when the form was open before');
+$same([], $state()['sent'], 'nothing sent for it');
 
 $set();
 $same(403, $send(1, $url, ['csrf' => str_repeat('0', 64)] + $post)[0], 'a wrong token');
@@ -295,6 +309,7 @@ $pdo->exec('DELETE FROM bitdefender_actions');
 $rule = static fn(int $n, string $alert, array $clients, array $over = []): array => bd_test_rule($n, $alert, array_map($customer, $clients), $over);
 $rules = array_column([$rule(50, 'Sample.Script', [1, 3]), $rule(51, 'Foreign.Only', [2]), $rule(52, 'Theirs.Alert', [1, 2, 99], ['ours' => false, 'name' => '<script>bad()</script>', 'description' => '<img src=y onerror=bad()>']),
     $rule(53, 'Odd &lt;b&gt;', [6], ['active' => false]), $rule(54, 'By.Hand', [], ['applies_to' => 'unknown'])], null, 'rule_ref');
+$dead = array_column([$rule(60, 'Illusion.Sample.01@0A0A0A0A.16.1', [1, 3]), $rule(61, 'Illusion.Sample.02@0B0B0B0B.16.1', [1], ['active' => false]), $rule(62, 'Illusion.Sample.03@0C0C0C0C.16.1', [1], ['ours' => false, 'name' => 'By hand'])], null, 'rule_ref');
 $xr = static fn(int $n): string => 'xr_' . sprintf('%032d', $n);
 $list = 'bitdefender_exclusions.php';
 $set(['rules' => $rules]);
@@ -313,6 +328,14 @@ $has($ours, ["Alerts from Milepost's own Agent (4)", 'Sample.Script', 'Acme and 
 $has(strstr($ours, 'By.Hand') ?: '', ['<dd>Not known. Look in GravityZone.</dd>', 'value="' . $xr(54) . '"', 'Remove this exclusion'], [], 'one of our shape whose clients nobody knows, also to remove');
 $has($others, ['&lt;script&gt;bad()&lt;/script&gt;', '&lt;img src=y onerror=bad()&gt;', 'Acme and 2 clients that are not in Milepost', '<dt>Alert</dt><dd>Theirs.Alert</dd>', '<dt>Rule: Process.Parent.FullPathName is</dt>'], ['Rule: Alert.Name', 'Sample.Script', '<form', 'Remove this exclusion', $xr(52)], 'others, only shown');
 $has($part, [], ['<script', '<img', 'Zeta', $customer(2), $customer(99)], 'nothing unescaped, no other tenant\'s client');
+$has($part, ['Bitdefender can report this alert again for Acme'], ['Has no effect'], 'and none of them is for its antivirus');
+$set(['rules' => $dead]);
+[$ours, $others] = explode('Other exclusions in GravityZone (1)', $send(1, "$list?fragment=1")[1]) + [1 => ''];
+[, $on, $off] = explode('Illusion.Sample.0', $ours) + ['', '', ''];
+$has($on, ['Has no effect', "Bitdefender still makes threats from it", 'It has no effect, so Bitdefender reports the same as before when you remove it.', 'Remove this exclusion'], ['can report this alert again', 'Switched off'], 'one for an alert of the antivirus has no effect');
+$has($off, ['Switched off', 'It is switched off, so'], ['Has no effect', 'can report this alert again'], 'one that is switched off says only that');
+$has($others, ['Illusion.Sample.03@0C0C0C0C.16.1', 'Has no effect'], ['Remove this exclusion'], 'the same for one that someone made in GravityZone');
+$set(['rules' => $rules]);
 $has($send(1, "$list?live=1")[1], ['Sample.Script', '</html>'], ['data-bd-action-src'], 'the whole page without a script');
 $has($send(3, "$list?fragment=1")[1], ['Sample.Script', 'Theirs.Alert'], ['<form', 'rule_ref', 'Remove…'], 'a technician only reads');
 $set(['rules' => $rules]);

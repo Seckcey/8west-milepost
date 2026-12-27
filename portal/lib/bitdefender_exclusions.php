@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 /**
- * Alerts that Bitdefender no longer makes incidents from. Milepost makes one kind of rule only: one exact alert, when our
+ * Alerts that Bitdefender's EDR is told to make no incidents from. Milepost makes one kind of rule only: one exact alert, when our
  * own Agent started the program, for chosen clients. The Gateway builds it. The list is Bitdefender's own, read live.
  */
 require_once __DIR__ . '/bitdefender_workspace_store.php';
@@ -15,6 +15,16 @@ const MP_BD_EXCLUSION_CLIENTS = 100;
 /** Said beside whatever is offered: a name alone is no proof, and anyone can give a program this one. */
 const MP_BD_EXCLUSION_ELSEWHERE = "A program named EightWestAgent.exe, like Milepost's own Agent, runs here from another folder. Treat this threat as a real one.";
 const MP_BD_EXCLUSION_UNSURE = "Bitdefender doesn't give the folder of every program named EightWestAgent.exe here. One may be another program with that name. If so, treat this threat as a real one: an exclusion would not stop that program's alerts, but it would hide this alert whenever Milepost's own Agent sets it off, for every client you choose.";
+
+/**
+ * Whether an exclusion has no effect on this alert: these rules are for Bitdefender's EDR, and its antivirus makes a threat all the same.
+ * Tried on 26 December 2026 with HyperDetect: a new threat came with a rule for our Agent's path and one for its name, both switched on.
+ * $by: the part that found it, when that is known. The name alone tells HyperDetect's.
+ */
+function mp_bd_exclusion_useless(string $alert, string $by = ''): bool
+{
+    return isset(MP_BD_ANTIVIRUS[$by]) || str_starts_with($alert, 'Illusion.');
+}
 
 /** Whether this name or path is of a program with our Agent's file name. */
 function mp_bd_exclusion_named(string $program): bool
@@ -95,21 +105,37 @@ function mp_bd_exclusion_parent(array $node, array $details): string
 }
 
 /**
- * The alerts of one threat that a rule can be made for: found on a program that our Agent started. [hash => name]
+ * The alerts of one threat that were found on a program our Agent started, as the threat has them.
  * The rule itself names our Agent's whole path, so a program that only has its name is never excluded by it. When this threat
  * tells of one of that name in another folder, a parent without a folder counts for nothing.
+ */
+function mp_bd_exclusion_own(array $details): array
+{
+    $nodes = array_column($details['nodes'], null, 'id');
+    $proof = mp_bd_exclusion_agents($details)['elsewhere'] ? ['path'] : ['path', 'name'];
+    return array_values(array_filter($details['detections'], static function (array $found) use ($nodes, $proof, $details): bool {
+        foreach ($found['nodes'] as $id) if (isset($nodes[$id]) && in_array(mp_bd_exclusion_parent($nodes[$id], $details), $proof, true)) return true;
+        return false;
+    }));
+}
+
+/** Whether Bitdefender's antivirus made one of them. The threat then comes back whatever is excluded. */
+function mp_bd_exclusion_antivirus(array $details): bool
+{
+    foreach (mp_bd_exclusion_own($details) as $found) if (mp_bd_exclusion_useless($found['name'], $found['by'])) return true;
+    return false;
+}
+
+/**
+ * The alerts of one threat that a rule can be made for and helps with. [hash => name]
  * $fit false: those that our Agent set off too, but whose name can't be used for a rule.
  */
 function mp_bd_exclusion_alerts(array $details, bool $fit = true): array
 {
-    $nodes = array_column($details['nodes'], null, 'id');
-    $proof = mp_bd_exclusion_agents($details)['elsewhere'] ? ['path'] : ['path', 'name'];
+    if (mp_bd_exclusion_antivirus($details)) return [];
     $alerts = [];
-    foreach ($details['detections'] as $found) {
-        if (mp_bd_exclusion_alert_valid($found['name']) !== $fit) continue;
-        foreach ($found['nodes'] as $id) {
-            if (isset($nodes[$id]) && in_array(mp_bd_exclusion_parent($nodes[$id], $details), $proof, true)) $alerts[hash('sha256', $found['name'])] = $found['name'];
-        }
+    foreach (mp_bd_exclusion_own($details) as $found) {
+        if (mp_bd_exclusion_alert_valid($found['name']) === $fit) $alerts[hash('sha256', $found['name'])] = $found['name'];
     }
     return $alerts;
 }
@@ -130,6 +156,9 @@ function mp_bd_exclusion_verb(array $details): string
 function mp_bd_exclusion_none(array $details): string
 {
     if (mp_bd_exclusion_agents($details)['elsewhere']) return MP_BD_EXCLUSION_ELSEWHERE . ' Milepost excludes nothing here.';
+    if (mp_bd_exclusion_antivirus($details)) {
+        return "Bitdefender's antivirus raised this alarm, on a program that Milepost's own Agent " . (mp_bd_exclusion_sure($details) ? 'started' : 'may have started') . ". An exclusion made here covers only alerts of Bitdefender's EDR, so it can't stop this one. If it was your own script or task, set the threat to False positive in GravityZone. If the alarm comes back every time it runs, switch that script or task off.";
+    }
     if (mp_bd_exclusion_alerts($details, false) !== []) {
         return "Milepost's own Agent " . mp_bd_exclusion_verb($details) . " an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule can't have. Use GravityZone for it.";
     }
@@ -208,7 +237,7 @@ function mp_bd_exclude_render(array $m): void
       <?php if (($m['warning'] ?? '') !== ''): ?><p class="bd-notice"><?= e($m['warning']) ?></p><?php endif; ?>
       <h2>What changes</h2>
       <ul>
-        <li>For all computers of the clients you tick, Bitdefender makes no new threat from this alert when Milepost's own Agent started the program. That covers scripts, tasks and commands you run through Milepost.</li>
+        <li>For all computers of the clients you tick, Milepost asks Bitdefender to make no new threat from this alert when Milepost's own Agent started the program. That covers scripts, tasks and commands you run through Milepost.</li>
         <li>Bitdefender still reports this alert when any other program sets it off. It still reports every other alert.</li>
         <li>If someone misuses Milepost to run something harmful, this alert will not warn you.</li>
         <li>The threat you came from stays as it is. Close it in GravityZone.</li>
@@ -280,7 +309,7 @@ function mp_bd_exclusions_render(array $m): void
     <?php else: ?>
     <p class="bd-help">Read from Bitdefender at <?= gmdate('H:i', $m['now']) ?> UTC.</p>
     <h2>Alerts from Milepost's own Agent (<?= count($ours) ?>)</h2>
-    <p class="bd-help">While one of these is switched on, Bitdefender makes no threat from its alert when Milepost's own Agent started the program. An administrator can remove them here, even one that someone added in GravityZone.</p>
+    <p class="bd-help">Each one asks Bitdefender to make no threat from its alert when Milepost's own Agent started the program. That covers only alerts of Bitdefender's EDR, not those of its antivirus. An administrator can remove them here, even one that someone added in GravityZone.</p>
     <?php if ($ours === []): ?><p class="bd-empty">No exclusions.<?= ($m['threats'] ?? false) ? " An administrator can exclude an alert on the page of a threat that Milepost's Agent set off." : '' ?></p><?php endif; ?>
     <?php foreach ($ours as $rule) mp_bd_exclusion_rule_render($rule, $m); ?>
     <h2>Other exclusions in GravityZone (<?= count($others) ?>)</h2>
@@ -296,9 +325,11 @@ function mp_bd_exclusions_render(array $m): void
 function mp_bd_exclusion_rule_render(array $rule, array $m): void
 {
     $whom = mp_bd_exclusion_whom($rule, $m['names']);
+    $useless = $rule['active'] && mp_bd_exclusion_useless($rule['alert']);
     ?>
     <article class="bd-package">
-      <h3><?= e($rule['ours'] ? $rule['alert'] : (trim($rule['name']) ?: 'Exclusion without a name')) ?><?php if (!$rule['active']): ?> <span class="tag">Switched off</span><?php endif; ?></h3>
+      <h3><?= e($rule['ours'] ? $rule['alert'] : (trim($rule['name']) ?: 'Exclusion without a name')) ?><?php if (!$rule['active']): ?> <span class="tag">Switched off</span><?php elseif ($useless): ?> <span class="tag tag-st-acked">Has no effect</span><?php endif; ?></h3>
+      <?php if ($useless): ?><p class="bd-help">This is an alert of Bitdefender's antivirus (HyperDetect). An exclusion like this doesn't cover it, so Bitdefender still makes threats from it.</p><?php endif; ?>
       <dl class="bd-facts">
         <div><dt>Clients</dt><dd><?= e($whom) ?></dd></div>
         <?php if (!$rule['ours']): ?>
@@ -317,9 +348,10 @@ function mp_bd_exclusion_rule_render(array $rule, array $m): void
           <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
           <input type="hidden" name="form" value="<?= e(mp_bd_action_form()) ?>">
           <input type="hidden" name="rule_ref" value="<?= e($rule['rule_ref']) ?>">
-          <?php $still = mp_bd_exclusion_overlaps($rule, $m['rules'], $m['names']);
+          <?php $still = $useless ? [] : mp_bd_exclusion_overlaps($rule, $m['rules'], $m['names']);
           $again = ['customers' => array_values(array_diff($rule['customers'], array_keys($still)))] + $rule;
           if (!$rule['active']): ?><p>It is switched off, so Bitdefender reports the same as before when you remove it.</p>
+          <?php elseif ($useless): ?><p>It has no effect, so Bitdefender reports the same as before when you remove it.</p>
           <?php elseif ($again['customers'] !== [] || $rule['other_companies'] > 0): ?><p>After that, Bitdefender can report this alert again for <?= e(rtrim(mp_bd_exclusion_whom($again, $m['names']), '.')) ?>.</p><?php endif; ?>
           <?php if ($still !== []): ?><p class="bd-notice">Another exclusion in this list is for the same alert. It stays, so the alert stays excluded for <?= e(rtrim(mp_bd_exclusion_and(array_values($still)), '.')) ?>.</p><?php endif; ?>
           <button class="btn-danger" type="submit">Remove this exclusion</button>
