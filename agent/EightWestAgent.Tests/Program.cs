@@ -3373,28 +3373,7 @@ namespace EightWest.Agent.Tests
             Assert(JobRunner.ParseRestartPlan("not json").WarningSeconds == 30,
                 "malformed restart payload fails closed to the legacy warning");
 
-            // 1.23.0 regression: powershell jobs run through -EncodedCommand (full parser).
-            // The old "-Command -" stdin mode silently dropped all output after multi-line
-            // try/catch blocks while still exiting 0 (observed in production 2026-09-01).
-            // These run real powershell.exe on the build machine, like the 1.21.1 seam above.
-            var tcScript = "Write-Output 'before'\n" +
-                "try {\n  throw 'boom'\n} catch {\n  Write-Output 'caught'\n}\n" +
-                "Write-Output 'after-catch'\n";
-            var tcResult = JobRunner.Execute("powershell", tcScript);
-            Assert(tcResult.Success && tcResult.Output.Contains("before")
-                && tcResult.Output.Contains("caught") && tcResult.Output.Contains("after-catch"),
-                "powershell job preserves output before AND after a multi-line try/catch block");
-            var fnScript = "function Get-Thing { 'from-function' }\nGet-Thing\n" +
-                "$sb = 'raw''quote'\nWrite-Output $sb\n";
-            var fnResult = JobRunner.Execute("powershell", fnScript);
-            Assert(fnResult.Success && fnResult.Output.Contains("from-function")
-                && fnResult.Output.Contains("raw'quote"),
-                "powershell job supports functions and embedded quotes (encoded-command parity with -File)");
-            Assert(JobRunner.Execute("powershell", "Write-Output 'plain'").Output.Contains("plain"),
-                "simple powershell job still round-trips");
-            // NOTE: the oversized-payload temp-file spill path writes under %ProgramData% by
-            // design, so it is NOT exercised in this harness (no-ProgramData-writes contract);
-            // it is a thin -File wrapper over the same RunShell seam.
+            ScriptFileTests.Run(Assert);
 
             Console.WriteLine("== Phase 6.1c i2: isolation rule-set builder (allows-before-blocks, exact allow set) ==");
             // A representative management plane: portal + RT + relay resolved-and-pinned, two resolvers.

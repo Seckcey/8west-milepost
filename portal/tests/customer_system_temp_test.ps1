@@ -12,6 +12,15 @@ $null = New-Item -ItemType Directory -Path (Join-Path $fixture 'Windows/Temp') -
 $target = Join-Path $fixture 'Windows/Temp'
 $source = $source.Replace("`$root = 'C:\Windows\Temp'", "`$root = '$target'").Replace("@('C:\', 'C:\Windows', `$root)", "@('$fixture', '$(Join-Path $fixture 'Windows')', `$root)")
 $source = $source.Replace("'Temporary-file operation could not complete. Support review required.'", "(`$_.Exception.Message + ' at ' + `$_.InvocationInfo.ScriptLineNumber)")
+# Script files go to a folder of this test. TEMP can have an 8.3 spelling, which the folder check refuses. The encoded way is that of older Agents.
+$flags = [Reflection.BindingFlags]'NonPublic,Public,Static'
+$types = [EightWest.Agent.JobRunner].Assembly
+$rootSeam = $types.GetType('EightWest.Agent.ProtectedRuntimeStaging').GetField('RootDirectoryOverrideForTests', $flags)
+$waySeam = $types.GetType('EightWest.Agent.ScriptFile').GetField('PolicyBlocksForTests', $flags)
+if (-not $rootSeam -or -not $waySeam) { throw 'The test seams of the agent changed' }
+$scripts = Join-Path ([Environment]::GetFolderPath('LocalApplicationData') + '\Temp') ('mp-temp-wire-' + [Guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $scripts
+$rootSeam.SetValue($null, $scripts)
 function Assert($condition, $message) { if(-not $condition){throw $message}; Write-Output "PASS $message" }
 function Run-Recipe($mode, $preview = $null, $hook = '', $legacy = $false, $stream = '') {
     $cutoff=[string]$preview.cutoff;if($preview.cutoff -is [DateTime]){$cutoff=$preview.cutoff.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')}
@@ -21,7 +30,11 @@ function Run-Recipe($mode, $preview = $null, $hook = '', $legacy = $false, $stre
     # Reproduce first-use progress at the actual import point, after preferences.
     $text=$text.Replace('Add-Type -TypeDefinition', "Write-Progress -Activity 'Preparing modules for first use.' -Completed`n"+$stream+"`nAdd-Type -TypeDefinition")
     $started=[DateTime]::UtcNow
+    # A negative control in the way of older Agents, which mix progress into the output.
+    $waySeam.SetValue($null, [bool]$legacy)
     $result=[EightWest.Agent.JobRunner]::Execute('powershell',$text)
+    $way=if($legacy){'encoded'}else{'file'}
+    if($result.Launch.Way -ne $way){throw "started as '$($result.Launch.Way)', not as '$way': $($result.Output)"}
     return @{code=$result.ExitCode;text=$result.Output;started=$started}
 }
 function Old-File($name,$body='synthetic') {
@@ -79,6 +92,7 @@ try {
     Assert (-not $cap.text.Contains($fixture)) 'public receipt contains no local filenames or paths'
 } finally {
     if($lock){$lock.Dispose()}
+    if(Test-Path -LiteralPath $scripts){Remove-Item -LiteralPath $scripts -Recurse -Force}
     # Remove junction non-recursively first, then only the verified synthetic root.
     if($junction -and (Test-Path -LiteralPath $junction)){[IO.Directory]::Delete($junction)}
     $resolved=[IO.Path]::GetFullPath($fixture)

@@ -109,7 +109,7 @@ $file=Join-Path $PSScriptRoot ('.wu-fixture-'+[guid]::NewGuid()+'.ps1')
 $stateFile=$file+'.json'
 function Invoke-BlockedInterfaceFixture($body,$name,$clock) {
     $setup=". '$($PSCommandPath.Replace("'","''"))' -TimeoutService '$name' -TimeoutState '$($stateFile.Replace("'","''"))'"
-    # JobRunner's host, switches, UTF-16LE payload and redirected pipes. The pinned body runs at top level.
+    # The host, switches, UTF-16LE payload and redirected pipes of an encoded start (ScriptFile.cs). The pinned body runs at top level.
     $payload='$ProgressPreference="SilentlyContinue"'+[Environment]::NewLine+$setup+[Environment]::NewLine+$body
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($payload))
     $psi=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'powershell.exe'),"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded")

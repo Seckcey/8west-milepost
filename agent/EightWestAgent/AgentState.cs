@@ -33,6 +33,8 @@ namespace EightWest.Agent
         public int ExitCode { get; set; }
         public string Output { get; set; } = "";
         public bool Truncated { get; set; }
+        /// <summary>How the script of this job was started. Null for other jobs.</summary>
+        public ScriptLaunch Launch { get; set; }
         // Unix seconds when the result was produced; drives the REST fallback grace.
         public long ProducedTs { get; set; }
     }

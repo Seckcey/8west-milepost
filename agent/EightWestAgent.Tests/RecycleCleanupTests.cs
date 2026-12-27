@@ -47,7 +47,7 @@ namespace EightWest.Agent.Tests
             var miss = JobRunner.Execute("powershell", pinned + " ", _ => throw new Exception("Wrong native route."),
                 payload => payload == pinned + " " ? ordinary : null);
             assert(ReferenceEquals(miss, ordinary), "unmatched payload reaches the script runner byte for byte");
-            var shell = JobRunner.Execute("powershell", "$ProgressPreference = 'SilentlyContinue'; [Console]::WriteLine('ordinary runner fixture')");
+            var shell = ScriptFileTests.Execute("$ProgressPreference = 'SilentlyContinue'; [Console]::WriteLine('ordinary runner fixture')");
             assert(shell.Success && shell.ExitCode == 0 && shell.Output == "ordinary runner fixture" + Environment.NewLine,
                 "the public entry point runs an unmatched harmless script in the ordinary interpreter");
             var originalCulture = CultureInfo.CurrentCulture;

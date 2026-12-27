@@ -322,6 +322,7 @@ namespace EightWest.Agent
                     string dataAclReason;
                     bool dataAclOk = ProtectedRuntimeStaging.TrySecureAgentDataDirectories(out dataAclReason);
                     RuntimeDiagnostics.Phase("agent_data_acl_checked", dataAclReason);
+                    if (dataAclOk) ScriptFile.DeleteLeftovers();
                     _dataAclFailed = !dataAclOk;   // also told to the portal in every heartbeat
                     if (!dataAclOk)
                         Log.Warn("The agent's data folder could not be restricted to SYSTEM and Administrators ("
@@ -1949,6 +1950,7 @@ namespace EightWest.Agent
                             ["status"] = prior.Status,
                             ["exit_code"] = prior.ExitCode,
                             ["output"] = prior.Output,
+                            ["launch"] = prior.Launch?.ToWire(),
                         });
                         _state.RemoveResult(id);
                     }
@@ -2277,6 +2279,7 @@ namespace EightWest.Agent
                     ["status"] = result.Success ? "done" : "error",
                     ["exit_code"] = result.ExitCode,
                     ["output"] = result.Output,
+                    ["launch"] = result.Launch?.ToWire(),
                 });
             }
         }
@@ -2862,6 +2865,7 @@ namespace EightWest.Agent
                     ["status"] = result.Status,
                     ["exit_code"] = result.ExitCode,
                     ["output"] = result.Output ?? "",
+                    ["launch"] = result.Launch?.ToWire(),
                 });
                 return true;
             }
