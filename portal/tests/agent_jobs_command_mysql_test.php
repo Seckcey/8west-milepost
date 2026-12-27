@@ -40,7 +40,7 @@ tenant_bind(1);
 // How the Agent started it: one line for everyone, only when it was not from a file. Without the column nothing breaks (read above).
 mp_test_execute_sql_file($db, mp_test_migration('2026-12-26_job_launch.sql'));
 $db->prepare('UPDATE jobs SET launch=? WHERE id=?')->execute([mp_job_launch(['way' => 'encoded', 'file' => '', 'pid' => 5, 'at' => 6, 'why' => 'policy']), $local]);
-foreach ([1, 3] as $uid) ft_same('Started as an encoded command, because Group Policy on this computer blocks script files. Bitdefender may report it.',
+foreach ([1, 3] as $uid) ft_same('Started as an encoded command because Group Policy on this computer blocks script files. Bitdefender may flag this. That is expected.',
     json_decode(ft_test_request("agent_jobs.php?id=1&job=$local", 'GET', null, $cookies[$uid])[1], true, 16, JSON_THROW_ON_ERROR)['job']['launch_note'], 'why it was no file');
 $db->exec("UPDATE jobs SET launch=NULL WHERE id=$local");
 ft_same(null, json_decode(ft_test_request("agent_jobs.php?id=1&job=$local", 'GET', null, $cookies[1])[1], true, 16, JSON_THROW_ON_ERROR)['job']['launch_note'], 'and nothing for an older Agent');

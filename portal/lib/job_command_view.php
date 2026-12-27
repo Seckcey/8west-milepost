@@ -10,10 +10,10 @@ function mp_job_launch_note(?string $launch): ?string
     $launch = json_decode($launch ?? '', true);
     $why = [
         'policy' => 'Group Policy on this computer blocks script files',
-        'folder' => "the Agent's folder for script files could not be made safe",
-        'disk' => 'the disk was full',
+        'folder' => 'the Agent could not lock down its folder for script files',
+        'disk' => 'this computer\'s disk was full',
     ][is_array($launch) && ($launch['way'] ?? null) === 'encoded' ? (string)($launch['why'] ?? '') : ''] ?? null;
-    return $why === null ? null : "Started as an encoded command, because $why. Bitdefender may report it.";
+    return $why === null ? null : "Started as an encoded command because $why. Bitdefender may flag this. That is expected.";
 }
 
 // Describe the job and include only the command text available to this viewer.
