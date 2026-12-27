@@ -38,6 +38,11 @@ foreach(['=cmd()', '+cmd()', '-cmd()', '@cmd()', "\tformula", "\rformula", "\nfo
 foreach (['Cedar, "Studio"', '', 'Office ＋ laptop', 'Room ＝ 2', 'Ｃｅｄａｒ'] as $text)
     sru_check(script_run_csv_text($text)===$text,'ordinary CSV data preserved for fputcsv');
 
+sru_check([script_run_computers(0),script_run_computers(1),script_run_computers(2)]===['0 computers','1 computer','2 computers'],'one computer has singular wording');
+foreach (['script_run.php'=>1,'script_run_new.php'=>3] as $file=>$times) {
+    $source=file_get_contents(__DIR__.'/../public/'.$file);
+    sru_check(substr_count($source,'script_run_computers(')===$times && preg_match('/(\?>|\'|") computers( selected|<|\')/',$source)===0,$file.': every count of computers is worded there');
+}
 $controlTargets=[];
 foreach (['pending','pending','sent','succeeded','failed','unknown','skipped','not_started','unavailable'] as $index=>$state)
     $controlTargets[]=array_replace($target,['agent_id'=>$index+1,'state'=>$state]);

@@ -190,7 +190,7 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
             if ($resource === "customers/$uuid/incidents") return $reply($answer + ['open_total' => count(array_filter($items, static fn(array $item): bool => $item['closed_at'] === null)), 'total' => count($items), 'items' => $items]);
             $found = array_column($items, null, 'incident_ref')[basename($resource)] ?? null;
             return $found === null ? $reply(['error' => ['message' => 'refused', 'reason' => 'incident_not_listed']], 409)
-                : $reply($answer + ['incident' => $found] + mp_gallery_bitdefender_story($iso, $found['number'] === 4106));
+                : $reply($answer + ['incident' => $found] + mp_gallery_bitdefender_story($iso, in_array($found['number'], [4106, 4107], true), $found['number'] === 4107));
         }
         if (preg_match("~^customers/$uuid/(?:endpoints/(ep_[a-f0-9]{32})/control|client-actions/cac_[a-f0-9]{32})$~", $resource, $asked) === 1) {
             return mp_gallery_bitdefender_control($binding + ['tenant' => $tenant], $asked[1] ?? '', basename($resource), mp_gallery_bitdefender_endpoints($tenant, $iso, $id), $reply);
@@ -269,6 +269,7 @@ function mp_gallery_bitdefender_rules(array $customers, callable $reply): array
         bd_test_rule(2, 'Sample.Alert.With.A.Very.Long.Detection.Name.That.Has.To.Wrap.On.A.Phone', [$customers[0]], ['other_companies' => 2]),
         bd_test_rule(3, 'Sample inventory tool', [$customers[1], '6a1bffff-0d1e-4a5b-9c2d-5ca1ab1effff'], ['active' => false]),   // one that Milepost does not know
         bd_test_rule(6, 'Suspicious script started by a service', [$customers[0]]),   // the first one covers it too
+        bd_test_rule(7, 'Illusion.Sample.01@0A0A0A0A.16.1', $customers),   // an alert of the antivirus
         $byHand(4, ['name' => 'Sample backup tool', 'description' => 'Backs up the sample file server every night. Added after a call with support.', 'alert' => 'Many files changed', 'customers' => [$customers[1]],
             'criteria' => [['field' => 'Alert.Name', 'relation' => 'is', 'values' => ['Many files changed']],
                 ['field' => 'Process.FullPathName', 'relation' => 'contains', 'values' => ['C:\Program Files\Sample Backup\backup-service.exe', 'C:\Program Files (x86)\Sample Backup\backup-service.exe']]]]),
@@ -291,6 +292,7 @@ function mp_gallery_bitdefender_incidents(string $tenant, callable $iso): array
             'attack_types' => ['Ransomware', 'Lateral movement'], 'part_of' => [$ref(2)]]),
         $incident(2, 1800, ['kind' => 'extended', 'score' => 78, 'attack_types' => ['Lateral movement'], 'computer' => null, 'computer_count' => 3]),
         $incident(6, 3600, ['score' => 55, 'name' => 'Sample.Script.Started.By.Milepost', 'attack_types' => ['Suspicious script'], 'computer' => $on(0)]),
+        $incident(7, 5400, ['score' => 48, 'name' => 'Illusion.Sample.01@0A0A0A0A.16.1', 'attack_types' => ['Suspicious script'], 'computer' => $on(0)]),
         $incident(3, 7200, ['action' => 'blocked', 'name' => 'Sample.Phishing.Document.With.A.Very.Long.Detection.Name.That.Has.To.Wrap', 'attack_types' => ['Phishing']]),
         $incident(4, 86400, ['score' => null, 'attack_types' => [], 'computer' => ['endpoint_ref' => 'ep_' . str_repeat('f', 32), 'name' => 'OLD-LAPTOP']]),
         $incident(5, 172800, ['score' => 35, 'status' => 'false_positive', 'closed_at' => $iso(172800), 'name' => 'Sample.Tool.Admin']),
@@ -315,8 +317,8 @@ function mp_gallery_bitdefender_detections(string $tenant, callable $iso): array
     ];
 }
 
-/** How a made-up incident unfolded. $ours: a script of our own started it, and nothing else. */
-function mp_gallery_bitdefender_story(callable $iso, bool $ours = false): array
+/** How a made-up incident unfolded. $ours: a script of our own started it, and nothing else. $antivirus: which the antivirus found too. */
+function mp_gallery_bitdefender_story(callable $iso, bool $ours = false, bool $antivirus = false): array
 {
     $node = static fn(int $n, string $kind, string $what, string $name, array $facts = []): array => $facts + ['id' => "n$n", 'kind' => $kind, 'what' => $what, 'name' => $name, 'trigger' => false,
         'at' => $iso(1500 - $n * 10), 'path' => '', 'parent' => '', 'command' => '', 'user' => '', 'pid' => null, 'size' => null, 'port' => null, 'sha256' => '', 'address' => '',
@@ -330,7 +332,8 @@ function mp_gallery_bitdefender_story(callable $iso, bool $ours = false): array
                 $node(2, 'process', 'process', 'powershell.exe', ['trigger' => true, 'parent' => 'eightwestagent.exe', 'user' => $system, 'pid' => 7212,
                     'command' => 'powershell.exe -NoProfile -NonInteractive -File C:\ProgramData\Sample\list-startup-programs.ps1'])],
             'links' => [$link(1, 2)],
-            'detections' => [['name' => 'Suspicious script started by a service', 'by' => 'Advanced Threat Control', 'at' => $iso(1480), 'nodes' => ['n2']]], 'cut' => []];
+            'detections' => [['name' => 'Suspicious script started by a service', 'by' => 'EDR Detection', 'at' => $iso(1480), 'nodes' => ['n2']],
+                ...($antivirus ? [['name' => 'Illusion.Sample.01@0A0A0A0A.16.1', 'by' => 'Hyper Detect Report', 'at' => $iso(1475), 'nodes' => ['n2']]] : [])], 'cut' => []];
     }
     $user = 'EXAMPLE\sample.user';
     $folder = 'C:\Users\sample.user';

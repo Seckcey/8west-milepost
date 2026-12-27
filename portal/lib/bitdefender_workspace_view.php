@@ -265,7 +265,7 @@ function mp_bd_workspace_render_abilities(bool $threats = false, bool $isolation
         <li>Show which computers Bitdefender protects, for every client.</li>
         <?php if ($threats): ?><li>Show the threats Bitdefender found and how they unfolded, for every client whose plan includes EDR.</li><?php endif; ?>
         <?php if ($isolation): ?><li>Cut a computer off from the network and reconnect it. An admin does that.</li><?php endif; ?>
-        <?php if ($exclusions && $threats): ?><li>Stop Bitdefender from reporting an alert that Milepost's own Agent sets off. An admin does that.</li>
+        <?php if ($exclusions && $threats): ?><li>Ask Bitdefender's EDR to ignore an alert that Milepost's own Agent sets off. That doesn't cover alerts of its antivirus. An admin does that.</li>
         <?php elseif ($exclusions): ?><li>Show the <a href="bitdefender_exclusions.php">excluded alerts</a>, and where each one is removed.</li><?php endif; ?>
         <?php if (in_array('modules', $parts, true)): ?><li>Show Bitdefender's modules on a Windows computer, and switch some of them when that is safe. An admin does that.</li><?php endif; ?>
         <?php if (in_array('logs', $parts, true)): ?><li>Collect Bitdefender's logs from a Windows computer. An admin does that.</li><?php endif; ?>

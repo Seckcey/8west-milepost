@@ -381,7 +381,7 @@ function mp_bd_threat_render_details(array $details): void
     <h3>What Bitdefender detected</h3>
     <ul class="bd-found">
       <?php foreach ($details['detections'] as $found): $on = array_map(static fn(string $id): string => trim($nodes[$id]['name']) ?: 'No name', array_filter($found['nodes'], static fn(string $id): bool => isset($nodes[$id]))); ?>
-      <li><strong><?= e(trim($found['name']) ?: 'Detection without a name') ?></strong><small><?= e(implode(' · ', array_filter([mp_bd_threat_time($found['at']), $found['by'], $on === [] ? '' : 'on ' . implode(', ', array_unique($on))]))) ?></small></li>
+      <li><strong><?= e(trim($found['name']) ?: 'Detection without a name') ?></strong><small><?= e(implode(' · ', array_filter([mp_bd_threat_time($found['at']), MP_BD_ANTIVIRUS[$found['by']] ?? $found['by'], $on === [] ? '' : 'on ' . implode(', ', array_unique($on))]))) ?></small></li>
       <?php endforeach; ?>
     </ul>
     <?php endif; ?>

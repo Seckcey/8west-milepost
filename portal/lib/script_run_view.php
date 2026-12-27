@@ -155,6 +155,11 @@ function script_run_pause(PDO $pdo, int $id, int $actorId, int $revision): array
     });
 }
 
+function script_run_computers(int $count): string
+{
+    return $count.($count === 1 ? ' computer' : ' computers');
+}
+
 function script_run_control_confirmations(array $run, array $targets): array
 {
     $pending = array_filter($targets, static fn(array $target): bool => $target['state'] === 'pending');
@@ -163,8 +168,8 @@ function script_run_control_confirmations(array $run, array $targets): array
     $resuming = $run['phase'] === 'pilot'
         ? count(array_filter($pending, static fn(array $target): bool => (int)$target['agent_id'] === (int)$run['pilot_agent_id']))
         : $remaining;
-    return ['resume'=>'Resume sending to '.$resuming.' '.($resuming === 1 ? 'computer' : 'computers').'?',
-        'release'=>'Run on the remaining '.$remaining.' '.($remaining === 1 ? 'computer' : 'computers').'?'];
+    return ['resume'=>'Resume sending to '.script_run_computers($resuming).'?',
+        'release'=>'Run on the remaining '.script_run_computers($remaining).'?'];
 }
 
 function script_run_public_snapshot(array $data): array

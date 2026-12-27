@@ -14,7 +14,7 @@ $confirmations=script_run_control_confirmations($r,$data['targets']);
 <div class="sr-page" data-script-run="<?= $id ?>" data-active="<?= $data['active']?'1':'0' ?>">
 <section class="card sr-card">
   <p>Started by <?= e($creator['display_name'] ?: 'Administrator') ?> · <time data-sr-time datetime="<?= e(str_replace(' ','T',$r['created_at']).'Z') ?>"><?= e($r['created_at']) ?> UTC</time></p>
-  <p><?= (int)$r['target_count'] ?> computers selected. Version <?= (int)$r['script_version'] ?>. Stop sending <time data-sr-time datetime="<?= e(str_replace(' ','T',$r['expires_at']).'Z') ?>"><?= e($r['expires_at']) ?> UTC</time>.</p>
+  <p><?= script_run_computers((int)$r['target_count']) ?> selected. Version <?= (int)$r['script_version'] ?>. Stop sending <time data-sr-time datetime="<?= e(str_replace(' ','T',$r['expires_at']).'Z') ?>"><?= e($r['expires_at']) ?> UTC</time>.</p>
   <h2 data-sr-status><?= e($data['status']) ?></h2>
   <div class="sr-totals" aria-label="Run totals"><?php foreach(['succeeded'=>'Succeeded','failed'=>'Failed','unknown'=>'Unknown','pending'=>'Waiting to send','sent'=>'Sent, awaiting result','skipped'=>'Skipped','not_started'=>'Not started','received'=>'Results received'] as $key=>$label): ?><div><strong data-sr-total="<?= $key ?>"><?= (int)$totals[$key] ?></strong><span><?= e($label) ?></span></div><?php endforeach; ?></div>
   <p class="sr-notice" data-sr-pause-note <?= $r['paused_at']===null?'hidden':'' ?>>Paused. Review failed and unknown results before sending to the remaining computers. Already-sent work may still finish.</p>
