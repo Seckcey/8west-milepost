@@ -245,6 +245,9 @@ const SCREEN_STATES = {
     { state:'choose-computers', query:'script=3&client=10', dataset:'approvals_done', prepare:'done', prepareRuns:true },
     { state:'review', query:'script=3&client=10', dataset:'approvals_done', prepare:'done', prepareRuns:true, roles:['admin'], own:true,
       steps:[{check:'[data-sr-choice]:first-child input[name="computers[]"]'},{submit:'[data-sr-selection] button.btn-primary'}] },
+    // The last step presses the page's own button: a request the test builds itself would pass with a dead button.
+    { state:'started', query:'script=3&client=10', dataset:'approvals_done', prepare:'done', prepareRuns:true, roles:['admin'], own:true,
+      steps:[{check:'[data-sr-choice]:first-child input[name="computers[]"]'},{submit:'[data-sr-selection] button.btn-primary'},{submit:'[data-sr-create] button'}] },
   ],
   'script_run.php': [
     {state:'running',query:'id=1',dataset:'approvals_done',prepare:'done',prepareRuns:true},
