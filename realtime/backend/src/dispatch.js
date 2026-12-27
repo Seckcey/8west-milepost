@@ -119,6 +119,8 @@ class Dispatcher {
           status,
           exit_code: d.exit_code ?? null,
           output: d.output ?? '',
+          // How the Agent started a PowerShell job. The portal checks it; older Agents send nothing.
+          ...(d.launch ? { launch: d.launch } : {}),
           // T-5: echo the portal-verified tenant for this connection; omitted when unknown.
           ...(conn.tenantId != null ? { tenant_id: conn.tenantId } : {}),
         },

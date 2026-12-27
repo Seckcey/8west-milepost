@@ -14,11 +14,11 @@ $reject = static function (callable $call, string $why) use ($check): void {
     try { $call(); } catch (RuntimeException) { $check(true, $why); return; }
     throw new RuntimeException('Scanner accepted ' . $why);
 };
-$check(count($writers) === 44, 'forty legacy writers plus four canonical settlement/admission writers');
+$check(count($writers) === 46, 'forty-one legacy writers plus five canonical settlement/admission writers');
 $writerFiles = count(array_unique(array_column($writers, 'file')));
 $check($writerFiles === 21, 'twenty-one writer files');
 $canonical = array_values(array_filter($manifest, static fn(array $w): bool => $w['handling'] === 'canonical_linked'));
-$check(count($canonical) === 4, 'canonical statements are individually enumerated');
+$check(count($canonical) === 5, 'canonical statements are individually enumerated');
 $canonicalExtra = '<?php function script_run_extra($pdo) { $pdo->exec("UPDATE jobs SET status=1 WHERE id=? AND agent_id=? AND script_run_id=?"); }';
 $reject(static fn() => sr_scan_verify(array_merge($writers, sr_scan_source($canonicalExtra, 'portal/lib/script_run_lifecycle.php')), $manifest), 'unreviewed writer inside canonical library');
 $reject(static fn() => sr_scan_verify(array_merge($writers, sr_scan_source($canonicalExtra, 'portal/lib/script_run_admission.php')), $manifest), 'admission has no whole-file writer exemption');

@@ -4,6 +4,18 @@ declare(strict_types=1);
 const MP_JOB_COMMAND_TEXT_TYPES = ['powershell', 'cmd'];
 const MP_JOB_COMMAND_MAX_CHARS = 20000;
 
+/** One line when a script could not start from a file, for everyone who sees the result. $launch is jobs.launch. */
+function mp_job_launch_note(?string $launch): ?string
+{
+    $launch = json_decode($launch ?? '', true);
+    $why = [
+        'policy' => 'Group Policy on this computer blocks script files',
+        'folder' => 'the Agent could not lock down its folder for script files',
+        'disk' => 'this computer\'s disk was full',
+    ][is_array($launch) && ($launch['way'] ?? null) === 'encoded' ? (string)($launch['why'] ?? '') : ''] ?? null;
+    return $why === null ? null : "Started as an encoded command because $why. Bitdefender may flag this. That is expected.";
+}
+
 // Describe the job and include only the command text available to this viewer.
 function mp_job_command_view(array $job, array $viewer, ?array $scriptRun, ?string $toolActionName, ?string $frozenRunText): array
 {

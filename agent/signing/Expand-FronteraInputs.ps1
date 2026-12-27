@@ -34,12 +34,12 @@ try {
                 $outputStream = [IO.File]::Open($path, 'CreateNew', 'Write', 'None')
                 try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose() }
             } finally { $inputStream.Dispose() }
-            if ($Version -ne '1.40.3' -or $name -in $files[0..4]) {
+            if ($Version -ne '1.41.1' -or $name -in $files[0..4]) {
                 $pins[$name] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
             }
         }
     } finally { $zip.Dispose() }
 } finally { $stream.Dispose() }
 Assert-MpVerifier "$root/BouncyCastle.Cryptography.dll"
-Assert-MpFleetInputs $Version $WakeTarget $(if ($Version -ne '1.40.3') { $root } else { '' })
+Assert-MpFleetInputs $Version $WakeTarget $(if ($Version -ne '1.41.1') { $root } else { '' })
 return @{ FronteraDirectory=$root; FronteraSha256=$pins; FronteraWakeTarget=$WakeTarget }

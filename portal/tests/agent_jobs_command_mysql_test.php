@@ -6,6 +6,7 @@ require_once __DIR__ . '/computer_read_mysql_fixture.php';
 $db->exec("ALTER TABLE jobs ADD queued_at DATETIME, ADD delivered_via VARCHAR(16) DEFAULT 'poll', ADD tool_action_id VARCHAR(64)");
 $db->exec('CREATE TABLE tool_actions(id VARCHAR(64), tenant_id INT, display_name VARCHAR(64))');
 $db->exec('CREATE TABLE native_job_requests(job_id INT, agent_id INT, client_id INT, tenant_id INT)');
+$db->exec('ALTER TABLE jobs DROP COLUMN launch');   // as before its migration, which runs below
 require_once "$app/lib/tenancy.php";
 require_once "$app/lib/jobs.php";
 $db->exec("UPDATE agents SET capabilities_json='[\"powershell_jobs\",\"bitdefender_install\"]'");
@@ -36,6 +37,13 @@ foreach ([1 => 'admin', 3 => 'tech'] as $uid => $role) {
     ft_same(404, $read("id=1&job=$foreign")[0], "$role foreign job on local computer");
 }
 tenant_bind(1);
+// How the Agent started it: one line for everyone, only when it was not from a file. Without the column nothing breaks (read above).
+mp_test_execute_sql_file($db, mp_test_migration('2026-12-26_job_launch.sql'));
+$db->prepare('UPDATE jobs SET launch=? WHERE id=?')->execute([mp_job_launch(['way' => 'encoded', 'file' => '', 'pid' => 5, 'at' => 6, 'why' => 'policy']), $local]);
+foreach ([1, 3] as $uid) ft_same('Started as an encoded command because Group Policy on this computer blocks script files. Bitdefender may flag this. That is expected.',
+    json_decode(ft_test_request("agent_jobs.php?id=1&job=$local", 'GET', null, $cookies[$uid])[1], true, 16, JSON_THROW_ON_ERROR)['job']['launch_note'], 'why it was no file');
+$db->exec("UPDATE jobs SET launch=NULL WHERE id=$local");
+ft_same(null, json_decode(ft_test_request("agent_jobs.php?id=1&job=$local", 'GET', null, $cookies[1])[1], true, 16, JSON_THROW_ON_ERROR)['job']['launch_note'], 'and nothing for an older Agent');
 $marker = 'private-install-marker-672';
 $install = mp_job_insert($db, 1, 1, 'bitdefender_install', json_encode(['ticket' => $marker], JSON_THROW_ON_ERROR));
 tenant_unbind();

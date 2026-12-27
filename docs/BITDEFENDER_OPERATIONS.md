@@ -1229,21 +1229,31 @@ verdicts with Milepost's own fixed guidance, followed by **In short**, **Next st
 - **Set off by Milepost's own work** (`ours`, confirmed by Milepost): "Milepost itself ran the
   command that Bitdefender flagged. Read the report, then close the threat in GravityZone." This is
   the only verdict with a green tag. Milepost confirms it only when a `process` entry of the threat
-  ran an uncut encoded script byte-for-byte identical to one of Milepost's own PowerShell jobs (on
-  that computer, or on any other computer of the same client in the threat's time window when the
-  threat spans more than one computer), Windows PowerShell (`WindowsPowerShell\v1.0\powershell.exe`
-  under `Windows\System32` or `Windows\SysWOW64`) ran only that exact command the way Milepost's
-  Agent starts scripts (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand`), each
-  entry that ran that script also started while such a job was running (from pick-up to finish, or
-  while still running, 5 seconds each side for the computer's clock), and the runs of that one
-  script together explain every alarm and detection entry in a threat whose entries, links and
-  detections are uncut. The matched job named is the first run that has to do with an alarm or
-  detection. Without a time in the threat, or when a job never answered, nothing is confirmed. A
-  command matched only by its beginning (marked with `…` or ending with its encoded part without
-  `=`) is only "likely but not certain", never proven as Milepost's own work, and never sets the
-  matched job or confirms this verdict. A copy of the same script text inside another command, or
-  Agent work that is not a job (updates, Westy's startup entry and network scans), only fits, proves
-  nothing and never confirms it either.
+  ran Windows PowerShell (`WindowsPowerShell\v1.0\powershell.exe` under `Windows\System32` or
+  `Windows\SysWOW64`) with only the exact command of one of Milepost's own PowerShell jobs (on that
+  computer, or on any other computer of the same client in the threat's time window when the threat
+  spans more than one computer), and the runs of that one script together explain every alarm and
+  detection entry in a threat whose entries, links and detections are uncut. For a job started from
+  a script file (Agent 1.41.0 and later), the command must be only
+  `-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "<path>"` with the exact file path the
+  Agent reported in `jobs.launch`, the entry's process ID must match the process ID the Agent
+  reported, both the process start time the Agent reported and the entry's time in the threat must
+  lie while that job was running (from pick-up to finish, or while still running, 5 seconds each
+  side for the computer's clock), and the entry's time must be no more than 5 seconds before the
+  process start time the Agent reported. For an older Agent or a job that started as an encoded
+  command, the command must be only
+  `-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand` with an uncut encoded script
+  byte-for-byte identical to a job that did not report starting from a file, and each entry that ran
+  that script must have started while such a job was running (from pick-up to finish, or while still
+  running, 5 seconds each side for the computer's clock). The matched job named is the first run
+  that has to do with an alarm or detection. Without a time in the threat, or when a job never
+  answered, nothing is confirmed. A command matched only by its beginning (marked with `…` or ending
+  with its encoded part without `=`) is only "likely but not certain", never proven as Milepost's
+  own work, and never sets the matched job or confirms this verdict. A script file name alone
+  (without the matching program, exact options, process ID and times, or with no compared job
+  reporting that file), a copy of the same script text inside another command, or Agent work that is
+  not a job (updates, Westy's startup entry and network scans), only fits, proves nothing and never
+  confirms it either.
   - Westy may choose `ours` when every entry that raised the alarm or has detections ran exactly a
     script of Milepost or is likely Westy's own check, and nothing else in the threat is
     unexplained. Milepost does not confirm a likely check, so whenever Westy chooses `ours` without
@@ -1317,24 +1327,36 @@ computer is sent to the AI inside an untrusted-data envelope, never as instructi
   Bitdefender action come last, so in a big threat they are what is left out, with a count.
   Milepost's own activity includes:
   - **Jobs on the chosen computer:** up to 40 jobs nearest the alarm in the window, plus the
-    PowerShell jobs that were running when an encoded command of the threat started, also outside
-    the 24-hour window (at most 100 such times and 200 jobs). Milepost notes whether an encoded
+    PowerShell jobs that were running when an encoded command or a script file of the threat
+    started, also outside the 24-hour window (at most 100 such times and 200 jobs). For a job that
+    reported starting from a script file in `jobs.launch`, Milepost marks a threat entry as running
+    exactly that job's script only when Windows PowerShell ran only
+    `-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "<path>"` with that file, the process
+    ID matches what the Agent reported, and both the reported start time and the entry's time fit
+    while the job ran (5 seconds each side for the clock, and no more than 5 seconds before the
+    process started). An entry that merely names that job's file without all of those fitting is
+    noted only as naming the file, which proves nothing alone; an entry naming a script file in the
+    Agent's folder (`job-…` for a job, `patch-…` for Windows updates) that no compared job reported
+    is told the same way, because anyone can write such a name. Older Agents and jobs that started
+    as an encoded command are still compared by their text: Milepost notes whether an encoded
     command in the threat ran the exact script of a Milepost job the way the Agent starts it, began
-    like it, or merely held the script's text in another command. An entry is only tied to a run
-    whose time fits (from pick-up to finish, or while still running, 5 seconds each side for the
-    clock), when both times are known; a job that never answered can still be tied up to an hour
-    after pick-up when no known run fits. An entry without a time is tied to every run of its
-    script. It confirms nothing, and it takes no check of Westy away from the entry that has the
-    time of that check. An entry with a script of Milepost but no run at its time is told as
-    exactly that: no job explains it, and why it ran then is a question for a person. When not
-    everything was compared, the text instead says that no run was found among the compared jobs
-    and that it is not known whether a job explains it. The text then also says at its start that a
-    script of Milepost can be missing. Because Bitdefender can cut a command without a `…` mark, a
-    command with at least 40 encoded characters that is marked with `…` or ends with its encoded
-    part without `=` is compared by its beginning unless a job matches it whole (a command of
-    exactly 511 characters, where Bitdefender was seen to cut, always counts as cut); that is told
-    as "likely but not certain", never as Milepost's own proven work, and never sets the matched
-    job. When a whole or beginning match is one of Westy's checks, the text names the check.
+    like it, or merely held the script's text in another command (a job that reported starting from
+    a file is never matched as an encoded start, only as holding the text). An encoded entry is
+    only tied to a run whose time fits (from pick-up to finish, or while still running, 5 seconds
+    each side for the clock), when both times are known; a job that never answered can still be
+    tied up to an hour after pick-up when no known run fits. An entry without a time is tied to
+    every run of its script. It confirms nothing, and it takes no check of Westy away from the
+    entry that has the time of that check. An entry with a script of Milepost but no run at its
+    time is told as exactly that: no job explains it, and why it ran then is a question for a
+    person. When not everything was compared, the text instead says that no run was found among the
+    compared jobs and that it is not known whether a job explains it. The text then also says at
+    its start that a script of Milepost can be missing. Because Bitdefender can cut a command
+    without a `…` mark, a command with at least 40 encoded characters that is marked with `…` or
+    ends with its encoded part without `=` is compared by its beginning unless a job matches it
+    whole (a command of exactly 511 characters, where Bitdefender was seen to cut, always counts as
+    cut); that is told as "likely but not certain", never as Milepost's own proven work, and never
+    sets the matched job. When a whole or beginning match is one of Westy's checks, the text names
+    the check.
   - **Westy's own checks on the chosen computer:** up to 100 checks of Westy's threat
     investigations, earlier ones included, for the same tenant, client and computer, from 15 minutes
     before the first entry to 15 minutes after the last (here without the 24-hour limit), blocked
@@ -1355,14 +1377,17 @@ computer is sent to the AI inside an untrusted-data envelope, never as instructi
     means that Milepost's remote control is running, not who used it, and that it explains no other
     program and no other address. The relay key is never sent.
   - **Jobs on the client's other computers (multi-computer threats):** when a threat spans more than
-    one computer, Milepost also compares encoded scripts in the threat against PowerShell jobs on
-    all other computers of that client in the same time window, checking at most 5,000 jobs nearest
-    the alarm (and up to 100 script beginnings, `WESTY_THREAT_BEGINNINGS`), sending only matching
-    jobs and stopping once at least 40 matches are found. There too an entry is only tied to a run
-    whose time fits, when both times are known. Westy still checks only the one chosen computer and
-    must not advise action against another computer without saying it has not checked it. When not
-    all jobs could be compared (more than 5,000 jobs in the window, more than 100 beginnings, 40 or
-    more matches found, or cut threat entries or text), the text tells the AI "There was too much to
+    one computer, Milepost also compares encoded scripts and script file paths in the threat
+    against PowerShell jobs on all other computers of that client in the same time window (matching
+    script file paths against `jobs.launch` once that column is installed), checking at most 5,000
+    jobs nearest the alarm (and up to 100 script beginnings, `WESTY_THREAT_BEGINNINGS`), sending
+    only matching jobs and stopping once at least 40 matches are found. There too, a script file
+    entry counts as that job's script only when the program, exact options, file, process ID and
+    times all fit what the Agent reported, and an encoded entry is only tied to a run whose time
+    fits, when both times are known. Westy still checks only the one chosen computer and must not
+    advise action against another computer without saying it has not checked it. When not all jobs
+    could be compared (more than 5,000 jobs in the window, more than 100 beginnings, 40 or more
+    matches found, or cut threat entries or text), the text tells the AI "There was too much to
     compare all of it, so a script of Milepost can be missing here."
   - **Milepost Agent work that is not a job:** Agent updates recorded in `audit_log` during the same
     window (for the chosen computer, or across the client's computers on a multi-computer threat, up
@@ -1511,6 +1536,54 @@ threat alerts, cutting computers off and exclusions all keep working normally ei
 - **Already-finished investigations:** any investigation whose Westy session had already finished or
   failed before that pass still settles with its result and sends its email, and any email already
   queued for delivery is still sent by `cron/westy_workflow.php`.
+
+### Scripts that start from a file
+
+Agent 1.41.0 and later start PowerShell jobs, and the Agent's own Windows Update scripts, from a
+plain script file instead of `-EncodedCommand`:
+`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "C:\ProgramData\8WestIT\Agent\scripts\job-<32 hex>.ps1"`
+(or `patch-<32 hex>.ps1` for Windows updates). Older Agents keep using `-EncodedCommand`. Only
+`SYSTEM` and `Administrators` can open `C:\ProgramData\8WestIT\Agent\scripts` (and its parent
+folders). The Agent holds each script file open while Windows PowerShell runs and deletes it
+afterwards, and removes any leftover `.ps1` files on its next start. The aim is to run scripts
+openly; this does not promise that Bitdefender stops flagging a script.
+
+An encoded command is used only when Group Policy on the computer is known to block script files,
+the Agent's folder for script files cannot be made safe, or the disk is full. When a PowerShell job
+falls back to `-EncodedCommand`, its result in Milepost shows why in one line ("Started as an
+encoded command because Group Policy on this computer blocks script files. Bitdefender may flag
+this. That is expected.", "Started as an encoded command because the Agent could not lock down its
+folder for script files. Bitdefender may flag this. That is expected." or "Started as an encoded
+command because this computer's disk was full. Bitdefender may flag this. That is expected."), and
+if the script is too long for a command line (over 24,000 base64 characters) the job does not run
+and says so. A script file that was blocked, changed or removed before it could start is never
+started another way: the job fails with "Not run: the script file was blocked, changed or removed
+before it could start. Security software on this computer probably did that, so the Agent did not
+try another way." (and if the file is removed after starting before Windows PowerShell can read it,
+the output adds "[The script file was removed before Windows PowerShell could read it. Security
+software on this computer probably did that.]").
+
+For a PowerShell job, the Agent reports how it started the script (both over real-time and over
+polling), and Milepost keeps it in `jobs.launch` (Windows Update scripts do not write
+`jobs.launch`). Westy calls a threat entry exactly a job's script only when Windows PowerShell, its
+exact options, the file path, the process ID and the times all fit what the Agent reported (5
+seconds each side for the computer's clock). A file name alone proves nothing. Older Agents and
+encoded starts are still compared by their text.
+
+Release in this order:
+
+1. **Migration and portal first:** apply `portal/db/migrations/2026-12-26_job_launch.sql` with the
+   portal release. It adds one nullable `JSON` column (`launch`) at the end of `jobs` with
+   `ALGORITHM=INSTANT`, without rebuilding the table.
+2. **Realtime server next:** update the realtime server so `cmd_result` passes `launch` through to
+   `/api/svc/job_result.php`.
+3. **Agent 1.41.0 last:** roll out Agent 1.41.0 to Windows computers (see
+   [docs/frontera/FLEET.md](frontera/FLEET.md)).
+
+Each part works with the older version of the others: the portal works before and after the
+migration and keeps matching older Agents by encoded text, an older realtime server simply omits
+`launch` until updated while polling results already carry it, and an older portal ignores
+`launch`. Rolling the portal back leaves `jobs.launch` in place, which does no harm.
 
 ## Switching detections and the one-minute job on and off
 
@@ -2556,6 +2629,8 @@ HTTP 404). As long as the reader (`security_gateway.enabled`, `customer_companie
 | "Westy could not finish its work." / "Something went wrong in Milepost." / "Investigating threats was turned off." / "The person who started it can no longer use Milepost." | **Technician:** Press **Ask Westy again** if offered (and open **See the checks** to read any checks already done), or investigate the threat directly using GravityZone and the computer's page. **Operator:** Check PHP error logs for `[milepost] Westy threat` entries, check `cron/westy_workflow.php` and AI provider or AI staff holds, and confirm `security_gateway.threat_diagnosis_enabled` and `customer_incidents_enabled` are both `true`. |
 | "Not sent: no alert address is set." / "It could not be sent." / "Milepost can't tell if it was sent." | **Technician:** The full report is already on the threat page under **Westy's diagnosis**. **Operator:** Check that alert email recipients are configured for the tenant and verify mail delivery settings. Milepost retries clear pre-send failures up to 3 times; when the outcome is unknown, Milepost never resends so the same diagnosis is not emailed twice. |
 | "Milepost can't check how far Westy is just now. Reload the page to see it." / "Milepost can't update this part just now. Reload the page before you ask Westy." | **Technician:** Reload the threat page; an open investigation keeps running in the background while live updates are unavailable. **Operator:** If reloads also fail, check portal availability, session health and PHP error logs. |
+| "Not run: the script file was blocked, changed or removed before it could start. Security software on this computer probably did that, so the Agent did not try another way." / "[The script file was removed before Windows PowerShell could read it. Security software on this computer probably did that.]" | **Technician:** The script did not run (or stopped before Windows PowerShell could read its file); the Agent intentionally did not fall back to `-EncodedCommand` because security software probably blocked, removed or changed the file in `C:\ProgramData\8WestIT\Agent\scripts\`. Check **Protection → Detections**, **Protection → Threats** and GravityZone for an alert or block on that computer at the same time (and check whether another security product is installed). If it was your own script or task, review what in it triggered the block before running it again, or switch the task off if it repeats. **Operator:** Check the Agent log for `Script file refused:` to see whether writing, opening or verifying the file failed, and inspect `C:\ProgramData\8WestIT\Agent\scripts\` if every script fails on that computer. |
+| "Started as an encoded command because Group Policy on this computer blocks script files. Bitdefender may flag this. That is expected." / "Started as an encoded command because the Agent could not lock down its folder for script files. Bitdefender may flag this. That is expected." / "Started as an encoded command because this computer's disk was full. Bitdefender may flag this. That is expected." | **Technician:** The script still ran as `-EncodedCommand`, and Westy still compares encoded runs by their script text, but Bitdefender may flag encoded PowerShell commands more often while this fallback is active. (If a script is also over 24,000 base64 characters, it does not run and fails with "Not run: Group Policy on this computer blocks script files. This script is too long to start without a file.", "Not run: The Agent's folder for script files could not be made safe. This script is too long to start without a file." or "Not run: The disk is full, so the script file could not be written. This script is too long to start without a file.".) Check the reason shown: for Group Policy, review the PowerShell policy under `SOFTWARE\Policies\Microsoft\Windows\PowerShell` (`EnableScripts` and `ExecutionPolicy`; Group Policy overrides `-ExecutionPolicy Bypass`, and `0`, `Restricted`, `AllSigned` or an unknown value blocks unsigned local script files); for a full disk, free space on the system drive; for the folder, inspect `C:\ProgramData\8WestIT`, `C:\ProgramData\8WestIT\Agent` and `C:\ProgramData\8WestIT\Agent\scripts` for links or permissions outside `SYSTEM` and `Administrators` (inheritance must be off). **Operator:** Check the Agent log for `Script not started from a file:` to see why the Agent fell back. |
 
 Common states and reasons for interrupted or unclear installations:
 

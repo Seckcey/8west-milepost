@@ -17,13 +17,13 @@ test('the PHP scanner verifies the combined job writer inventory', t => {
     { cwd: REPO_ROOT, encoding: 'utf8' });
   if (result.error?.code === 'ENOENT' && !process.env.GITHUB_ACTIONS) return t.skip('PHP CLI is unavailable locally');
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.match(result.stdout, /44 writers in 21 files/);
+  assert.match(result.stdout, /46 writers in 21 files/);
 });
 
-test('reviewed exclusions cover all 39 jobs updates and the joined repair receipt update', () => {
-  assert.equal(manifest.length, 40);
+test('reviewed exclusions cover all 40 jobs updates and the joined repair receipt update', () => {
+  assert.equal(manifest.length, 41);
   assert.equal(new Set(manifest.map(r => r.file)).size, 19);
-  assert.equal(manifest.filter(r => /^update jobs\b/.test(r.sql)).length, 39);
+  assert.equal(manifest.filter(r => /^update jobs\b/.test(r.sql)).length, 40);
   const refusal = manifest.find(r => r.context === 'patch_stop_refuse_realtime_install');
   assert.match(refusal.sql, /status='running' and j\.delivered_via='realtime' and j\.created_by is null/);
   assert.equal(manifest.filter(r => r.next_slice === 'delegate').length, 6);
@@ -38,7 +38,7 @@ test('reviewed exclusions cover all 39 jobs updates and the joined repair receip
 
 test('canonical settlement and admission writers have individual reviewed signatures', () => {
   const canonical = allWriters.filter(r => r.handling === 'canonical_linked');
-  assert.equal(canonical.length, 4);
+  assert.equal(canonical.length, 5);
   for (const row of canonical) {
     assert.ok(['portal/lib/script_run_lifecycle.php', 'portal/lib/script_run_admission.php'].includes(row.file));
     assert.equal(row.signature, crypto.createHash('sha256').update(row.sql).digest('hex'));

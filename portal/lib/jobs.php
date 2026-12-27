@@ -30,6 +30,9 @@ require_once __DIR__ . '/rustdesk.php';
 require_once __DIR__ . '/repair_execution.php';
 require_once __DIR__ . '/westy_recipe_allow.php';
 
+/** The script file of one start of a job. Its name is never used again. */
+const MP_JOB_SCRIPT_FILE = '~\A[A-Z]:\\\\ProgramData\\\\8WestIT\\\\Agent\\\\scripts\\\\job-[0-9a-f]{32}\.ps1\z~i';
+
 /** Typed platform/capability refusal at mint or immediately before a real-time push. */
 final class MpJobContractRefused extends RuntimeException {}
 
@@ -59,6 +62,34 @@ function mp_job_result_normalize(array $input): ?array
         $exit = $input['exit_code'];
     }
     return ['status' => $status, 'exit_code' => $exit];
+}
+
+/**
+ * How the Agent says it started a PowerShell job (ScriptFile.cs), as JSON for jobs.launch. Null when it says nothing, as older Agents
+ * do, or something else: a result is never refused for this.
+ */
+function mp_job_launch(mixed $launch): ?string
+{
+    if (!is_array($launch)) return null;
+    ['way' => $way, 'file' => $file, 'pid' => $pid, 'at' => $at, 'why' => $why] = $launch + ['way' => null, 'file' => null, 'pid' => null, 'at' => null, 'why' => null];
+    if (!is_int($pid) || $pid < 0 || $pid > 4294967295 || !is_int($at) || $at < 0 || $at > 4294967295) return null;
+    $known = match ($way) {
+        'file' => $pid > 0 && $at > 0 && $why === '' && is_string($file) && preg_match(MP_JOB_SCRIPT_FILE, $file) === 1,
+        'encoded' => $file === '' && in_array($why, ['policy', 'folder', 'disk'], true),
+        default => false,
+    };
+    return $known ? json_encode(['way' => $way, 'file' => $file, 'pid' => $pid, 'at' => $at, 'why' => $why], JSON_THROW_ON_ERROR) : null;
+}
+
+/** Keeps it with a job that has its result. Only the first counts, and it never stands in the way of the result. */
+function mp_job_launch_save(PDO $pdo, int $agentId, int $jobId, mixed $launch): void
+{
+    try {
+        $launch = mp_job_launch($launch);
+        if ($launch === null || !script_runs_launch_column($pdo)) return;
+        $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET launch=? WHERE id=? AND agent_id=? AND job_type='powershell' AND launch IS NULL/*script_run_legacy*/"))
+            ->execute([$launch, $jobId, $agentId]);
+    } catch (Throwable $e) { error_log('job launch not saved: ' . $e::class); }
 }
 
 /**

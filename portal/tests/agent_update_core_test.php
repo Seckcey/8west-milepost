@@ -96,11 +96,11 @@ foreach (['older', 'no_capability', 'embedded', 'modular'] as $label) {
 }
 // Both deployed tracks must take the same publication without a per-PC opt-in.
 $fleetCatalog = $catalog;
-foreach (['1.40.2' => '0.1.45', '1.40.3' => '0.1.46'] as $target => $westy) {
+foreach (['1.40.2' => '0.1.45', '1.40.3' => '0.1.46', '1.41.0' => '0.1.45', '1.41.1' => '0.1.46'] as $target => $westy) {
     $fleetCatalog['versions'] = ['agent' => $target, 'msi' => $target . '.0', 'companion' => $westy];
     $policy['core_catalog_sha256'] = core_test_pin($root, $fleetCatalog);
     $au['core_target_version'] = $target;
-    foreach (['1.28.0', '1.36.0', '1.40.0', '1.40.2', '1.40.3'] as $from) {
+    foreach (['1.28.0', '1.36.0', '1.40.0', '1.40.2', '1.40.3', '1.41.0', '1.41.1'] as $from) {
         $offered = resolve_agent_update(['agent_version' => $from] + $row);
         same_core(version_compare($from, $target, '<') ? [$target, 'core', $westy] : null,
             $offered ? [$offered['target_version'], $offered['variant'], $offered['package']['versions']['companion']] : null,

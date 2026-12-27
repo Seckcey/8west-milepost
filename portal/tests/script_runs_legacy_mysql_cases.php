@@ -32,6 +32,7 @@ foreach (mp_test_sql_statements($transferSql) as $statement) {
     if (preg_match('/^ALTER TABLE jobs\b/im',$statement)) $p->exec($statement);
 }
 mp_test_execute_sql_file($p, mp_test_migration('2026-12-22_computer_rename.sql'));
+mp_test_execute_sql_file($p, mp_test_migration('2026-12-26_job_launch.sql'));
 $p->exec('ALTER TABLE agents ADD COLUMN site_id INT NULL, ADD COLUMN group_id INT NULL');
 $p->exec("ALTER TABLE tenants ADD COLUMN name VARCHAR(80) NOT NULL DEFAULT 'Synthetic tenant'");
 $p->exec('CREATE TABLE automations(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,is_enabled INT,match_severity VARCHAR(20),scope_type VARCHAR(20),scope_id INT)');
@@ -72,7 +73,7 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
         if ($writer['context'] === 'ft_write_job') $type = 'file_pull';
         if ($writer['context'] === 'cr_refuse_job') $type = 'computer_rename';
         $reset = static function (?int $link) use ($db, $column, $status, $type, $writer): void {
-            $db->prepare("UPDATE jobs SET job_type=?,status=?,exit_code=NULL,output=NULL,finished_at=NULL,
+            $db->prepare("UPDATE jobs SET job_type=?,status=?,exit_code=NULL,output=NULL,launch=NULL,finished_at=NULL,
                 picked_at=" . ($status === 'queued' ? 'NULL' : "'2001-01-01'") . ",delivered_via='realtime'"
                 . ($column ? ',script_run_id=?' : '') . ' WHERE id=9000')->execute($column ? [$type, $status, $link] : [$type, $status]);
             if ($writer['context']==='execution_review_apply') $db->exec("UPDATE jobs SET delivered_via='poll' WHERE id=9000");
@@ -91,6 +92,7 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
                     'status' => str_contains($prefix, 'where') ? $status : 'done',
                     'exit_code' => 0,
                     'output' => 'synthetic result',
+                    'launch' => '{"way": "encoded"}',
                     'finished_at' => '2027-01-15 08:00:00',
                     default => throw new RuntimeException('Unknown writer parameter: ' . $field),
                 };

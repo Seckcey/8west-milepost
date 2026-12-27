@@ -127,7 +127,7 @@ try {
     await pretendRun(page, 990001, [
       { command, status: 'queued', exit_code: null, output: '', created_at: utc(started), finished_at: null },
       { command, status: 'running', exit_code: null, output: 'Checking C:', created_at: utc(started), finished_at: null },
-      { command, status: 'done', exit_code: 0, output: 'C:  476 GB  185 GB free', created_at: utc(started), finished_at: utc(ended) },
+      { command, status: 'done', exit_code: 0, output: 'C:  476 GB  185 GB free', created_at: utc(started), finished_at: utc(ended), launch_note: 'Started as an encoded command. <b>Note</b>' },
     ]);
     posts.length = 0;
     await tool(page, 'Disk space').locator('button').click();
@@ -145,7 +145,9 @@ try {
     await page.locator('#qa-out-tag', { hasText: 'Running' }).waitFor();
     assert.equal(await page.locator('#qa-out-cmd-head').textContent(), 'Running');
     assert.equal(await page.locator('#qa-output').innerText(), 'Checking C:');
+    assert.ok(await page.locator('#qa-out-launch').isHidden(), 'nothing about how it started');
     await page.locator('#qa-out-tag', { hasText: 'Finished' }).waitFor();
+    assert.equal(await page.locator('#qa-out-launch').innerText(), 'Started as an encoded command. <b>Note</b>', 'one line, as text');
     assert.equal(await page.locator('#qa-out-cmd-head').textContent(), 'What ran');
     assert.ok(await commandText.isHidden(), 'the completed command starts collapsed');
     await page.locator('#qa-out-cmd summary').click();

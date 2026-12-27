@@ -395,5 +395,23 @@
     "alias": "jobs",
     "handling": "canonical_linked",
     "next_slice": "admission"
+  },
+  {
+    "file": "portal/lib/script_run_lifecycle.php",
+    "context": "script_run_receive",
+    "signature": "a32f04951aabc3d67cc207e6e9bbb34f19f27610ba7b9964614189201ee9d481",
+    "sql": "update jobs set launch=? where id=? and agent_id=? and script_run_id=? and launch is null",
+    "alias": "jobs",
+    "handling": "canonical_linked",
+    "next_slice": "settlement"
+  },
+  {
+    "file": "portal/lib/jobs.php",
+    "context": "mp_job_launch_save",
+    "signature": "33ed70c5853fc677a53e04248efb80bf90b95ba2b3908c5451b8f0403023021a",
+    "sql": "update jobs set launch=? where id=? and agent_id=? and job_type='powershell' and launch is null/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
   }
 ]

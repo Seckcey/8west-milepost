@@ -484,7 +484,7 @@ if ($method === 'POST') {
     try { script_runs_assert_legacy_job($pdo, $jobId, (int)$agent['id']); }
     catch (ScriptRunLinkedJob) {
         require_once __DIR__ . '/../../lib/script_run_lifecycle.php';
-        try { json_out(script_run_receive($pdo, $agent, $jobId, $status, $exit, $output)); }
+        try { json_out(script_run_receive($pdo, $agent, $jobId, $status, $exit, $output, mp_job_launch($in['launch'] ?? null))); }
         catch (ScriptRunRefused) { json_err('Script-run receipt did not match committed delivery', 409); }
         catch (Throwable) { json_err('Script-run result handler unavailable', 503); }
     }
@@ -564,6 +564,7 @@ if ($method === 'POST') {
     // Everything that follows a finished job already ran for the first result.
     if ($superseded) json_out(['ok' => true]);
     if ($stmt->rowCount() === 0) json_err('Job not found or not running', 404);
+    mp_job_launch_save($pdo, (int)$agent['id'], $jobId, $in['launch'] ?? null);
 
     if ($installFinal !== null) {
         try { li_finish($pdo, $jobId, $installFinal); }

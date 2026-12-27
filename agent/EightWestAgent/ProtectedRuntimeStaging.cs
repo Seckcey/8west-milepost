@@ -543,6 +543,17 @@ namespace EightWest.Agent
             catch { chain.Dispose(); throw; }
         }
 
+        /// <summary>Where scripts wait for Windows PowerShell (ScriptFile.cs). Not the old "jobs" folder, whose rights are inherited.</summary>
+        internal static string ScriptsFolder =>
+            Path.Combine(ManagedDirectoryOrder(RootDirectoryOverrideForTests ?? ProgramDataRoot)[1], "scripts");
+
+        /// <summary>That folder and the two above it, checked and held open so that none can be renamed or replaced.</summary>
+        internal static ManagedDirectoryChain PrepareScripts()
+        {
+            var order = ManagedDirectoryOrder(RootDirectoryOverrideForTests ?? ProgramDataRoot);
+            return SecureManagedDirectoryChain(new[] { order[0], order[1], ScriptsFolder });
+        }
+
         private static bool TryValidateGenericDirectoryChain(string directory, out string reason)
         {
             reason = "path_chain_unreadable";

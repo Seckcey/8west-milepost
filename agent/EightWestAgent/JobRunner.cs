@@ -14,6 +14,8 @@ namespace EightWest.Agent
         public bool Success;
         public int ExitCode;
         public string Output = "";
+        /// <summary>How a PowerShell script was started. Null for everything else.</summary>
+        public ScriptLaunch Launch;
     }
 
     /// <summary>Executes a queued job on the local machine (runs as the service account = SYSTEM).</summary>
@@ -54,39 +56,25 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// Run a PowerShell job payload through the FULL script parser. The old
-        /// "-Command -" stdin mode executes statements as they stream in and silently drops
+        /// Run a PowerShell job payload through the FULL script parser, from a plain file (ScriptFile.cs).
+        /// The old "-Command -" stdin mode executes statements as they stream in and silently drops
         /// everything after certain multi-line constructs (observed in production 2026-09-01:
-        /// output after a try/catch block never arrived, exit code stayed 0). -EncodedCommand
-        /// parses the entire script up front, so try/catch, here-strings, and functions behave
-        /// exactly as they do in -File. Scripts too large for a command line (~32k process
-        /// limit) spill to a temp .ps1 under the job scratch dir and run with -File instead.
+        /// output after a try/catch block never arrived, exit code stayed 0).
         /// </summary>
         private static JobResult RunPowerShell(string payload)
         {
-            const string baseArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass ";
-            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(payload ?? ""));
-            // EncodedCommand doubles+ the byte count; keep well under the 32k CreateProcess limit.
-            if (encoded.Length <= 24000)
-                return RunShell("powershell.exe", baseArgs + "-EncodedCommand " + encoded, null);
-
-            var dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                "8WestIT", "Agent", "jobs");
-            var file = Path.Combine(dir, "job-" + Guid.NewGuid().ToString("N") + ".ps1");
-            try
+            using (var script = ScriptFile.Prepare("job", payload))
             {
-                Directory.CreateDirectory(dir);
-                File.WriteAllText(file, payload ?? "", new UTF8Encoding(true));
-                return RunShell("powershell.exe", baseArgs + "-File \"" + file + "\"", null);
-            }
-            finally
-            {
-                try { if (File.Exists(file)) File.Delete(file); } catch { /* next run's overwrite is harmless */ }
+                if (script.Refusal != null)
+                    return new JobResult { Success = false, ExitCode = -3, Output = script.Refusal };
+                var result = RunShell("powershell.exe", script.Arguments, null, script.Started);
+                result.Output += script.Missing(result.ExitCode);
+                result.Launch = script.Launch;
+                return result;
             }
         }
 
-        private static JobResult RunShell(string exe, string args, string stdin)
+        private static JobResult RunShell(string exe, string args, string stdin, Action<Process> started = null)
         {
             var psi = new ProcessStartInfo(exe, args)
             {
@@ -108,6 +96,7 @@ namespace EightWest.Agent
                     p.OutputDataReceived += (s, e) => SafeAppend(sb, outputGate, e.Data);
                     p.ErrorDataReceived  += (s, e) => SafeAppend(sb, outputGate, e.Data);
                     p.Start();
+                    started?.Invoke(p);
                     p.BeginOutputReadLine();
                     p.BeginErrorReadLine();
                     if (stdin != null)

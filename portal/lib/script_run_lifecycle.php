@@ -348,7 +348,7 @@ function script_run_finish(PDO $pdo, array $run, array $targets, string $now, bo
 }
 
 /** Installed receipts remain usable with admission off. The API has authenticated this agent. */
-function script_run_receive(PDO $pdo, array $authenticatedAgent, int $jobId, string $status, ?int $exit, string $output): array
+function script_run_receive(PDO $pdo, array $authenticatedAgent, int $jobId, string $status, ?int $exit, string $output, ?string $launch = null): array
 {
     $output = script_run_result_output($output);
     $digest = script_run_result_digest($status, $exit, $output);
@@ -359,7 +359,7 @@ function script_run_receive(PDO $pdo, array $authenticatedAgent, int $jobId, str
     $st->execute([$jobId, $agentId]);
     $runId = (int)$st->fetchColumn();
     if ($runId < 1) throw new ScriptRunRefused('Run receipt unavailable');
-    return script_run_transaction($pdo, $runId, static function (array $run, array $targets, array $tenant, string $now)
+    $receipt = script_run_transaction($pdo, $runId, static function (array $run, array $targets, array $tenant, string $now)
         use ($pdo, $authenticatedAgent, $agentId, $jobId, $status, $exit, $output, $digest): array {
         $st = $pdo->prepare('SELECT id, tenant_id, auth_token_hash, is_archived FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
         $st->execute([$agentId, tenant_require()]); $current = $st->fetch(PDO::FETCH_ASSOC);
@@ -411,6 +411,12 @@ function script_run_receive(PDO $pdo, array $authenticatedAgent, int $jobId, str
         if ($conflict) script_run_audit($pdo, null, $agentId, 'result_conflict', ['run_id' => (int)$run['id'], 'job_id' => $jobId]);
         return $conflict ? ['ok' => true, 'conflict' => true] : ['ok' => true];
     });
+    // How the Agent started it, from mp_job_launch(). It says nothing about the result, which is kept by now, and never stands in its way.
+    if ($launch !== null && !isset($receipt['conflict'])) try {
+        if (script_runs_launch_column($pdo)) $pdo->prepare('UPDATE jobs SET launch=? WHERE id=? AND agent_id=? AND script_run_id=? AND launch IS NULL')
+            ->execute([$launch, $jobId, $agentId, $runId]);
+    } catch (Throwable $e) { error_log('job launch not saved: ' . $e::class); }
+    return $receipt;
 }
 
 /** No HTTP route in this slice. The later controller supplies its authenticated operator and CSRF. */

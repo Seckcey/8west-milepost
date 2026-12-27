@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.19",
+  "version": "0.5.20",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -1753,7 +1753,9 @@
         "history",
         "pending command",
         "queued",
-        "waiting"
+        "waiting",
+        "encoded command",
+        "Bitdefender"
       ],
       "ui_labels": [
         "Tools",
@@ -1776,8 +1778,8 @@
       "order": 230,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-20",
-        "commit": "9969193158c2e0a272ca0d709752334fdb047047"
+        "date": "2026-12-26",
+        "commit": "8b71c7db1daf4f99c130ea7cb11c1f45a41304c9"
       },
       "body": {
         "format": "blocks",
@@ -1797,17 +1799,21 @@
           },
           {
             "type": "paragraph",
+            "text": "**If the result says Started as an encoded command.** On Windows, the Agent normally starts a PowerShell script from a file. This time it could not, and the line gives the reason. Bitdefender may raise an alert for it, which is expected. The script still ran as usual."
+          },
+          {
+            "type": "paragraph",
             "text": "**Expected result.** The result belongs to the computer you chose. A queued or running item is still in progress. On a Mac or Linux computer, the checks show what the computer reported."
           },
           {
             "type": "paragraph",
-            "text": "**If you need help.** If you don’t see any Windows tools, 8 West IT may need to turn them on. The **Tools** card can still appear with a message explaining that tools are off. If a Mac or Linux check is unavailable, read the reason beside it. Ask an administrator if you still need help."
+            "text": "**If you need help.** If you don’t see any Windows tools, 8 West IT may need to turn them on. The **Tools** card can still appear with a message explaining that tools are off. If a Windows result says the script file was blocked, changed, or removed, the script did not run, and security software on the computer probably did that. Check what it did, then run the tool again. If a Mac or Linux check is unavailable, read the reason beside it. Ask an administrator if you still need help."
           }
         ]
       },
       "approval": {
-        "approved_by": "fable-5.2",
-        "verdict": "Tools and role gates, Recent commands, the Waiting to run, Running and What ran line, who sees Command text, Mac and Linux checks checked against Milepost 99691931."
+        "approved_by": "opus-5.6",
+        "verdict": "The line Started as an encoded command, its reasons, and a script file that was blocked, changed or removed checked against the Milepost code. The rest is unchanged."
       }
     },
     {

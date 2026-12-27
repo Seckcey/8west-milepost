@@ -23,7 +23,7 @@ function script_runs_missing_schema(PDOException $error): bool
     return in_array((int)($error->errorInfo[1] ?? 0), [1146, 1054], true)
         // The existing hermetic legacy-path tests also use SQLite, never production.
         || ((int)($error->errorInfo[1] ?? 0) === 1
-            && preg_match('/no such (?:column: (?:jobs\.)?script_run_id|table: (?:jobs|script_runs|script_run_targets))\b/i', $error->getMessage()) === 1);
+            && preg_match('/no such (?:column: (?:jobs\.)?(?:script_run_id|launch)|table: (?:jobs|script_runs|script_run_targets))\b/i', $error->getMessage()) === 1);
 }
 
 /** Request-local, connection-specific cache; no bootstrap, connection or probe at include time. */
@@ -35,6 +35,23 @@ function script_runs_job_column(PDO $pdo): bool
     try {
         $statement = $pdo->query('SELECT script_run_id FROM jobs LIMIT 0');
         if (!$statement instanceof PDOStatement) throw new RuntimeException('Script-run column probe failed');
+        $statement->closeCursor();
+        return $cache[$pdo] = true;
+    } catch (PDOException $error) {
+        if (!script_runs_missing_schema($error)) throw $error;
+        return $cache[$pdo] = false;
+    }
+}
+
+/** Whether a job can keep how the Agent started it (2026-12-26_job_launch.sql). */
+function script_runs_launch_column(PDO $pdo): bool
+{
+    static $cache;
+    $cache ??= new WeakMap();
+    if (isset($cache[$pdo])) return $cache[$pdo];
+    try {
+        $statement = $pdo->query('SELECT launch FROM jobs LIMIT 0');
+        if (!$statement instanceof PDOStatement) throw new RuntimeException('Launch column probe failed');
         $statement->closeCursor();
         return $cache[$pdo] = true;
     } catch (PDOException $error) {

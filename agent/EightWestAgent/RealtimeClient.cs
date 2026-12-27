@@ -671,6 +671,7 @@ namespace EightWest.Agent
                     ExitCode = r.ExitCode,
                     Output = output,
                     Truncated = truncated,
+                    Launch = r.Launch,
                     ProducedTs = NowUnix(),
                 };
             }
@@ -792,6 +793,7 @@ namespace EightWest.Agent
                 ["output"] = r.Output ?? "",
                 ["truncated"] = r.Truncated,
             };
+            if (r.Launch != null) d["launch"] = r.Launch.ToWire();
             return TrySendAsync(BuildEnvelope("cmd_result", NewId(), null, d), ct);
         }
 
@@ -843,6 +845,7 @@ namespace EightWest.Agent
                     ["status"] = r.Status,
                     ["exit_code"] = r.ExitCode,
                     ["output"] = r.Output ?? "",
+                    ["launch"] = r.Launch?.ToWire(),
                 });
                 return true;
             }

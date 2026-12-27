@@ -170,6 +170,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   finished_at  DATETIME NULL,
   -- Multi-computer scripts: nullable association; no FK on historical jobs.
   script_run_id INT UNSIGNED NULL,
+  -- How the Agent started a PowerShell job: {way, file, pid, at, why}. NULL from older Agents.
+  launch       JSON NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_jobs_script_run_agent (script_run_id, agent_id),
   KEY idx_jobs_script_run_status (script_run_id, status, picked_at, id),

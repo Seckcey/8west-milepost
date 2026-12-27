@@ -292,12 +292,19 @@ foreach($kb in $want){
             new JobResult { Success = false, ExitCode = exitCode, Output = output };
 
         // Mirrors JobRunner.RunShell: async stdout/stderr reads (no deadlock) + a hard timeout.
-        // -EncodedCommand (UTF-16LE base64) sidesteps all quoting/escaping of the multi-line script.
+        // The script runs from a plain file, like every job (ScriptFile.cs).
         private static string RunPowerShell(string script, int timeoutMs)
         {
-            var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-            var psi = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encoded)
+            using (var file = ScriptFile.Prepare("patch", script))
+            {
+                if (file.Refusal != null) throw new Exception(file.Refusal);
+                return RunPowerShell(file, timeoutMs);
+            }
+        }
+
+        private static string RunPowerShell(ScriptFile script, int timeoutMs)
+        {
+            var psi = new ProcessStartInfo("powershell.exe", script.Arguments)
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -324,7 +331,7 @@ foreach($kb in $want){
                 var outStr = Snapshot(outSb, outGate).Trim();
                 if (p.ExitCode != 0)
                     throw new Exception("powershell exit " + p.ExitCode + ": "
-                        + Snapshot(errSb, errGate).Trim());
+                        + Snapshot(errSb, errGate).Trim() + script.Missing(p.ExitCode));
                 return outStr;
             }
         }
