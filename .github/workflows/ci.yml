@@ -499,6 +499,7 @@ jobs:
           php portal/tests/file_transfer_session_mysql_test.php
           php portal/tests/computer_rename_migration_mysql_test.php
           php portal/tests/computer_rename_mysql_test.php
+          php portal/tests/job_launch_mysql_test.php
           php portal/tests/lan_install_page_mysql_test.php
           php portal/tests/script_dispatch_mysql_test.php
           php portal/tests/queue_expiry_mysql_test.php

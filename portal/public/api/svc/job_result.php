@@ -6,7 +6,7 @@
  * trusts agent_id from the verified backend. Mirrors the existing /api/jobs.php POST rules
  * (status normalized to done|error, output capped at 1,000,000 bytes).
  *
- * Request:  { agent_id, job_id, status, exit_code, output, tenant_id? }
+ * Request:  { agent_id, job_id, status, exit_code, output, launch?, tenant_id? }
  * Response: { ok:true, already:false }   // already:true when the row was already terminal
  *
  * Phase 7 / T-5 (blocker 3): the tenant is DERIVED from the agents row the portal fetches itself;
@@ -83,6 +83,7 @@ catch (Throwable) { json_err('Job receipt authority unavailable',503); }
 $already = $stmt->rowCount() === 0; // 0 rows => already terminal (idempotent no-op)
 
 if (!$already) {
+    mp_job_launch_save(db(), $agentId, $jobId, $in['launch'] ?? null);
 
     // Advance any tool invocation linked to this job (governed-tool provenance, spec §4.3).
     try {

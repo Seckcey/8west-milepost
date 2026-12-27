@@ -42,10 +42,11 @@ if ($jobId > 0) {
         ? 'CASE WHEN j.job_type IN (' . implode(', ', array_fill(0, count($textTypes), '?')) . ') AND ' . $runIdColumn . ' IS NULL
                 THEN SUBSTR(j.payload, 1, ' . (MP_JOB_COMMAND_MAX_CHARS + 1) . ') END'
         : 'NULL';
+    $launch = script_runs_launch_column(db()) ? 'j.launch' : 'NULL';
     $tenant = tenant_require();
     $j = tenant_prepare(db(), 'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
                 j.delivered_via, j.tool_action_id, t.display_name AS action_name,
-                ' . $runIdColumn . ' AS script_run_id, ' . $payload . ' AS payload
+                ' . $runIdColumn . ' AS script_run_id, ' . $payload . ' AS payload, ' . $launch . ' AS launch
            FROM jobs j
            JOIN agents a ON a.id = j.agent_id AND a.tenant_id = ? AND a.is_archived = 0
            JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
@@ -66,6 +67,7 @@ if ($jobId > 0) {
     json_out(['ok' => true, 'job' => [
         'id'           => (int)$row['id'],
         'command'      => mp_job_command_view($row, $viewer, $run, $row['action_name'], $run['script_body'] ?? null),
+        'launch_note'  => mp_job_launch_note($row['launch']),
         'job_type'     => (string)$row['job_type'],
         'status'       => (string)$row['status'],
         'exit_code'    => $row['exit_code'] !== null ? (int)$row['exit_code'] : null,

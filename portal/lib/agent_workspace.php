@@ -276,6 +276,7 @@ function render_agent_workspace(array $ctx): void
   </div>
   <div class="cp-tile-body" id="qa-out-body" data-tile-body>
     <p class="qa-state"><span id="qa-out-when"></span></p>
+    <p class="muted small" id="qa-out-launch" hidden></p>
     <div id="qa-out-cmd" hidden>
       <strong id="qa-out-cmd-head"></strong> · <span id="qa-out-cmd-label"></span><span id="qa-out-cmd-risk"></span>
       <details hidden>
@@ -454,6 +455,7 @@ function render_agent_workspace(array $ctx): void
   var outTag  = document.getElementById('qa-out-tag');
   var outWhen = document.getElementById('qa-out-when');
   var outLate = document.getElementById('qa-out-late');
+  var outLaunch = document.getElementById('qa-out-launch');
   var outCmd = document.getElementById('qa-out-cmd');
   var cmdHead = document.getElementById('qa-out-cmd-head');
   var cmdLabel = document.getElementById('qa-out-cmd-label');
@@ -473,7 +475,7 @@ function render_agent_workspace(array $ctx): void
   // The panel sits beside the list while the Run tab is open and the panel has something to show.
   function dock() { if (runLayout) runLayout.classList.toggle('is-docked', shownTab === 'actions' && !!outCard && !outCard.hidden); }
   if (hideBtn) hideBtn.addEventListener('click', function () { if (outCard) outCard.hidden = true;
-    showCommand(null, '');
+    showCommand(null, ''); outLaunch.hidden = true;
     if (timer) { clearTimeout(timer); timer = null; } activeJob = null; if (tile) tile.reset(); dock(); });
   /* The other jobs on this computer still waiting or running, as Recent commands shows them (app.js keeps its
      rows current; no read of its own). */
@@ -546,6 +548,8 @@ function render_agent_workspace(array $ctx): void
     outTag.textContent = failedWith ? 'Failed (exit code ' + Number(job.exit_code) + ')' : look[0];
     var started = job ? jobTime(job.created_at) : null, ended = job ? jobTime(job.finished_at) : null;
     outWhen.textContent = !started ? '' : whenWords(started) + (ended ? ', took ' + tookWords((ended - started) / 1000) : '');
+    outLaunch.textContent = job && job.launch_note || '';
+    outLaunch.hidden = !outLaunch.textContent;
     showCommand(job, title);
     outPre.textContent = text;
     outPre.className = 'mp-code' + (state === 'error' || state === 'expired' ? ' qa-err' : '');

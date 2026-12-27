@@ -21,6 +21,7 @@ set_exception_handler(static function (Throwable $e): void { echo 'FAIL ', $e::c
 $p->exec("ALTER TABLE users ADD full_name VARCHAR(128) NOT NULL DEFAULT '', ADD username VARCHAR(64) NOT NULL DEFAULT 'person'");
 $p->exec("UPDATE clients SET name='Synthetic client'");
 $p->exec('ALTER TABLE jobs ADD script_run_id INT UNSIGNED NULL');
+mp_test_execute_sql_file($p, mp_test_migration('2026-12-26_job_launch.sql'));
 $p->exec('ALTER TABLE script_schedules ADD name VARCHAR(160) NULL');
 $p->exec('CREATE TABLE IF NOT EXISTS script_runs (id INT UNSIGNED PRIMARY KEY, tenant_id INT UNSIGNED, script_name VARCHAR(160)) ENGINE=InnoDB');
 $raw = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'], 'key_id' => 'reader', 'hmac_secret' => str_repeat('a', 64),
@@ -438,6 +439,28 @@ for ($i = 0; $i < WESTY_THREAT_JOBS + 5; $i++) $ran(4, "$deciding more", $at);
 $exact = $ran(4, $deciding, '2026-12-21 09:00:03');
 $found = westy_threat_activity($p, 3, $threat('extended', $encoded($deciding)));
 check(!str_ends_with($encoded($deciding), '=') && $found['matched_job_id'] === $exact && !str_contains($found['text'], 'SAME BEGINNING') && str_contains($found['text'], 'too much to compare all of it'), 'the whole script is found behind many beginnings: ' . $found['text']);
+// A newer Agent starts a script from a file and reports the file and the process. Its script can be of any size.
+$scriptFile = static fn(string $letter): string => 'C:\ProgramData\8WestIT\Agent\scripts\job-' . str_repeat($letter, 32) . '.ps1';
+$reported = static function (int $job, string $file) use ($p): int {
+    $p->prepare('UPDATE jobs SET launch=? WHERE id=?')->execute([json_encode(['way' => 'file', 'file' => $file, 'pid' => 4711, 'at' => 1766307600, 'why' => '']), $job]);
+    return $job;
+};
+$fromFile = static fn(string $letter, string $kind, int $pid = 4711, string $time = '09:00:00'): array => $wide([bd_test_incident_node(1, ['trigger' => true, 'pid' => $pid, 'at' => "2026-12-21T{$time}Z",
+    'command' => '"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' . $scriptFile($letter) . '"'])], $kind);
+$long = str_repeat('Get-Date; ', 5000);
+$here = $reported($ran(3, $long, $at), $scriptFile('a'));
+$far = $reported($ran(4, $long, $at), strtoupper($scriptFile('b')));
+$reported($ran($foreign, $long, $at), $scriptFile('c'));
+check(westy_threat_activity($p, 3, $fromFile('a', 'endpoint'))['matched_job_id'] === $here, 'a script file on this computer');
+check(westy_threat_activity($p, 3, $fromFile('b', 'extended'))['matched_job_id'] === $far, 'and on another computer of the client, whatever the letters');
+$found = westy_threat_activity($p, 3, $fromFile('a', 'endpoint', 4712));
+check($found['matched_job_id'] === null && str_contains($found['text'], 'SAME FILE NAME IN n1'), 'another process has only the name');
+foreach ([$fromFile('b', 'endpoint'), $fromFile('c', 'extended')] as $not) check(($found = westy_threat_activity($p, 3, $not))['matched_job_id'] === null && !str_contains($found['text'], 'SAME '), 'a file of a computer that was not asked about, or of another client, is not known');
+// Outside the window and behind many other jobs: read by its time.
+for ($i = 0; $i < WESTY_THREAT_JOBS + 5; $i++) $ran(3, 'Get-Item x', '2026-12-21 09:00:20');
+$spread = $wide([bd_test_incident_node(1, ['at' => '2026-12-21T09:00:20Z', 'trigger' => true]), ...array_map(static fn(array $n): array => ['id' => 'n2', 'trigger' => false] + $n, $fromFile('a', 'endpoint')['nodes'])], 'endpoint');
+check(isset(westy_threat_activity($p, 3, $spread)['ours']['n2']), 'the job of a script file is read by its time, also when many others are nearer to the alarm');
+$p->exec('DELETE FROM jobs WHERE agent_id=3');
 // A computer that has another owner now takes its jobs along, as everywhere else in Milepost.
 $p->exec('DELETE FROM jobs WHERE agent_id=4');
 check(westy_threat_activity($p, 3, $threat())['matched_job_id'] === null, 'and without them nothing is found');

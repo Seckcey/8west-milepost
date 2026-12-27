@@ -305,8 +305,10 @@ $jobBefore=srm_row('jobs',$jobs[0]);$runBefore=srm_row('script_runs',$run);$targ
 srm_worker_check(($r['ok']??false) && array_key_exists('job',$r) && $r['job']===null && ($r['reason']??'')==='polling_required'
     && srm_row('jobs',$jobs[0])===$jobBefore && srm_row('script_runs',$run)===$runBefore && srm_targets($run)===$targetsBefore,
     '#974 by-ID path refuses a valid linked delivery without mutation',$pageWorker);
-[$r,$pageWorker]=srm_page(['method'=>'POST','auth'=>'synthetic-token-1'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0,'output'=>'Synthetic result']);
+[$r,$pageWorker]=srm_page(['method'=>'POST','auth'=>'synthetic-token-1'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0,'output'=>'Synthetic result',
+    'launch'=>['way'=>'encoded','file'=>'','pid'=>4711,'at'=>1766307600,'why'=>'policy']]);
 srm_worker_check(($r['ok']??false) && srm_targets($run)[0]['state']==='succeeded', 'actual polling POST accepts installed receipt with switch off',$pageWorker);
+srm_worker_check(json_decode((string)srm_row('jobs',$jobs[0])['launch'],true)==['way'=>'encoded','file'=>'','pid'=>4711,'at'=>1766307600,'why'=>'policy'], 'and keeps how the Agent started it',$pageWorker);
 // Independently inspect the physical row before relying on the run-scoped counting helper.
 $audits=$p->query("SELECT tenant_id,agent_id,detail FROM audit_log WHERE action='script_run_result' ORDER BY id")->fetchAll();
 srm_worker_check(count($audits)===1,'one physical result audit row',$pageWorker);

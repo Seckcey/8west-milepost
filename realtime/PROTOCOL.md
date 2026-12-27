@@ -141,10 +141,14 @@ means the agent will not execute. The job stays `queued`; the poller picks it up
   "status":"done",
   "exit_code":0,
   "output":"…stdout+stderr, capped 256 KB on the wire…",
-  "truncated":false
+  "truncated":false,
+  "launch":{ "way":"file","file":"C:\\ProgramData\\8WestIT\\Agent\\scripts\\job-<32 hex>.ps1","pid":4711,"at":1719600069,"why":"" }
 }}
 ```
 
+- `launch` is optional and only comes with a PowerShell job: how the Agent started it (`way` is `file` or
+  `encoded`), the process and when it started, and for `encoded` why no file could be used (`policy`,
+  `folder` or `disk`). The backend passes it on unread; the portal ignores one that is not in this form.
 - `status ∈ {"done","error"}` — mirrors `JobRunner.JobResult.Success`.
 - On-wire `output` is capped at **256 KB** (one frame). The portal stores up to **1,000,000
   bytes** (existing cap). If the agent had more output than fit on the wire, it sets

@@ -348,7 +348,7 @@ function script_run_finish(PDO $pdo, array $run, array $targets, string $now, bo
 }
 
 /** Installed receipts remain usable with admission off. The API has authenticated this agent. */
-function script_run_receive(PDO $pdo, array $authenticatedAgent, int $jobId, string $status, ?int $exit, string $output): array
+function script_run_receive(PDO $pdo, array $authenticatedAgent, int $jobId, string $status, ?int $exit, string $output, ?string $launch = null): array
 {
     $output = script_run_result_output($output);
     $digest = script_run_result_digest($status, $exit, $output);
@@ -360,7 +360,7 @@ function script_run_receive(PDO $pdo, array $authenticatedAgent, int $jobId, str
     $runId = (int)$st->fetchColumn();
     if ($runId < 1) throw new ScriptRunRefused('Run receipt unavailable');
     return script_run_transaction($pdo, $runId, static function (array $run, array $targets, array $tenant, string $now)
-        use ($pdo, $authenticatedAgent, $agentId, $jobId, $status, $exit, $output, $digest): array {
+        use ($pdo, $authenticatedAgent, $agentId, $jobId, $status, $exit, $output, $digest, $launch): array {
         $st = $pdo->prepare('SELECT id, tenant_id, auth_token_hash, is_archived FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
         $st->execute([$agentId, tenant_require()]); $current = $st->fetch(PDO::FETCH_ASSOC);
         if (!$current || (int)$current['is_archived'] !== 0 || $tenant['status'] !== 'active'
@@ -401,6 +401,11 @@ function script_run_receive(PDO $pdo, array $authenticatedAgent, int $jobId, str
                   AND picked_at=? AND status IN ('running','expired')");
             $write->execute([$status, $exit, $output, $jobId, $agentId, (int)$run['id'], $target['sent_at']]);
             if ($write->rowCount() !== 1) throw new ScriptRunRefused('Delivery changed before result persistence');
+            // How the Agent started it, from mp_job_launch(). It says nothing about the result.
+            if ($launch !== null && script_runs_launch_column($pdo)) {
+                $pdo->prepare('UPDATE jobs SET launch=? WHERE id=? AND agent_id=? AND script_run_id=? AND launch IS NULL')
+                    ->execute([$launch, $jobId, $agentId, (int)$run['id']]);
+            }
             $job['status'] = $status; $job['exit_code'] = $exit; $job['output'] = $output;
         }
         script_run_fold_result($pdo, $run, $target, $job, $now, $agentId, $receiptDigest);

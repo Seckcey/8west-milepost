@@ -202,6 +202,55 @@ wtf_check($found['matched_job_id'] === null && $found['ours'] === [] && str_cont
 $pipe = $ran('powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ' . $encode("\$x='8West-Westy-Terminal-" . str_repeat('a1', 16) . "'"), [$job(12, ['payload' => $script])]);
 wtf_check($pipe['matched_job_id'] === null && str_contains($pipe['text'], "n3 was started the way Milepost's Agent starts a check of Westy.") && str_contains($pipe['text'], 'proves nothing'), 'a check of Westy in the new way of the Agent');
 
+/* ── A script from a file (ScriptFile.cs) ── */
+$real = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';
+$fileOf = static fn(string $letter, string $of = 'job'): string => 'C:\ProgramData\8WestIT\Agent\scripts\\' . "$of-" . str_repeat($letter, 32) . '.ps1';
+$byFile = static fn(string $file): string => "\"$real\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"$file\"";
+$launch = static fn(string $file, int $pid = 4711, string $way = 'file'): string => json_encode(['way' => $way, 'file' => $file, 'pid' => $pid, 'at' => 1766307600, 'why' => $way === 'file' ? '' : 'policy']);
+$new = static fn(int $id, array $over = []): array => $job($id, $over + ['payload' => $script, 'launch' => $launch($fileOf('a'))]);
+$shot = ['pid' => 4711, 'at' => '2026-12-21T09:00:02Z'];
+wtf_check(!str_contains($fileOf('a'), '\\\\') && strlen($byFile($fileOf('a'))) < WESTY_THREAT_SILENT_CUT, 'the command is never cut');
+foreach (['as it is' => [$byFile($fileOf('a')), []], 'in other letters' => [$byFile(strtolower($fileOf('a'))), []], 'the short name with the path' => [str_replace("\"$real\"", 'powershell.exe', $byFile($fileOf('a'))), ['path' => $real]],
+    'five seconds after it ended' => [$byFile($fileOf('a')), ['at' => '2026-12-21T09:00:10Z']]] as $what => [$command, $node]) {
+    $out = $ran($command, [$job(11, ['payload' => $script]), $new(12)], $node + $shot);
+    wtf_check($out['matched_job_id'] === 12 && str_contains($out['text'], "n3 ran exactly the script of Milepost's job 12.") && preg_match('/^Job 12: .* SAME COMMAND AS n3$/m', $out['text']) === 1 && !str_contains($out['text'], 'SAME FILE NAME') && !str_contains($out['text'], 'proves nothing')
+        && $out['ours'] === ['n3' => "is the script of Milepost's job 12"], "the file and the process that the Agent reported: $what: " . $out['text']);
+}
+$shown = implode('', wtf_copy($details(['nodes' => [bd_test_incident_node(3, ['command' => $byFile($fileOf('a'))] + $shot)]]), $out['ours']));
+wtf_check(str_contains($shown, "the script file is the script of Milepost's job 12") && !str_contains($shown, 'proves nothing'), 'and its entry says so');
+// Everything has to fit. Otherwise it is only the name, which anyone can write.
+foreach (['another process' => ['pid' => 4712], 'no process in the threat' => ['pid' => null], 'before the job' => ['at' => '2026-12-21T08:59:54Z'], 'after the job' => ['at' => '2026-12-21T09:00:11Z'], 'no time' => ['at' => null],
+    'another program' => ['path' => 'C:\Users\Public\powershell.exe'], 'a file, not a program' => ['kind' => 'file'],
+    'more after it' => ['command' => $byFile($fileOf('a')) . ' -x'], 'other options' => ['command' => "\"$real\" -File \"{$fileOf('a')}\""], 'more in the name' => ['command' => str_replace('-File "', '-File "x ', $byFile($fileOf('a')))],
+    'read by another program' => ['command' => 'notepad.exe ' . $fileOf('a')], 'only the file' => ['kind' => 'file', 'path' => $fileOf('a'), 'command' => '']] as $what => $node) {
+    $out = $ran($node['command'] ?? $byFile($fileOf('a')), [$new(12)], $node + $shot);
+    wtf_check($out['matched_job_id'] === null && preg_match('/^Job 12: .* SAME FILE NAME IN n3$/m', $out['text']) === 1 && !str_contains($out['text'], 'SAME COMMAND') && !str_contains($out['text'], 'ran exactly') && str_contains($out['text'], "n3 names the script file of Milepost's job 12, but")
+        && str_contains($out['ours']['n3'], 'proves nothing alone'), "only the name: $what: " . $out['text']);
+}
+// A name that no job reported: an older portal, a job that has no result yet, Windows updates, or an attacker.
+foreach (['job', 'patch'] as $of) {
+    $out = $ran($byFile($fileOf('b', $of)), [$new(12), $job(13, ['launch' => $launch('', 4711, 'encoded')])], $shot);
+    wtf_check($out['matched_job_id'] === null && $out['ours'] === [] && !str_contains($out['text'], 'SAME ') && str_contains($out['text'], 'n3 names a script file in the folder') && str_contains($out['text'], 'no job that was compared reported this file'), "not known: $of: " . $out['text']);
+}
+wtf_check(str_contains(implode('', wtf_copy($details(['nodes' => [bd_test_incident_node(3, ['command' => $byFile($fileOf('b'))])]]))), 'it was not recognised as a job of that time. Anyone can write such a name'), 'and its entry says so');
+foreach (['C:\Users\Public\ProgramData\8WestIT\Agent\scripts\job-' . str_repeat('a', 32) . '.ps1', $fileOf('a') . '.exe', str_replace('scripts', 'scripts2', $fileOf('a')), str_replace('job-', 'jobs-', $fileOf('a')), substr($fileOf('a'), 0, -5) . '.ps1'] as $other) {
+    wtf_check(westy_threat_script_file(['command' => $byFile($other), 'path' => $other]) === null, "not a script file of the Agent: $other");
+}
+// The Agent ran it from a file, so a command with its text is a copy. An Agent that had to use a command is known by the text as before.
+$out = $ran($agent . $encode($script), [$new(12)], $shot);
+wtf_check($out['matched_job_id'] === null && str_contains($out['text'], ' SAME TEXT IN n3') && !str_contains($out['text'], 'SAME COMMAND'), 'the text of a script that ran from a file proves nothing: ' . $out['text']);
+$out = $ran($agent . substr($encode($script), 0, 90) . '…', [$new(12)], $shot);
+wtf_check($out['matched_job_id'] === null && !str_contains($out['text'], 'SAME '), 'nor does its beginning');
+wtf_check($ran($agent . $encode($script), [$new(12, ['launch' => $launch('', 4711, 'encoded')])], $shot)['matched_job_id'] === 12 && $ran($agent . $encode($script), [$new(12, ['launch' => null])], $shot)['matched_job_id'] === 12, 'an encoded command is still known by its text, from a new Agent and from an old one');
+// One threat with an old and a new Agent, runs of one script, and a script too long for this list.
+$pair = static fn(array $jobs): ?int => westy_threat_activity_text($jobs, $details(['nodes' => [bd_test_incident_node(1, ['trigger' => true, 'command' => $agent . $encode($script), 'at' => '2026-12-21T08:50:01Z']), bd_test_incident_node(2, ['trigger' => true, 'command' => $byFile($fileOf('a'))] + $shot)]]))['matched_job_id'];
+$old = $job(11, ['payload' => $script, 'picked_at' => '2026-12-21 08:50:00', 'finished_at' => '2026-12-21 08:50:05']);
+wtf_check($pair([$old, $new(12)]) === 11 && $pair([$old]) === null && $pair([$new(12)]) === null && $pair([$old, $new(12, ['payload' => 'Get-Date'])]) === null, 'two runs of one script explain both alarms, started in either way');
+$out = $ran($byFile($fileOf('a')), [$new(12, ['payload' => null])], $shot);
+wtf_check($out['matched_job_id'] === 12, 'a script of any size is known by its file');
+$out = westy_threat_activity_text([$new(12, ['elsewhere' => 'PC-B', 'agent_id' => 8])], $details(['nodes' => [bd_test_incident_node(3, ['trigger' => true, 'command' => $byFile($fileOf('a'))] + $shot)]], ['kind' => 'extended', 'computer' => null, 'computer_count' => 2]));
+wtf_check($out['matched_job_id'] === 12 && $out['ours']['n3'] === "is the script of Milepost's job 12 on computer 8", 'and on another computer of the client');
+
 /* ── The text of a script in a command does not show that it ran ── */
 $launch = static fn(string $command, array $node = []): array => $ran($command, [$job(12, ['payload' => $script])], $node);
 $real = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';
@@ -365,7 +414,7 @@ wtf_check(str_contains($less['text'], "The encoded part of n42 is the script of 
     && preg_match('/^Job .* AS (?:.*, )?n4[25]\b/m', $less['text']) === 0, 'the same script without a run at that time is said to be open: ' . $less['text']);
 wtf_check(!str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'], 'Milepost has no run of it') && str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'], 'no run of it at that time was found among the jobs that were compared, and there was too much to compare all of it. So it is not known whether a job explains this entry.')
     && !str_contains($both33(array_diff_key($runs, [790 => 1]), $with, false)['text'] . implode($both33(array_diff_key($runs, [790 => 1]), $with, false)['ours']), 'no job explains'), 'that there is none is only said when all were compared');
-wtf_check(str_contains($both33($runs, $with, false)['text'], 'encoded commands could be compared, so a script of Milepost can be missing here.') && !str_contains($got['text'], 'can be missing here'), 'that not everything was compared is said even when every known script has its run');
+wtf_check(str_contains($both33($runs, $with, false)['text'], 'encoded commands and script files could be compared, so a script of Milepost can be missing here.') && !str_contains($got['text'], 'can be missing here'), 'that not everything was compared is said even when every known script has its run');
 // An entry without a time fits every run of its script, and takes no check from the entry that has that time.
 $open33 = $with;
 $open33[2][1]['at'] = null;

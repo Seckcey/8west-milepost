@@ -133,6 +133,7 @@ function script_run_output(PDO $pdo, int $id, int $agentId): array
 {
     if (!script_runs_storage_available($pdo)) throw new ScriptRunUnavailable('Output is currently unavailable.');
     $row = tenant_query($pdo, 'SELECT st.computer_name,st.sent_at,st.finished_at,st.exit_code,j.output,j.id AS output_job_id,
+        '.(script_runs_launch_column($pdo)?'j.launch':'NULL').' AS launch,
         r.script_name FROM script_run_targets st JOIN script_runs r ON r.id=st.run_id AND r.tenant_id=st.tenant_id
         LEFT JOIN jobs j ON j.id=st.job_id AND j.agent_id=st.agent_id AND j.script_run_id=st.run_id
         WHERE st.tenant_id=? AND r.tenant_id=? AND st.run_id=? AND st.agent_id=?',
