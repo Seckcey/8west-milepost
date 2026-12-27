@@ -287,7 +287,7 @@ $expect = [
     'schedule-11'  => ['Rejected', 'tag-st-open', 'Its script was rejected.', ['Delete'], true],
     'automation-1' => ['On', 'tag-st-resolved', '', ['Turn off', 'Delete'], false],
     'automation-2' => ['Cannot run', 'tag-st-open', 'Its safety record could not be read. It is switched on, but it will not run.', ['Turn off', 'Delete'], false],
-    'automation-3' => ['Cannot run', 'tag-st-open', 'Its script, trigger or safety settings no longer match the built-in fix it was made from. Edit it and choose them again.', ['Delete'], false],
+    'automation-3' => ['Cannot run', 'tag-st-open', 'Synthetic way out for script 1.', ['Delete'], false],
     'automation-4' => ['Off', '', '', ['Turn on', 'Delete'], false],
     'automation-5' => ['Cannot run', 'tag-st-open', 'Its approval record could not be read.', ['Delete'], false],
 ];

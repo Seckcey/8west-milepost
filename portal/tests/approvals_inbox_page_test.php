@@ -239,13 +239,13 @@ inbox_check(array_keys($byItem) === ['script-1', 'script-2', 'schedule-1', 'auto
 $noFit = $fx;
 $noFit['automation'][1] = ['state' => 'malformed', 'fp' => '', 'v2_policy' => ['match_rule_key' => 'disk_pct:C:'], 'v2_valid' => 0] + $noFit['automation'][1];
 $noFit['script'][2] = ['state' => 'malformed', 'fp' => ''] + $noFit['script'][2];
-$h = $run([], $noFit)['html'];
-$card = $item($h, 'automation-1');
+$noFitPage = $run([], $noFit)['html'];
+$card = $item($noFitPage, 'automation-1');
 inbox_check(str_contains($card, '<p class="ap-warn">It cannot run. Synthetic way out for script 1. Do that on Scripts and fixes.</p>'), 'A fix that no longer fits its built-in says why and what to do');
-inbox_check(!preg_match('/save it again|Correct it|After you approve|until this version is approved|before you approve it/', $card) && !in_array('automation', array_column($forms($h), 'type'), true),
+inbox_check(!preg_match('/save it again|Correct it|After you approve|until this version is approved|before you approve it/', $card) && !in_array('automation', array_column($forms($noFitPage), 'type'), true),
     'and never says to save it again, to correct it or to approve it');
 inbox_check(str_contains($card, 'It is switched on.') && str_contains($card, '<summary>View history</summary>'), 'and keeps its facts and its history');
-inbox_check(str_contains($item($h, 'script-2'), 'Open it on Scripts and fixes, save it again, then reload this page.') && str_contains($item($h, 'script-2'), 'This item cannot be decided right now'),
+inbox_check(str_contains($item($noFitPage, 'script-2'), 'Open it on Scripts and fixes, save it again, then reload this page.') && str_contains($item($noFitPage, 'script-2'), 'This item cannot be decided right now'),
     'A script whose saved settings are unreadable still says to save it again');
 foreach ($byItem as $a => $pair) inbox_check(count($pair) === 2 && $pair['approve'] === $pair['reject'], "$a: its Approve and its Reject use the card's one token");
 inbox_check(count(array_unique(array_column($f, 'token'))) === 4 && count($r['tokens']) === 4, 'One token per card: 4 minted, 4 stored (the store keeps 200)');
