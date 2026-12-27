@@ -49,7 +49,9 @@ PHP);
 file_put_contents($root . '/lib/automation.php', <<<'PHP'
 <?php
 function automations_list(): array { return array_map(static fn (int $id): array => ['id' => $id], array_keys($GLOBALS['fx']['automation'])); }
-function automation_broken_builtin_words(array $script): array { return ['Synthetic reason for script ' . ($script['id'] ?? 'none') . '.', 'Synthetic way out.']; }
+function automations_that_ran(): array { return array_fill_keys($GLOBALS['fx']['ran'] ?? [], true); }
+function automation_is_history(array $automation, array $script, array $ran): bool { return !empty($automation['old_builtin']) && empty($automation['is_enabled']) && isset($ran[(int)$automation['id']]) && ($script['id'] ?? 0) === 1; }
+function automation_broken_builtin_words(array $script, bool $ran = false): array { return ['Synthetic reason for script ' . ($script['id'] ?? 'none') . '.', $ran ? 'Synthetic way out after a run.' : 'Synthetic way out.']; }
 PHP);
 file_put_contents($root . '/lib/automation_approval.php', <<<'PHP'
 <?php
@@ -247,6 +249,16 @@ inbox_check(str_contains($card, '<span class="tag tag-st-open">Cannot run</span>
 inbox_check(!preg_match('/save it again|Correct it|After you approve|until this version is approved|before you approve it|Decide the script first|Open its script/', $card) && !in_array('automation', array_column($forms($noFitPage), 'type'), true),
     'and never says to save it again, to correct it, or to approve it or its script');
 inbox_check(str_contains($card, 'It is switched on.') && str_contains($card, '<summary>View history</summary>'), 'and keeps its facts and its history');
+$old = $noFit;
+$old['automation'][1]['old_builtin'] = 1;
+$old['automation'][2] = ['id' => 2, 'name' => 'Old fix', 'is_enabled' => 0] + $old['automation'][1];
+$old['ran'] = [1, 2];
+$oldPage = $run([], $old)['html'];
+inbox_check(!str_contains($oldPage, 'automation-2') && !str_contains($oldPage, 'Old fix') && preg_match('/Waiting for you <small>4<\/small>.*Approved <small>3<\/small>.*Rejected <small>1<\/small>/s', $oldPage) === 1,
+    'An old built-in fix that is off and has run waits for no decision: it is not on the page and not in a count');
+inbox_check(str_contains($item($oldPage, 'automation-1'), '<p class="ap-warn">Synthetic reason for script 1. Synthetic way out after a run.</p>'), 'One that is still on stays, and says what to do now that it has run');
+$old['ran'] = [];
+inbox_check(str_contains($item($run([], $old)['html'], 'automation-2'), 'Synthetic way out.'), 'One that never ran stays, because it can be deleted');
 inbox_check(str_contains($item($noFitPage, 'script-2'), 'Open it on Scripts and fixes, save it again, then reload this page.') && str_contains($item($noFitPage, 'script-2'), 'This item cannot be decided right now'),
     'A script whose saved settings are unreadable still says to save it again');
 foreach ($byItem as $a => $pair) inbox_check(count($pair) === 2 && $pair['approve'] === $pair['reject'], "$a: its Approve and its Reject use the card's one token");

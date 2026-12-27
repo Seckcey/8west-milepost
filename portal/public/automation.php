@@ -410,13 +410,17 @@ foreach ($schedules as $sc0) {
     $runRows[] = ['kind' => 'schedule', 'row' => $sc0, 'name' => $sc0['name'] !== '' ? (string)$sc0['name'] : ('#' . (int)$sc0['id']),
         'st' => $rowStatus('schedule', (int)$sc0['id'], !empty($sc0['is_enabled']), $schedGateOn, $reach, '')];
 }
+$ranBefore = automations_that_ran();
+$historyFixes = 0;   // old built-in fixes the list leaves out
 foreach ($automations as $au0) {
+    $script0 = $autoScriptRows[(int)$au0['script_id']] ?? [];
+    if (automation_is_history($au0, $script0, $ranBefore)) { $historyFixes++; continue; }
     $v2Policy0  = is_array($au0['v2_policy'] ?? null) ? $au0['v2_policy'] : null;
     $contract0  = $autoContracts[(int)$au0['id']] ?? ['ok' => false, 'mode' => 'unknown'];
     $hard = $wayOut = '';
     if (!empty($au0['v2_storage_unavailable'])) $hard = 'Its safety record could not be read.';
     elseif ($v2Policy0 !== null && !(!empty($contract0['ok']) && ($contract0['mode'] ?? '') === 'v2'))
-        [$hard, $wayOut] = automation_broken_builtin_words($autoScriptRows[(int)$au0['script_id']] ?? []);
+        [$hard, $wayOut] = automation_broken_builtin_words($script0, isset($ranBefore[(int)$au0['id']]));
     $runRows[] = ['kind' => 'automation', 'row' => $au0, 'name' => $au0['name'] !== '' ? (string)$au0['name'] : ('#' . (int)$au0['id']),
         'st' => $rowStatus('automation', (int)$au0['id'], !empty($au0['is_enabled']), $eventGateOn, (int)($auTargets[(int)$au0['id']] ?? 0), $hard, $wayOut)];
 }
@@ -550,6 +554,9 @@ if ($mpGuide): ?>
       </tbody>
     </table>
   <?php endif; ?>
+  <?php if ($historyFixes > 0): ?><p class="muted small"><?= $historyFixes === 1
+      ? '1 old built-in fix is not listed. Milepost no longer runs it by itself, and keeps it only for its run history.'
+      : $historyFixes . ' old built-in fixes are not listed. Milepost no longer runs them by itself, and keeps them only for their run history.' ?></p><?php endif; ?>
 </section>
 
 <details class="card mp-collapse" id="sec-sched"<?= $prefillScript > 0 || $new === 'schedule' ? ' open' : '' ?>>

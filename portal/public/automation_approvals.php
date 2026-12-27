@@ -205,9 +205,11 @@ foreach ($schedules as $sc) {
     $eff  = automation_approval_effective_state((string)$ctx['subject_state'], (string)$ctx['script_state']);
     $items[] = ['anchor' => 'schedule-' . $scid, 'kind' => 'schedule', 'ctx' => $ctx, 'own' => (string)$ctx['subject_state'], 'eff' => $eff, 'tab' => $whereShown((string)$ctx['subject_state'], $eff)];
 }
+$ranBefore = automations_that_ran();
 foreach ($automations as $au) {
     $auid = (int)$au['id'];
     $ctx  = automation_approval_review_context('automation', $auid);
+    if (automation_is_history($ctx['subject'] ?? [], $ctx['script'] ?? [], $ranBefore)) continue;   // nobody can decide it
     $eff  = automation_approval_effective_state((string)$ctx['subject_state'], (string)$ctx['script_state']);
     $items[] = ['anchor' => 'automation-' . $auid, 'kind' => 'automation', 'ctx' => $ctx, 'own' => (string)$ctx['subject_state'], 'eff' => $eff, 'tab' => $whereShown((string)$ctx['subject_state'], $eff)];
 }
@@ -607,7 +609,7 @@ if ($mpGuide): ?>
                            . $plural((int)$v2Policy['eligible_seen_within_min'], 'minute', 'minutes') . '.';
               } elseif ($broken) {
                   [$lbl, $cls] = ['Cannot run', 'tag-st-open'];
-                  $warn[] = implode(' ', automation_broken_builtin_words($scr ?? []));
+                  $warn[] = implode(' ', automation_broken_builtin_words($scr ?? [], isset($ranBefore[(int)$ctx['id']])));
               } else {
                   $facts[] = 'It does not check afterwards whether the alert cleared.';
               }
