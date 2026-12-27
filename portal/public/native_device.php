@@ -55,6 +55,6 @@ $tab = (string)($_GET['tab'] ?? 'overview');
 $selectedJob = mp_native_page_job($_GET);
 // A POST's answer: the page's own strict headers. Job results poll our tenant-scoped endpoint; nothing external.
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, true, '', true);
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c13">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c14">';
 mp_native_workspace($view + compact('tab', 'selectedJob'));
 layout_footer(true);

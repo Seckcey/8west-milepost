@@ -560,7 +560,7 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
 
   // housekeeping: one style attribute left (the bar's width, a value), and the page's own stylesheet version
   assert.equal((page.match(/style="/g) || []).length, 1);
-  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c13\">';"));
+  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c14\">';"));
   assert.match(computerCss, /@media\(max-width:640px\)\{[\s\S]*\.cp-actions\{position:relative;display:grid;grid-template-columns:1fr 1fr;/, 'a phone gets two columns of buttons');
   assert.match(computerCss, /\.cp-tab-more\{display:none\}/, 'and the short tab label');
   assert.match(computerCss, /\.ep-windows \.ws-tabs\{flex-wrap:nowrap;width:100%\}\s*\.ep-windows \.ws-tabs \.ws-tab\{flex:1 1 auto;min-width:0;/, 'the five tabs share one row on a phone, whatever its font');
@@ -681,7 +681,7 @@ test('Mac and Linux page: the same head as the Windows page, with its own action
   assert.ok(endpointJs.includes("const menus = Array.from(root.querySelectorAll('[data-ep-menu]'));"));
   assert.ok(endpointJs.includes("if (!target || target.tagName !== 'DETAILS' || !target.hasAttribute('data-ep-target') || !root.contains(target)) return;"));
   assert.ok(nativePage.includes('assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep3"') && workspace.includes('assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep3"'), 'both pages load the changed script under a new version');
-  assert.ok(nativeDevice.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c13\">';"));
+  assert.ok(nativeDevice.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c14\">';"));
   // the way back up above the name keeps its "/" with the crumb before it on a phone: the client's name gives way
   assert.ok(computerCss.includes('.mp-crumbs:has(+ .cp-head) ol{flex-wrap:nowrap}')
     && computerCss.includes('.mp-crumbs:has(+ .cp-head) li:last-child a{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:36px}'));

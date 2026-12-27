@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.18",
+  "version": "0.5.19",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -2062,7 +2062,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-26",
-        "commit": "aba83f13d6de8a9f26db1d9b93f831e18c9de752"
+        "commit": "697420d3a5dff135671cc6bbba443bcc2f45182f"
       },
       "body": {
         "format": "blocks",
@@ -2073,23 +2073,23 @@
           },
           {
             "type": "paragraph",
-            "text": "**Where the page is and how to choose a client.** Open **Protection**, or choose a business under **Clients & computers** and open **Protection**. You can also choose **Open Protection** on a Windows computer's **Bitdefender protection** card. Under **Client**, pick **All clients** or one business and press **View**. Use the tiles, status buttons, or **Search** to filter the list. Computers that need someone come first."
+            "text": "**Find the page and pick a client.** Open **Protection** directly, or from a business under **Clients & computers**. Or choose **Open Protection** on a Windows computer's **Bitdefender protection** card. Under **Client**, pick **All clients** or one business and press **View**. Use the tiles, status buttons, or **Search** to filter the list. Computers that need someone come first."
           },
           {
             "type": "paragraph",
-            "text": "**Protected** means Bitdefender reports its software is current. It does not prove a computer is free of threats. On Windows, **Open report** opens the computer's **Bitdefender protection** card. Mac and Linux computers have no button; check GravityZone instead."
+            "text": "**Protected** means Bitdefender reports its software is current. It does not prove a computer is free of threats. On Windows, **Open report** opens the computer's **Bitdefender protection** card. Mac and Linux have no button; check GravityZone."
           },
           {
             "type": "paragraph",
-            "text": "**Installing** means an installation started and is not finished yet. The computer may be waiting to check in, installing, or waiting for Bitdefender to confirm it. **Watch progress** opens the progress window. If it finished after the last check, **Check now** refreshes the status."
+            "text": "**Installing** means an installation started and is not finished yet. It may be waiting to check in, installing, or waiting for Bitdefender to confirm it. **Watch progress** opens the progress window. If it finished after the last check, **Check now** refreshes the status."
           },
           {
             "type": "paragraph",
-            "text": "**Needs attention** means a person needs to look; the row says why and offers a matching button: **Open report** opens the Bitdefender card; **Open computer** opens the computer; **Answer the question** settles a matching name; **Check this computer** opens the card for an unconfirmed install; and **Check now** refreshes an incomplete report. **Open computer** also shows when the computer must restart to finish the installation, or when Bitdefender is on it but not in this client's report. If the client is not connected, an administrator connects it first. Mac and Linux rows may have no button; look in GravityZone."
+            "text": "**Needs attention** means a person needs to look; the row says why and offers a matching button: **Open report** opens the Bitdefender card; **Open computer** opens the computer; **Answer the question** settles a matching name; **Check this computer** opens the card for an unconfirmed install; and **Check now** refreshes an incomplete report. **Open computer** also shows when the computer must restart to finish installing, or when Bitdefender is on it but not in this client's report. If the client is not connected, an administrator connects it first. Mac and Linux rows may have no button; look in GravityZone."
           },
           {
             "type": "paragraph",
-            "text": "**No 8 West Bitdefender** means this client's Bitdefender does not list the computer. If the client is not connected, it means Milepost found no 8 West Bitdefender on the computer. On rows with **Install**, any other antivirus besides Microsoft Defender is named under the status. **Install** opens the live review on Windows. **Update Milepost agent** opens agent update when the agent is too old. When the client is not connected, **Set up client** shows under **All clients**; in one client's list, use **Open Client setup** above the tiles. If the client has no package, **Install** still shows and the review says so. An administrator fixes both. Mac and Linux rows have no button; Milepost installs on Windows only."
+            "text": "**No 8 West Bitdefender** means this client's Bitdefender does not list the computer. If the client is not connected, Milepost found no 8 West Bitdefender on the computer. On rows with **Install**, any other antivirus besides Microsoft Defender is named under the status. **Install** opens the live review on Windows. **Update Milepost agent** opens agent update when the agent is too old. For an unconnected client, **Set up client** shows under **All clients**; in one client's list, use **Open Client setup** above the tiles. If the client has no package, **Install** still shows and the review says so. An administrator fixes both. Mac and Linux rows have no button; Milepost installs on Windows only."
           },
           {
             "type": "paragraph",
@@ -2097,15 +2097,15 @@
           },
           {
             "type": "paragraph",
-            "text": "**No antivirus seen** means a Windows computer's recent software list shows no antivirus, and Microsoft Defender was not reported as scanning. These computers come first in the list."
+            "text": "**No antivirus seen** means a Windows computer's recent software list shows no antivirus, and Microsoft Defender was not reported as scanning. These come first."
           },
           {
             "type": "paragraph",
-            "text": "**Wrong policy** means Bitdefender runs its own \"Default policy\", not the client's policy. This amber tag is a warning, not an infection. Assign the client's policy in GravityZone, then press **Check now**. Seeing no tag does not prove the policy is right."
+            "text": "**Wrong policy** means Bitdefender runs its own \"Default policy\", not the client's. This amber tag is a warning, not an infection. Assign the client's policy in GravityZone, then press **Check now**. Seeing no tag does not prove the policy is right."
           },
           {
             "type": "paragraph",
-            "text": "**How old the results are and Check now.** Milepost checks every client in the background and shows saved results right away. The line above the tiles says when they were checked. After an hour the page says **This check is older than usual.** After a day the check is too old to show, and most of its computers become **Can't tell**. **Check now** checks one client; from **All clients**, it opens that client first. Long checks run in the background and finish in 5 to 10 minutes. If newer results arrive while you work, press **Show new results**."
+            "text": "**How old the results are and Check now.** Milepost checks every client in the background and shows saved results right away. The line above the tiles gives the check time. After an hour the page says **This check is older than usual.** After a day the check is too old to show, and most of its computers become **Can't tell**. **Check now** checks one client; from **All clients**, it opens that client first. Long checks finish in the background in 5 to 10 minutes. If newer results arrive while you work, press **Show new results**."
           },
           {
             "type": "paragraph",
@@ -2124,7 +2124,7 @@
             "items": [
               "Show which computers Bitdefender protects, for every client.",
               "Show the threats Bitdefender found and how they unfolded, for every client whose plan includes EDR.",
-              "Cut a computer off from the network and reconnect it, or exclude an alert that Milepost's own Agent set off. An admin does that. Either can be switched off.",
+              "Cut a computer off from the network and reconnect it, or ask Bitdefender's EDR to ignore an alert that Milepost's own Agent sets off. That doesn't cover alerts of its antivirus. An admin does that. Either can be off.",
               "Show Bitdefender's modules on a Windows computer, switch some when safe, collect its logs, or uninstall it. An admin does that. Each can be off.",
               "Connect a client to Bitdefender and create its installation package. An admin does that.",
               "Install Bitdefender on Windows computers, on up to 10 of one client at once. Admins and technicians can do that.",
@@ -2160,7 +2160,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Only item 4 of what Milepost can do, checked against the Milepost code of pull request 1203. The rest is as approved before."
+        "verdict": "Item 3 of what Milepost can do checked against the Milepost code. The shortened sentences say the same as before."
       }
     },
     {
@@ -2315,8 +2315,8 @@
       "order": 234,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-24",
-        "commit": "8ff498786a3ede868aaf9fffdb49ee32ce48a6c0"
+        "date": "2026-12-26",
+        "commit": "697420d3a5dff135671cc6bbba443bcc2f45182f"
       },
       "body": {
         "format": "blocks",
@@ -2327,11 +2327,11 @@
           },
           {
             "type": "paragraph",
-            "text": "**Is it bad.** Each threat has a score from 1 to 100 and a severity: **Low** (1 to 50), **Medium** (51 to 75), **High** (76 to 100), or **Not rated** when no score was sent. **Blocked** means Bitdefender stopped it. **Partly blocked** means it stopped some parts, not all. **Only reported** means Bitdefender did not block it (the threat's page also says **Bitdefender did not block it.**). **Not known** means it is unclear if it was blocked. Open threats with the highest scores come first. Look first at open **High** threats that were not blocked."
+            "text": "**Is it bad.** Each threat has a score from 1 to 100 and a severity: **Low** (1 to 50), **Medium** (51 to 75), **High** (76 to 100), or **Not rated** when no score was sent. **Blocked** means Bitdefender stopped it. **Partly blocked** means it stopped some parts, not all. **Only reported** means Bitdefender did not block it (the threat's page also says **Bitdefender did not block it.**). **Not known** means blocking is unclear. Open threats with the highest scores come first. Look first at open **High** threats that were not blocked."
           },
           {
             "type": "paragraph",
-            "text": "**How to read one threat.** Choose a threat's name to open its page. Saved facts appear right away while Milepost reads full details live from Bitdefender without saving them. Read **What happened** and **Why Bitdefender thinks so** (when shown) for the summary. Under **How it unfolded**, read top to bottom; each entry is indented under what led to it (unlinked ones appear under **Also part of this threat** or **What was involved**). **Raised the alarm** marks what triggered the incident. Action tags show what Bitdefender did: **File quarantined**, **Program stopped**, or **Program could not be stopped**. Commands appear with a **Copy** button. Never run, open, or visit anything shown here, because an attacker can control that text. Copy a command only to look it up safely."
+            "text": "**How to read one threat.** Choose a threat's name to open its page. Saved facts appear right away while Milepost reads full details live from Bitdefender without saving them. Read **What happened** and **Why Bitdefender thinks so** (when shown) for the summary. Under **How it unfolded**, read top to bottom; each entry is indented under what led to it (unlinked ones appear under **Also part of this threat** or **What was involved**). **Raised the alarm** marks what triggered the incident. Action tags show what Bitdefender did: **File quarantined**, **Program stopped**, or **Program could not be stopped**. Commands appear with a **Copy** button. Never run, open, or visit anything shown; an attacker can control that text. Copy a command only to look it up safely."
           },
           {
             "type": "paragraph",
@@ -2341,8 +2341,8 @@
             "type": "steps",
             "items": [
               "Ask the person at the computer (or their client contact) if they expected that program or activity.",
-              "Note the incident number at the top of the page, plus the client and computer name.",
-              "Under **Westy's diagnosis**, press **Ask Westy to investigate** to have Westy inspect an online Windows computer. An administrator can cut it off under **Stop it from spreading** (technicians can check) or exclude an Agent alert under **False alarm from Milepost?**. Use GravityZone to stop a program or close the incident.",
+              "Note the incident number at the top, plus the client and computer name.",
+              "Under **Westy's diagnosis**, press **Ask Westy to investigate** to have Westy inspect an online Windows computer. An administrator can cut it off under **Stop it from spreading** (technicians can check) or exclude an EDR alert that our Agent set off under **False alarm from Milepost?**. Use GravityZone to stop a program or close the incident.",
               "Wait a few minutes for the next check, or open the client on **Threats** and use **Check now**. Reopening the page also reads live status. Once a fresh, successful check sees it closed in GravityZone, it leaves **Open**, the computer's row updates, and any matching alert closes by itself."
             ]
           },
@@ -2352,11 +2352,11 @@
           },
           {
             "type": "paragraph",
-            "text": "**Unmatched computers and threats on several computers.** **No matching computer known in Milepost** means Bitdefender named a computer Milepost could not link (not in Milepost, unlinked, or waiting on a match answer). **Bitdefender does not name the computer** means no name was sent. Check unlinked records and match questions on **Computers**, and check the incident in GravityZone. When **Threats** shows only one computer, **Show all of this client** brings back all threats of that client. If Milepost does not know which Bitdefender record belongs to that computer, it says so and offers **Show all threats of this client**. Multi-computer threats show **Several computers** or a count, and a computer's threat can link to them under **Part of** as **A threat on several computers**. Open the incident in GravityZone to see every computer."
+            "text": "**Unmatched computers and threats on several computers.** **No matching computer known in Milepost** means Bitdefender named a computer Milepost could not link (not in Milepost, unlinked, or waiting on a match answer). **Bitdefender does not name the computer** means no name was sent. Check unlinked records and match questions on **Computers**, and check the incident in GravityZone. When **Threats** shows only one computer, **Show all of this client** brings back all threats of that client. If Milepost cannot match that computer to a Bitdefender record, it says so and offers **Show all threats of this client**. Multi-computer threats show **Several computers** or a count, and a computer's threat can link to them under **Part of** as **A threat on several computers**. Open the incident in GravityZone to see every computer."
           },
           {
             "type": "paragraph",
-            "text": "**Threat alerts.** Alerts for threats can be off; 8 West IT turns them on, and only threats created from then on make an alert. An open threat (**Open** or **In progress**) makes an alert only when it is linked to one active computer, is not **Low**, and the computer is not in maintenance or ignoring that alert. A **High** threat that Bitdefender did not fully block (**Partly blocked**, **Only reported** or **Not known**) makes an **Urgent** alert; **Medium**, **Not rated**, or a **High** threat that was **Blocked** makes a **Can wait** alert. An alert rises to **Urgent** when its threat becomes **High** and was not fully blocked. One threat makes at most one alert, so closing the alert in Milepost does not open another one. An alert closes by itself once a fresh, successful check sees it closed in GravityZone (**Closed**, **False alarm**, or **Closed by Bitdefender**) or gone from a full open list, unless the computer is in maintenance. No automatic fix follows a threat alert, and it cannot be added to a Westy queue. On **Needs attention**, lines with **Show threats** warn about open threats without an alert, alerts on the wrong computer (they do not move by themselves), or unchecked clients; press **Show threats** to review them."
+            "text": "**Threat alerts.** Threat alerts can be off; 8 West IT turns them on, and only new threats from then on make an alert. An open threat (**Open** or **In progress**) makes an alert only when it is linked to one active computer, is not **Low**, and the computer is not in maintenance or ignoring that alert. A **High** threat that Bitdefender did not fully block (**Partly blocked**, **Only reported** or **Not known**) makes an **Urgent** alert; **Medium**, **Not rated**, or a **High** threat that was **Blocked** makes a **Can wait** alert. An alert rises to **Urgent** when its threat becomes **High** and was not fully blocked. One threat makes at most one alert, so closing it in Milepost does not open another. An alert closes by itself once a fresh, successful check sees it closed in GravityZone (**Closed**, **False alarm**, or **Closed by Bitdefender**) or gone from a full open list, unless the computer is in maintenance. No automatic fix follows a threat alert, and it cannot be added to a Westy queue. On **Needs attention**, lines with **Show threats** warn about open threats without an alert, alerts on the wrong computer (they do not move by themselves), or unchecked clients; press **Show threats** to review them."
           },
           {
             "type": "paragraph",
@@ -2366,7 +2366,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "The new step and link to Westy's diagnosis checked against the Milepost code. The other steps say the same as before, in fewer words."
+        "verdict": "Step 3 checked against the Milepost code. The shortened sentences say the same as before."
       }
     },
     {
@@ -2629,7 +2629,9 @@
         "rule",
         "remove",
         "scripts",
-        "stop reporting"
+        "stop reporting",
+        "antivirus",
+        "HyperDetect"
       ],
       "ui_labels": [
         "Protection",
@@ -2648,6 +2650,7 @@
         "Other exclusions in GravityZone",
         "Clients",
         "Switched off",
+        "Has no effect",
         "Remove…",
         "Remove this exclusion",
         "Try again",
@@ -2664,19 +2667,23 @@
       "order": 236,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-24",
-        "commit": "6e8a6754cfb139e6a5bfdbf2c783ea3ed5614b2b"
+        "date": "2026-12-26",
+        "commit": "697420d3a5dff135671cc6bbba443bcc2f45182f"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**Which alerts you can exclude, and who can do it.** Milepost makes only one kind of rule: one exact alert name, only when Milepost's own Windows Agent started the program that set it off, for the clients you choose. That covers scripts, tasks, and commands you run through Milepost. Milepost cannot exclude alerts started by any other program, or an alert whose name Bitdefender cut short or sent with characters a rule cannot have; use GravityZone for those. Only an administrator can add or remove an exclusion, and only administrators see the **False alarm from Milepost?** card on a threat's page. A technician never sees that card, even when the feature is on; technicians find **Excluded alerts** on **Threats** to look at the list. This feature can be switched off. If you don't see **Excluded alerts** on **Threats** (or, as an administrator, **False alarm from Milepost?** on a threat's page), ask 8 West IT to turn it on."
+            "text": "**Which alerts you can exclude, and who can do it.** An exclusion covers only alerts of Bitdefender's EDR, not alarms of its antivirus. Milepost makes one kind of rule: for chosen clients, it asks Bitdefender to make no new threat from one exact EDR alert when Milepost's own Windows Agent started the program. That covers scripts, tasks, and commands run through Milepost. Use GravityZone if our Agent did not start the program, or if Bitdefender cut the alert name short or sent characters a rule cannot have. Only administrators can add or remove exclusions and see **False alarm from Milepost?** on a threat's page. Technicians never see that card, even when the feature is on; they view **Excluded alerts** on **Threats**. This feature can be off; if you don't see **Excluded alerts** on **Threats** (or **False alarm from Milepost?** as an administrator), ask 8 West IT to turn it on."
           },
           {
             "type": "paragraph",
-            "text": "**How to be sure it is a false alarm.** Open the threat's page, wait for live details, and check **Raised the alarm**, **Started by**, the command, path, and time. Milepost knows its Agent by file name, since Bitdefender often gives only that; **Started by** may show `eightwestagent.exe` with no folder. If the threat's page or **Exclude an alert** warns of a missing folder, another program may use that name: check in GravityZone that it ran from `C:\\Program Files\\8 West IT\\Agent`. If it warns `EightWestAgent.exe` ran from another folder, treat it as a real threat. Match it to work your team ran (recent commands, scripts, tasks, or Audit trail). Never run, open, or visit anything shown; if unsure, treat it as a real threat."
+            "text": "**How to be sure it is a false alarm.** Open the threat, wait for live details, and check **Raised the alarm**, **Started by**, command, path, and time. Milepost knows its Agent by file name, since Bitdefender often gives only that; **Started by** may show `eightwestagent.exe` with no folder. If the page or **Exclude an alert** warns of a missing folder, another program may use that name; check in GravityZone that it ran from `C:\\Program Files\\8 West IT\\Agent`. If it warns `EightWestAgent.exe` ran from another folder, treat it as a real threat. Match it to team work (recent commands, scripts, tasks, or Audit trail). Never run, open, or visit anything shown; if unsure, treat it as a real threat."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If Bitdefender's antivirus raised the alarm.** The **False alarm from Milepost?** card says so and offers no exclusion. If the card warns that Bitdefender doesn't give the folder, treat the threat as a real one unless you can rule out another program with that name. If it was your own script or task, set the threat to False positive in GravityZone. If the alarm comes back every time that script or task runs, switch it off."
           },
           {
             "type": "paragraph",
@@ -2685,22 +2692,22 @@
           {
             "type": "steps",
             "items": [
-              "Sign in as an administrator. Open **Protection**, choose **Threats**, and open the threat's page. Wait until its full details finish loading from Bitdefender.",
-              "Confirm that the alert was a false alarm from your own script, task, or command.",
-              "Find the **False alarm from Milepost?** card. Choose **Exclude this alert…** (or **Exclude an alert…** if Milepost's Agent set off more than one alert here).",
-              "On **Exclude an alert**, check the alert name. If more than one alert appears under **Which alert?**, pick the one you checked.",
-              "Under **For which clients?**, the threat's client is already selected. Keep it selected, or select up to 100 connected clients that should share the rule. You must pick at least one client.",
-              "Read **What changes**, then choose **Exclude this alert** (or choose **Cancel** to go back without changing anything).",
-              "Milepost sends the rule to Bitdefender and opens **Excluded alerts** with a status notice. Go to GravityZone to close or mark as a false alarm the threat you came from, because excluding the alert does not close that threat."
+              "Sign in as an administrator, open **Protection**, choose **Threats**, and open the threat. Wait until full details load from Bitdefender.",
+              "Confirm the alert was a false alarm from your own script, task, or command.",
+              "On **False alarm from Milepost?**, choose **Exclude this alert…** (or **Exclude an alert…** if our Agent set off more than one).",
+              "On **Exclude an alert**, check the name. If **Which alert?** lists more than one, pick the one you checked.",
+              "Under **For which clients?**, the threat's client is already selected. Keep it, or pick up to 100 connected clients (at least one).",
+              "Read **What changes** (an exclusion covers only EDR alerts), then choose **Exclude this alert** (or **Cancel**).",
+              "Milepost sends the rule to Bitdefender and opens **Excluded alerts** with a status notice. Close or mark that threat as a false alarm in GravityZone; excluding the alert does not close it."
             ]
           },
           {
             "type": "paragraph",
-            "text": "**What is still reported.** For the chosen clients, Bitdefender stops new threats from that exact alert only when Milepost's own Agent started the program. It still reports that alert from any other program, and every other alert even from our Agent. Existing threats stay open until you close them in GravityZone."
+            "text": "**What is still reported.** For chosen clients, Milepost asks Bitdefender to make no new threat from that exact EDR alert when Milepost's own Agent started the program. An alarm of Bitdefender's antivirus still makes a threat. Bitdefender still reports that alert from any other program, and every other alert even from our Agent. Existing threats stay open until closed in GravityZone."
           },
           {
             "type": "paragraph",
-            "text": "**The risk.** If someone misuses Milepost to run something harmful, this alert will not warn you for any client covered by the exclusion. Exclude an alert only after confirming it came from expected work, include only the clients that need it, and remove the rule when you no longer need it. Milepost records every added or removed exclusion in the Audit trail and emails your team's alert email list (unless the request was refused or the alert was already covered and nothing changed)."
+            "text": "**The risk.** If someone misuses Milepost to run something harmful, this alert will not warn you for covered clients. Exclude only after confirming expected work, pick only clients that need it, and remove the rule when no longer needed. Milepost logs every added or removed exclusion in the Audit trail and emails your alert email list (unless refused or already covered with no change)."
           },
           {
             "type": "paragraph",
@@ -2709,22 +2716,22 @@
           {
             "type": "steps",
             "items": [
-              "Open **Protection**, choose **Threats**, and select **Excluded alerts**. Administrators can also open it from **False alarm from Milepost?** on a threat's page. If threats are off, open it from **What Milepost can and can't do with Bitdefender**. Both technicians and administrators can read this list.",
-              "Wait while Milepost reads the live list from Bitdefender. **Alerts from Milepost's own Agent** shows rules in Milepost's shape, including any added in GravityZone. **Other exclusions in GravityZone** shows other rules added in GravityZone; Milepost only shows them, so change or remove those in GravityZone.",
-              "Check the **Clients** listed on a rule. A rule marked **Switched off** is turned off in GravityZone.",
-              "To take back a rule under **Alerts from Milepost's own Agent**, an administrator opens **Remove…** on that rule. Read what Milepost says will change: normally it names the clients for whom Bitdefender can report the alert again. If the rule is **Switched off**, removing it changes nothing Bitdefender reports. If another active rule in the list covers the same alert for some of those clients, Milepost warns you that those clients stay excluded until you remove the other rule too.",
-              "Choose **Remove this exclusion**. If a rule also covers a client that is not in Milepost, Milepost cannot remove it; remove it in GravityZone instead."
+              "Open **Protection**, choose **Threats**, and open **Excluded alerts** (administrators can also open it from **False alarm from Milepost?**; if threats are off, use **What Milepost can and can't do with Bitdefender**). Technicians and administrators can read the list.",
+              "Wait for the live list from Bitdefender. **Alerts from Milepost's own Agent** shows rules in Milepost's shape, including any added in GravityZone. **Other exclusions in GravityZone** only lists other GravityZone rules; change or remove them there.",
+              "Check **Clients** on a rule. **Switched off** means it is off in GravityZone. **Has no effect** means Bitdefender's antivirus (HyperDetect) raises that alert; exclusions cover only EDR alerts, so Bitdefender still makes threats from it.",
+              "To remove a rule under **Alerts from Milepost's own Agent** (including one marked **Has no effect**), an administrator opens **Remove…** and reads what will change. Normally it names clients for whom Bitdefender can report the alert again. If it is **Switched off** or **Has no effect**, Bitdefender reports the same as before when you remove it. If another active rule covers the same alert for some clients, Milepost warns they stay excluded until you remove that rule too.",
+              "Choose **Remove this exclusion**. If a rule also covers a client not in Milepost, Milepost cannot remove it; remove it in GravityZone."
             ]
           },
           {
             "type": "paragraph",
-            "text": "**If it didn't work, or couldn't be confirmed.** If Milepost can't confirm an exclusion change right away, it shows it at the top of **Excluded alerts**, keeps checking Bitdefender for up to 15 minutes without sending it again, and emails your team if still unconfirmed. Check **Excluded alerts** again in a few minutes or look in GravityZone. If Bitdefender refuses a new exclusion, it may already be there; check the list again in a few minutes. If Milepost cannot read the list from Bitdefender, choose **Try again**; a read error does not mean there are no exclusions. If **False alarm from Milepost?** says Milepost can't tell whether our Agent started the program because Bitdefender's answer doesn't say everything, look in GravityZone. If Bitdefender refuses because of permissions or the client's plan, ask 8 West IT."
+            "text": "**If it didn't work, or couldn't be confirmed.** If Milepost can't confirm a change right away, it shows it at the top of **Excluded alerts**, checks for up to 15 minutes without resending, and emails your team if still unconfirmed. Recheck **Excluded alerts** in a few minutes or look in GravityZone. If Bitdefender refuses a new exclusion, it may already exist; recheck the list in a few minutes. If Milepost cannot read the list, choose **Try again**; an error does not mean there are no exclusions. If **False alarm from Milepost?** says Milepost can't tell whether our Agent started the program because Bitdefender's answer doesn't say everything, look in GravityZone. If Bitdefender refuses because of permissions or the client's plan, ask 8 West IT."
           }
         ]
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "New title only, body unchanged. Every step, label, role and warning was checked against the Milepost code at 6e8a6754. Tried in Milepost's help search with a technician's and an admin's questions."
+        "verdict": "What an exclusion covers, the antivirus case, Has no effect and every shortened sentence checked against the Milepost code; the antivirus case also tried on our own test computer."
       }
     },
     {

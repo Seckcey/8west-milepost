@@ -84,7 +84,7 @@ function mp_remote_page_render_attended_handoff(array $user, array $agent, array
     <p class="page-sub rc-who"><?= e(mp_remote_page_who($agent)) ?></p>
     <p class="page-sub">No password is used. The person signed in at the Mac must click <b>Accept</b> in the RustDesk window that appears.</p>
 
-    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c13">
+    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c14">
     <section class="card remote-card rc-connect">
       <p class="rc-open"><a class="btn-primary btn-lg" href="<?= e($launchUri) ?>">Open RustDesk</a></p>
       <div class="creds">
@@ -213,7 +213,7 @@ function mp_remote_page_render_handoff(
       <p class="page-sub">This credential is shown only after this computer passed verification as it is set up now.</p>
     <?php endif; ?>
 
-    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c13">
+    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c14">
     <section class="card remote-card rc-connect">
       <p class="rc-open"><a class="btn-primary btn-lg" href="<?= e($launchUri) ?>">Open RustDesk</a></p>
       <div class="creds">
@@ -540,7 +540,7 @@ if ($remotePlatform === 'windows') {
     if (empty($decision['launch_allowed']) || empty($decision['credential_allowed'])) {
         layout_header('Remote access not ready', $user);
         ?>
-        <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c13">
+        <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c14">
         <div class="page-head">
           <h2>Remote access is not ready</h2>
           <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; <?= e(mp_remote_page_name($agent)) ?></a>
