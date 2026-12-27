@@ -36,9 +36,9 @@ function mp_bd_threat_actions_render(array $m): void
     <?php if (($warning = mp_bd_exclusion_warning($m['details'])) !== ''): ?><p class="bd-notice"><?= e($warning) ?></p><?php endif; ?>
     <p><a class="btn-ghost" href="<?= e(mp_bd_exclude_url($m['clientId'], $m['ref'])) ?>"><?= count($alerts) === 1 ? 'Exclude this alert…' : 'Exclude an alert…' ?></a></p>
     <?php else: ?>
-    <p><?= e(mp_bd_exclusion_none($m['details'])) ?></p>
+    <?php mp_bd_exclusion_none_render($m['details']); ?>
     <?php endif; ?>
-    <p><a href="bitdefender_exclusions.php">Excluded alerts</a></p>
+    <p><a href="bitdefender_exclusions.php"><?= $alerts !== [] ? 'Excluded alerts' : 'See the alerts that are excluded now' ?></a></p>
   </section>
 <?php
 }

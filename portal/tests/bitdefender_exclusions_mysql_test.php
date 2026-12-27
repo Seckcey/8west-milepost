@@ -111,7 +111,7 @@ $same(['One', 'Two'], $alerts([['One', $path, 'Anomaly Detection'], ['Two', $pat
 $same(true, str_starts_with(mp_bd_exclusion_none($threat([['One', BD_TEST_AGENT, 'AntiMalware'], ['Two', 'C:\Temp\EightWestAgent.exe']])), MP_BD_EXCLUSION_ELSEWHERE), 'a program of that name in another folder is still said first');
 
 $unsure = mp_bd_exclusion_none($threat([['One', BD_TEST_AGENT, 'Hyper Detect Report']]));
-$same([true, true, false], [str_contains($unsure, 'may have started'), str_contains($unsure, 'One may be another program with that name. If so, treat this threat as a real one.'), str_contains(mp_bd_exclusion_none($threat([['One', $path, 'Hyper Detect Report']])), 'another program')],
+$same([true, true, false], [str_contains($unsure, 'may have started'), str_contains($unsure, "One may be another program with that name. If you can't rule that out, treat this threat as a real one."), str_contains(mp_bd_exclusion_none($threat([['One', $path, 'Hyper Detect Report']])), 'another program')],
     'a name without a folder is no proof there either, and that is said before what to do');
 
 /* ── The shape Bitdefender really answers with ── */
@@ -228,6 +228,7 @@ $nothing([], 'and Bitdefender was not asked');
 $same([200, true, ['GET incident 1']], [$status, str_starts_with($headers['cache-control'] ?? '', 'no-store'), $state()['asked']], 'the page reads the threat');
 $has($html, ['<strong>Sample.Script</strong>', 'name="clients[]" value="1" checked>', 'name="clients[]" value="3">', 'name="clients[]" value="6">', 'Birch &lt;img src=x&gt;', 'action="' . e($url) . '"'],
     ['<img src=x', 'Zeta', 'Cedar', 'Elm'], 'the alert, this client ticked, the others not');
+$has($html, ['This covers only alerts of Bitdefender&#039;s EDR. If its antivirus raises the alarm too, a threat still comes.'], [], 'and what an exclusion does not do');
 $has($html, ['the folder of every program named EightWestAgent.exe here.', 'for every client you choose'], [], 'our Agent is not listed: said before anything is excluded');
 $set($with_nodes($threat([['Sample.Script', BD_TEST_AGENT]]), $agent()));
 $has($send(1, $url)[1], ['<strong>Sample.Script</strong>'], ['the folder of every program', 'from another folder'], 'it is listed: nothing to add');
@@ -250,7 +251,7 @@ $has($send(1, $url)[1], ["Bitdefender&#039;s antivirus raised this alarm"], ['<f
 $has($send(1, $url, $post)[1], ['Choose one of the alerts.'], [], 'also when the form was open before');
 $same([], $state()['sent'], 'nothing sent for it');
 $set($threat([['Sample.Script', BD_TEST_AGENT, 'AntiMalware']]));
-$has($send(1, $url)[1], ['may have started', 'One may be another program with that name.'], ['<form method="post" action="bitdefender_exclude'], 'and that it may be another program');
+$has($send(1, $url)[1], ['may have started', '<p class="bd-notice">Bitdefender doesn&#039;t give the folder', 'One may be another program with that name.', '<p>If it was your own script'], ['<form method="post" action="bitdefender_exclude'], 'and that it may be another program');
 
 $set();
 $same(403, $send(1, $url, ['csrf' => str_repeat('0', 64)] + $post)[0], 'a wrong token');
@@ -338,9 +339,10 @@ $has($part, ['Bitdefender can report this alert again for Acme'], ['Has no effec
 $set(['rules' => $dead]);
 [$ours, $others] = explode('Other exclusions in GravityZone (1)', $send(1, "$list?fragment=1")[1]) + [1 => ''];
 [, $on, $off] = explode('Illusion.Sample.0', $ours) + ['', '', ''];
-$has($on, ['Has no effect', "Bitdefender still makes threats from it", 'It has no effect, so Bitdefender reports the same as before when you remove it.', 'Remove this exclusion'], ['can report this alert again', 'Switched off'], 'one for an alert of the antivirus has no effect');
+$has($on, ['Has no effect', 'Bitdefender still makes threats from this one. You can remove it.', 'This exclusion has no effect. Bitdefender reports the same as before when you remove it.', 'Remove this exclusion'], ['can report this alert again', 'Switched off'], 'one for an alert of the antivirus has no effect');
 $has($off, ['Switched off', 'It is switched off, so'], ['Has no effect', 'can report this alert again'], 'one that is switched off says only that');
-$has($others, ['Illusion.Sample.03@0C0C0C0C.16.1', 'Has no effect'], ['Remove this exclusion'], 'the same for one that someone made in GravityZone');
+$has($others, ['Illusion.Sample.03@0C0C0C0C.16.1', 'Has no effect'], ['Remove this exclusion', 'You can remove it.'], 'the same for one that someone made in GravityZone');
+$has($send(3, "$list?fragment=1")[1], ['Has no effect'], ['You can remove it.'], 'a technician is not told to remove it');
 $set(['rules' => $rules]);
 $has($send(1, "$list?live=1")[1], ['Sample.Script', '</html>'], ['data-bd-action-src'], 'the whole page without a script');
 $has($send(3, "$list?fragment=1")[1], ['Sample.Script', 'Theirs.Alert'], ['<form', 'rule_ref', 'Remove…'], 'a technician only reads');

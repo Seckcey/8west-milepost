@@ -191,7 +191,7 @@ function mp_bd_incident_action(string $action): string
 }
 
 /** The parts of Bitdefender that are its antivirus, by the names it gives them in a threat, and what we call them. */
-const MP_BD_ANTIVIRUS = ['Hyper Detect Report' => 'antivirus (HyperDetect)', 'AntiMalware' => 'antivirus', 'Antimalware Scan Interface' => 'antivirus (script check)'];
+const MP_BD_ANTIVIRUS = ['Hyper Detect Report' => 'Antivirus (HyperDetect)', 'AntiMalware' => 'Antivirus', 'Antimalware Scan Interface' => 'Antivirus (script check)'];
 
 /** What it was. Bitdefender's own text: escape it, and never put it into a page title, an address, a log or a message. */
 function mp_bd_incident_title(array $incident): string
