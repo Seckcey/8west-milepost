@@ -138,5 +138,26 @@ $badPolicy = $automation;
 $badPolicy['v2_policy']['match_instance'] = null;
 sht('malformed v2 policy cannot mint an approval fingerprint', automation_approval_automation_fingerprint($badPolicy, $scriptFp) === '');
 
+// A fix that cannot run says what a person can really do about it.
+$imported = static function (string $key) use ($script): array {
+    $e = array_column(mp_builtin_script_catalog(), null, 'key')[$key];
+    return array_merge($script, ['name' => $e['name'], 'description' => $e['description'], 'language' => $e['language'], 'platform' => $e['language'],
+        'body' => $e['body'], 'risk_level' => $e['risk_level'], 'catalog_key' => $key, 'catalog_revision' => mp_catalog_revision($e)]);
+};
+foreach (['fix_ensure_bits_running', 'fix_ensure_wuauserv_running', 'fix_restart_overdue'] as $key) {
+    sht("$key never runs by itself any more, so its fix says to delete it",
+        automation_broken_builtin_words($imported($key)) === ['Milepost no longer runs this built-in fix by itself.', 'You can delete it.']);
+}
+$again = ['Its script is not the current built-in version.',
+    'To let it run again: open the Fix library tab, choose “Import built-in scripts”, tick this script, then choose “Import selected scripts”.'];
+sht('a fix with an older or edited copy of its script says to import the script again',
+    automation_broken_builtin_words($driftedScript) === $again
+    && automation_broken_builtin_words(array_merge($script, ['description' => 'Older words', 'catalog_revision' => str_repeat('0', 64)])) === $again);
+$choose = ['It no longer matches the built-in fix it was made from.', 'Edit it, choose the script and the alert again, then save.'];
+sht('a fix with the current script but other settings, or with a script that was never a built-in, says to choose again',
+    automation_broken_builtin_words($script) === $choose
+    && automation_broken_builtin_words(array_diff_key($script, ['catalog_key' => true, 'catalog_revision' => true, 'catalog_imported_at' => true])) === $choose
+    && automation_broken_builtin_words([]) === $choose);
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

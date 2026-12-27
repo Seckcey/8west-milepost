@@ -49,6 +49,7 @@ PHP);
 file_put_contents($root . '/lib/automation.php', <<<'PHP'
 <?php
 function automations_list(): array { return array_map(static fn (int $id): array => ['id' => $id], array_keys($GLOBALS['fx']['automation'])); }
+function automation_broken_builtin_words(array $script): array { return ['Synthetic reason for script ' . ($script['id'] ?? 'none') . '.', 'Synthetic way out.']; }
 PHP);
 file_put_contents($root . '/lib/automation_approval.php', <<<'PHP'
 <?php
@@ -233,6 +234,21 @@ foreach ($f as $form) {
     $byItem[$form['type'] . '-' . $form['id']][$form['action']] = $form['token'];
 }
 inbox_check(array_keys($byItem) === ['script-1', 'script-2', 'schedule-1', 'automation-1'], 'The forms name exactly the four waiting items, by subject_type and subject_id');
+
+/* A fix that no longer fits its built-in cannot be approved, so its card says the way out and offers no decision. */
+$noFit = $fx;
+$noFit['automation'][1] = ['state' => 'malformed', 'fp' => '', 'v2_policy' => ['match_rule_key' => 'disk_pct:C:'], 'v2_valid' => 0] + $noFit['automation'][1];
+$noFit['script'][1]['state'] = 'unreviewed';
+$noFit['script'][2] = ['state' => 'malformed', 'fp' => ''] + $noFit['script'][2];
+$noFitPage = $run([], $noFit)['html'];
+$card = $item($noFitPage, 'automation-1');
+inbox_check(str_contains($card, '<span class="tag tag-st-open">Cannot run</span>') && str_contains($card, '<p class="ap-warn">Synthetic reason for script 1. Synthetic way out.</p>')
+    && str_contains($card, '<a href="automation.php#automation-1">Open it on Scripts and fixes</a>'), 'A fix that no longer fits its built-in says why, what to do and where');
+inbox_check(!preg_match('/save it again|Correct it|After you approve|until this version is approved|before you approve it|Decide the script first|Open its script/', $card) && !in_array('automation', array_column($forms($noFitPage), 'type'), true),
+    'and never says to save it again, to correct it, or to approve it or its script');
+inbox_check(str_contains($card, 'It is switched on.') && str_contains($card, '<summary>View history</summary>'), 'and keeps its facts and its history');
+inbox_check(str_contains($item($noFitPage, 'script-2'), 'Open it on Scripts and fixes, save it again, then reload this page.') && str_contains($item($noFitPage, 'script-2'), 'This item cannot be decided right now'),
+    'A script whose saved settings are unreadable still says to save it again');
 foreach ($byItem as $a => $pair) inbox_check(count($pair) === 2 && $pair['approve'] === $pair['reject'], "$a: its Approve and its Reject use the card's one token");
 inbox_check(count(array_unique(array_column($f, 'token'))) === 4 && count($r['tokens']) === 4, 'One token per card: 4 minted, 4 stored (the store keeps 200)');
 foreach ($r['tokens'] as $tok => $meta) {

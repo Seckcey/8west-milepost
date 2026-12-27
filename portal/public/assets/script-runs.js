@@ -51,7 +51,8 @@
       event.preventDefault();
       const button = one('button', create); button.disabled = true; status.textContent = 'Saving this run…';
       try {
-        const response = await fetch(create.action, { method: 'POST', body: new FormData(create), credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20000) });
+        // Not create.action: this form's field named "action" hides it.
+        const response = await fetch(create.getAttribute('action'), { method: 'POST', body: new FormData(create), credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20000) });
         const data = await response.json().catch(() => ({ error: response.status === 403
           ? 'Your sign-in or form expired. Reload the review.' : 'Could not confirm this request.' }));
         if (!response.ok || !data.ok) throw new Error(data.error || 'Could not confirm this request.');

@@ -33,6 +33,19 @@ test('refresh preserves prior rows on failure and all untrusted display text is 
   assert.match(read('portal/lib/script_run_web.php'),/e\(\$s\['script_body'\]\)/);
 });
 
+// A form field named "action" hides form.action, so a script gets the field instead of the address and
+// posts to "[object HTMLInputElement]". Almost every form here has such a field.
+test('a page script reads the address of a form with getAttribute', () => {
+  const files=(dir)=>fs.readdirSync(path.join(REPO_ROOT,dir),{withFileTypes:true}).flatMap(entry=>{
+    const file=`${dir}/${entry.name}`;
+    if (entry.isDirectory()) return entry.name==='vendor' ? [] : files(file);
+    return /\.(?:js|mjs|php)$/.test(entry.name) ? [file] : [];
+  });
+  const sources=['portal/public','portal/lib','portal/resources'].flatMap(files);
+  assert.ok(sources.includes('portal/public/assets/script-runs.js'));
+  assert.deepEqual(sources.filter(file=>/\bfetch\(\s*[\w$.]+\.action\b/.test(read(file))),[]);
+});
+
 test('script-run pages allow their API through the sensitive shell and browser checks obey that policy', () => {
   const web=read('portal/lib/script_run_web.php');
   assert.match(web,/layout_header\(\$title, \$user, false, true, '', 'api\/script_runs\.php'\);/);

@@ -88,6 +88,11 @@ export async function scriptRunBrowserContracts(page, { screen, state, role, sta
     assert.equal(first.data.ok,true,'browser create succeeds under the real page policy');
     assert.deepEqual(first.data,repeat.data,'double submit opens the same run');
   }
+  if (screen === 'script_run_new.php' && state === 'started') {
+    const opened = new URL(page.url());
+    assert.match(opened.pathname + opened.search, /^\/script_run\.php\?id=\d+$/, 'the run button starts the run and opens it');
+    assert.equal(await page.locator('[data-sr-result]').count(),1,'the new run holds the chosen computer');
+  }
   if (screen === 'script_run.php' && state === 'latest-review') {
     assert.equal(await page.locator('.sr-compare .sr-details').count(),2,'latest review shows both frozen versions');
     assert.equal(await page.locator('[data-sr-create]').count(),1,'latest review requires an explicit new instruction');
