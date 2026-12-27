@@ -40,7 +40,12 @@ internal static class PlainShellTests
                     }
                 }
                 if (header != null) pipe.Dispose();
-                if (output == "stdin-ok") child.StandardInput.WriteLine(output);
+                if (output == "stdin-ok")
+                {
+                    // A UTF-8 console can put a BOM on the first line.
+                    child.StandardInput.WriteLine();
+                    child.StandardInput.WriteLine(output);
+                }
                 if (!child.WaitForExit(15000)) { child.Kill(); throw new Exception("Starter waited for EOF"); }
                 var error = (await stderr).Trim();
                 if (child.ExitCode != expected || (output != null && (await stdout).Trim() != output)
@@ -63,7 +68,7 @@ internal static class PlainShellTests
         await Verify("Get-Variable privateMissingVariable -ErrorAction SilentlyContinue", 0);
         await Verify("Write-Error 'test' -ErrorAction Continue", 0);
         await Verify("Get-Variable privateMissingVariable", 1);
-        if (!companion) await Verify("[Console]::ReadLine()", 0, output: "stdin-ok");
+        if (!companion) await Verify("[void][Console]::ReadLine(); [Console]::ReadLine()", 0, output: "stdin-ok");
         await Verify("throw 'test'", 1);
         await Verify("if (", 1);
         await Verify("'private-marker'; exit 9", 125, "100");

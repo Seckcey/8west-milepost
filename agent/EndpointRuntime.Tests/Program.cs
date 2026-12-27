@@ -822,14 +822,14 @@ internal static class Program
 
     private static async Task Run(string[] args)
     {
-        if (args.Length == 1 && args[0] == "--plain-shell" || args.Length > 0 && File.Exists(args[0]))
+        if (args.Length == 1 && args[0] == "--plain-shell")
         {
             await PlainShellTests.Run(name => {
                 var argv = TerminalExecution.Arguments(powershell, name);
                 Check(argv.Length == 6 && argv[0] == powershell, "terminal argument count and executable");
                 return string.Join(" ", argv.Skip(1).Take(4)) + " \"" + argv[5] + "\"";
             }, TerminalExecution.WriteScript, false);
-            if (args[0] == "--plain-shell") return;
+            return;
         }
         if (args.Length == 2 && args[0] == "--reject-older-module")
         {
