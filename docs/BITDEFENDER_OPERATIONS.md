@@ -1585,6 +1585,16 @@ migration and keeps matching older Agents by encoded text, an older realtime ser
 `launch` until updated while polling results already carry it, and an older portal ignores
 `launch`. Rolling the portal back leaves `jobs.launch` in place, which does no harm.
 
+Agent 1.42.0 and Westy 0.1.47 and later start a check of Westy, the terminal's commands and the
+Westy Companion's commands with a readable
+`powershell.exe -NoLogo -NoProfile -NonInteractive -Command "..."` instead of `-EncodedCommand`.
+Older versions keep using `-EncodedCommand`. The command only holds a short starter. The script
+itself goes through a private pipe (`8West-Westy-Terminal-<32 hex>` or
+`8West-Westy-Shell-<32 hex>`), so it is not in the command and not on the disk. If it does not
+arrive in full, nothing runs and the exit code is 125. Westy recognises the Terminal pipe name in
+both forms (`-Command` and `-EncodedCommand`). Anyone can use such a name, so it proves nothing.
+The aim is openness; this does not promise that Bitdefender stops flagging it.
+
 ## Switching detections and the one-minute job on and off
 
 Prerequisites: `security_gateway.enabled` is on, `security_gateway.customer_companies_enabled` is
