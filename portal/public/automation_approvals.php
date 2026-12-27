@@ -517,7 +517,7 @@ if ($mpGuide): ?>
   if ($isCard($it) && !$card) continue;   // more waiting than one page can carry tokens for; said below the list
 
   /* ── The item's own facts: what it is, what it would do and where. ── */
-  $name = ''; $facts = []; $warn = []; $after = ''; $body = null; $tech = []; $missing = false;
+  $name = ''; $facts = []; $warn = []; $after = ''; $body = null; $tech = []; $missing = false; $broken = false;
   if ($kind === 'assistant') {
       $aMat = is_array($ctx['subject'] ?? null) ? $ctx['subject'] : [];
       $aCat = ai_provider_catalog();
@@ -592,6 +592,7 @@ if ($mpGuide): ?>
               $v2Policy = is_array($sub['v2_policy'] ?? null) ? $sub['v2_policy'] : null;
               $validV2  = $v2Policy !== null && $scr !== null
                   && automation_approval_v2_contract_valid('automation', $sub, $scr);
+              $broken   = $v2Policy !== null && !$validV2;   // no approval can make it run
               $trig = $v2Policy !== null
                   ? 'the alert “' . (string)$v2Policy['match_rule_key'] . '” opens'
                   : (((string)($sub['match_rule'] ?? '')) !== '' ? 'an alert whose name contains “' . (string)$sub['match_rule'] . '” opens' : 'any alert opens');
@@ -604,8 +605,8 @@ if ($mpGuide): ?>
                            . '. It stops itself after ' . $plural((int)$v2Policy['circuit_failure_limit'], 'failure', 'failures') . ' in ' . $plural((int)$v2Policy['circuit_window_min'], 'minute', 'minutes')
                            . ', runs at most ' . $plural((int)$v2Policy['tenant_hourly_cap'], 'time', 'times') . ' an hour across your whole workspace, and only on a computer seen in the last '
                            . $plural((int)$v2Policy['eligible_seen_within_min'], 'minute', 'minutes') . '.';
-              } elseif ($v2Policy !== null) {
-                  $warn[] = 'It cannot run: its script, trigger or safety settings no longer match the built-in fix it was made from.';
+              } elseif ($broken) {
+                  $warn[] = 'It cannot run. ' . automation_broken_builtin_words($scr ?? []) . ' Do that on Scripts and fixes.';
               } else {
                   $facts[] = 'It does not check afterwards whether the alert cleared.';
               }
@@ -618,10 +619,10 @@ if ($mpGuide): ?>
           } else {
               $warn[] = 'Its script is not approved yet (' . strtolower($slbl) . '). Decide the script first.';
           }
-          if ($isOn && $eff !== MP_APPROVAL_APPROVED) {
+          if ($isOn && !$broken && $eff !== MP_APPROVAL_APPROVED) {
               $warn[] = $ctx['policy_note'] ?? ('It is switched on, but it will not run until ' . ($own !== MP_APPROVAL_APPROVED ? 'this version is approved' : 'its script is approved') . '.');
           }
-          if ($isOn && !isset($ctx['policy_note']) && ($own !== MP_APPROVAL_APPROVED || $itemSource === 'standing')) $warn[] = 'Turn it off on Scripts and fixes before you approve it: an approval is refused while it is switched on.';
+          if ($isOn && !$broken && !isset($ctx['policy_note']) && ($own !== MP_APPROVAL_APPROVED || $itemSource === 'standing')) $warn[] = 'Turn it off on Scripts and fixes before you approve it: an approval is refused while it is switched on.';
           $after = 'You can then turn it on from Scripts and fixes.';
       }
   }
@@ -639,7 +640,9 @@ if ($mpGuide): ?>
     <?php if (($kind === 'schedule' || $kind === 'automation') && $scr !== null && (string)$ctx['script_state'] !== MP_APPROVAL_APPROVED): ?>
     <p class="ap-fact"><a href="?focus=script-<?= (int)($sub['script_id'] ?? 0) ?>#script-<?= (int)($sub['script_id'] ?? 0) ?>">Open its script</a></p>
     <?php endif; ?>
+    <?php if (!$broken): ?>
     <p class="ap-fact ap-changed"><?= e($ctx['rejection_note'] ?? $whatChanged($own, $ctx['history'] ?? null, $thing, $itemSource)) ?></p>
+    <?php endif; ?>
     <?php foreach ($warn as $w): ?><p class="ap-warn"><?= e($w) ?></p><?php endforeach; ?>
     <?php if ($body !== null):
       $lines = preg_split('/\r\n|\n|\r/', rtrim($body, "\r\n"));
@@ -656,10 +659,10 @@ if ($mpGuide): ?>
     <?php endif; ?>
     <?php if ($own === MP_APPROVAL_APPROVED): ?>
     <p class="ap-after">To withdraw this approval, reject this version below.<?= $itemSource === 'standing' ? '' : ' Approving it again changes nothing.' ?></p>
-    <?php else: ?>
+    <?php elseif (!$broken): ?>
     <p class="ap-after"><b>After you approve:</b> nothing turns on. <?= e($after) ?></p>
     <?php endif; ?>
-    <?= $decisionUi($ctx, $token, $focus === $anchor) ?>
+    <?= $broken ? $historyUi($ctx) : $decisionUi($ctx, $token, $focus === $anchor) ?>
   </article>
   <?php else: ?>
   <div class="ap-row" id="<?= e($anchor) ?>">

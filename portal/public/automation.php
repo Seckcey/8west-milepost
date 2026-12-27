@@ -416,7 +416,7 @@ foreach ($automations as $au0) {
     $hard = '';
     if (!empty($au0['v2_storage_unavailable'])) $hard = 'Its safety record could not be read.';
     elseif ($v2Policy0 !== null && !(!empty($contract0['ok']) && ($contract0['mode'] ?? '') === 'v2'))
-        $hard = 'Its script, trigger or safety settings no longer match the built-in fix it was made from. Edit it and choose them again.';
+        $hard = automation_broken_builtin_words($autoScriptRows[(int)$au0['script_id']] ?? []);
     $runRows[] = ['kind' => 'automation', 'row' => $au0, 'name' => $au0['name'] !== '' ? (string)$au0['name'] : ('#' . (int)$au0['id']),
         'st' => $rowStatus('automation', (int)$au0['id'], !empty($au0['is_enabled']), $eventGateOn, (int)($auTargets[(int)$au0['id']] ?? 0), $hard)];
 }
