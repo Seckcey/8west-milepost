@@ -632,6 +632,21 @@ try {
         && ($reassignedRow['outcome_state'] ?? null) === 'failed'
         && ($reassignedRow['reason_code'] ?? null) === 'internal_error'
         && ($reassignedRow['terminal_at'] ?? null) === self_healing_v2_utc($now));
+
+    // The lists of fixes ask which ones have run before, because the database refuses to delete those.
+    if (!function_exists('db')) { function db(): PDO { return $GLOBALS['pdo']; } }
+    require_once $fixtureLib . '/automation.php';
+    $pdo->exec("INSERT INTO automations (id,tenant_id,match_severity,scope_type,scope_id,is_enabled) VALUES (12,1,'any','global',NULL,0)");
+    shv2_runtime_bind(2);
+    $ranInTwo = automations_that_ran();
+    shv2_runtime_bind(1);
+    $ranInOne = automations_that_ran();
+    shv2_runtime_test('the fixes that have run before are the workspace\'s own, without one that never ran',
+        $ranInTwo === [500 => true] && isset($ranInOne[11], $ranInOne[400]) && !isset($ranInOne[12]) && !isset($ranInOne[500]));
+    shv2_runtime_test('a fix that has run cannot be deleted, and one that never ran can',
+        automation_delete_routed(400) === ['ok' => false, 'changed' => false,
+            'error' => 'This alert-triggered fix cannot be deleted because self-healing run history must be retained. Turn it off instead.']
+        && automation_delete_routed(12) === ['ok' => true, 'changed' => true, 'error' => null]);
 } catch (Throwable $e) {
     fwrite(STDERR, 'Self-Healing v2 runtime DB test error: ' . $e->getMessage() . "\n");
     $failCount++;

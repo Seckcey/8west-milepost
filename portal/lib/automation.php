@@ -41,17 +41,46 @@ function automation_v2_contract(array $automation, array $script): array
     return mp_catalog_self_heal_contract($automation, $script);
 }
 
-/**
- * Why a fix no longer fits the built-in it was made from, and what a person can do. $script is the script it runs.
- * @return array{0:string,1:string} the reason and the way out
- */
-function automation_broken_builtin_words(array $script): array
+/** The fixes that have run before. The database keeps them for their run history, so they cannot be deleted. @return array<int,true> */
+function automations_that_ran(): array
+{
+    try {
+        $rows = tenant_query(db(), 'SELECT DISTINCT r.automation_id FROM automation_runs r JOIN automations a ON a.id = r.automation_id
+             WHERE a.tenant_id = ?', [tenant_require()])->fetchAll();
+        return array_fill_keys(array_map('intval', array_column($rows, 'automation_id')), true);
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { return []; }   // not known, so every fix stays on the lists
+}
+
+/** Whether Milepost has stopped running this built-in script by itself. */
+function automation_builtin_retired(array $script): bool
 {
     $entry = array_column(mp_builtin_script_catalog(), null, 'key')[$script['catalog_key'] ?? ''] ?? null;
     // The overdue restart keeps its settings in the catalogue for old records, but nothing runs it.
-    if ($entry !== null && (!isset($entry['self_heal']) || $entry['key'] === 'fix_restart_overdue')) {
-        return ['Milepost no longer runs this built-in fix by itself.', 'You can delete it.'];
+    return $entry !== null && (!isset($entry['self_heal']) || $entry['key'] === 'fix_restart_overdue');
+}
+
+/**
+ * A fix that is only history: Milepost no longer runs its built-in by itself, it is off, and its past runs keep it from
+ * being deleted. Nobody can turn it on or approve it either, so the lists of fixes leave it out.
+ */
+function automation_is_history(array $automation, array $script, array $ran): bool
+{
+    return empty($automation['is_enabled']) && is_array($automation['v2_policy'] ?? null)
+        && isset($ran[(int)($automation['id'] ?? 0)]) && automation_builtin_retired($script);
+}
+
+/**
+ * Why a fix no longer fits the built-in it was made from, and what a person can do. $script is the script it runs,
+ * and $ran says whether the fix has run before.
+ * @return array{0:string,1:string} the reason and the way out
+ */
+function automation_broken_builtin_words(array $script, bool $ran = false): array
+{
+    if (automation_builtin_retired($script)) {
+        return ['Milepost no longer runs this built-in fix by itself.', $ran ? 'Turn it off, and it leaves this list.' : 'You can delete it.'];
     }
+    $entry = array_column(mp_builtin_script_catalog(), null, 'key')[$script['catalog_key'] ?? ''] ?? null;
     if ($entry !== null && mp_catalog_entry_status($entry, $script) === 'differs') {
         return ['Its script is not the current built-in version.',
             'To let it run again: open the Fix library tab, choose “Import built-in scripts”, tick this script, then choose “Import selected scripts”.'];
