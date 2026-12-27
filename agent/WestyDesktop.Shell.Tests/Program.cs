@@ -107,6 +107,7 @@ internal static class Program
             Check(!new ShellJournal(Path.Combine(root,"journal")).Claim(claim),"restart cannot replay command");
             Check(!File.ReadAllText(Directory.GetFiles(Path.Combine(root,"journal"))[0]).Contains("journal"),"journal stores no script");
             if(args.Contains("--execute")) {
+                await PlainShellTests.Run(name => ShellExecutor.Arguments(name), ShellExecutor.WriteScript, true);
                 var executor=new ShellExecutor(policy);
                 var diagnostic=json.Deserialize<Fixture[]>(File.ReadAllText(args[0]))[0];
                 var observed=await executor.Execute(Command(diagnostic.script,diagnostic.plan),CancellationToken.None);

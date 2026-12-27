@@ -45,13 +45,7 @@ namespace EightWest.Desktop
                 var executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
                 // The child waits before parsing/executing the approved script. Assign it to a kill-on-close
                 // Windows job first, then release it. Descendants cannot escape the job or outlive Stop.
-                var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(command.script));
-                // PowerShell consumes redirected standard input during startup. Use a private
-                // byte pipe instead; the command never appears in process arguments or on disk.
-                var wrapper = "$pipe=[IO.Pipes.NamedPipeClientStream]::new('.','"+pipeName+"',[IO.Pipes.PipeDirection]::In); $pipe.Connect(30000); $reader=[IO.StreamReader]::new($pipe,[Text.Encoding]::UTF8); "
-                    + "if ($reader.ReadLine() -ne 'go') { exit 125 }; $commandBytes=$reader.ReadLine(); $reader.Dispose(); $pipe.Dispose(); $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; "
-                    + "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); try { & ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($commandBytes)))); if (-not $?) { exit 1 } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
-                process.StartInfo = new ProcessStartInfo(executable, "-NoLogo -NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(wrapper)))
+                process.StartInfo = new ProcessStartInfo(executable, Arguments(pipeName))
                 {
                     UseShellExecute = false, CreateNoWindow = true,
                     RedirectStandardOutput = true, RedirectStandardError = true,
@@ -73,7 +67,7 @@ namespace EightWest.Desktop
                         timeout.Token.ThrowIfCancellationRequested();
                         await scriptPipe.WaitForConnectionAsync(timeout.Token);
                         using(var writer=new StreamWriter(scriptPipe,new UTF8Encoding(false),4096,true))
-                        { await writer.WriteLineAsync("go");await writer.WriteLineAsync(encoded);await writer.FlushAsync(); }
+                            await WriteScript(writer, command.script);
                         await Task.Run(() => process.WaitForExit());
                         // Kill child processes even when the parent exits normally; close inherited stdout handles.
                         job.Stop(); await drains;
@@ -96,6 +90,26 @@ namespace EightWest.Desktop
                 }
             }
         }
+        internal static string Arguments(string pipeName)
+        {
+            var wrapper = "$pipe=[IO.Pipes.NamedPipeClientStream]::new('.','"+pipeName+"',[IO.Pipes.PipeDirection]::In); $pipe.Connect(30000); $reader=[IO.StreamReader]::new($pipe,[Text.Encoding]::UTF8); "
+                + "if ($reader.ReadLine() -ne 'go') { exit 125 }; try { $westyScriptLength=0; "
+                + "if (-not [int]::TryParse($reader.ReadLine(),[Globalization.NumberStyles]::None,[Globalization.CultureInfo]::InvariantCulture,[ref]$westyScriptLength)) { throw }; "
+                + "$westyScriptChars=[char[]]::new($westyScriptLength); if ($reader.ReadBlock($westyScriptChars,0,$westyScriptLength) -ne $westyScriptLength) { throw } "
+                + "} catch { [Console]::Error.WriteLine('The script could not be read in full.'); exit 125 } finally { $reader.Dispose(); $pipe.Dispose() }; $ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; "
+                + "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false); try { $westyScriptText=-join $westyScriptChars; "
+                + "& ([ScriptBlock]::Create($westyScriptText)); if (-not $?) { exit 1 } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+            return "-NoLogo -NoProfile -NonInteractive -Command \"" + wrapper + "\"";
+        }
+
+        internal static async Task WriteScript(StreamWriter writer, string script)
+        {
+            await writer.WriteLineAsync("go");
+            await writer.WriteLineAsync(script.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            await writer.WriteAsync(script);
+            await writer.FlushAsync();
+        }
+
         private static async Task Drain(StreamReader reader, StringBuilder target, Action<StringBuilder, char[], int> append)
         { var buffer = new char[2048]; int count; while ((count = await reader.ReadAsync(buffer, 0, buffer.Length)) > 0) append(target, buffer, count); }
     }

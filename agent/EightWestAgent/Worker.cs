@@ -66,7 +66,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.41.0";
+            return "1.42.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);

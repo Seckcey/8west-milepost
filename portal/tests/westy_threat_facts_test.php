@@ -199,8 +199,16 @@ wtf_check($scan([]) === ['192.168.0.9' => ['n1'], '10.1.2.3' => ['n2']], 'the ad
 foreach ([['port' => 80], ['name' => '192.0.2.7'], ['name' => '192.168.0.9/x'], ['name' => '192.168.0.999'], ['name' => 'fe80::1'], ['kind' => 'file']] as $other) wtf_check(array_keys($scan($other)) === ['10.1.2.3'], 'and no others: ' . json_encode($other));
 $found = westy_threat_activity_text([], $details(['nodes' => [bd_test_incident_node(1, $run)]]), ['Startup entry: n1 fits.']);
 wtf_check($found['matched_job_id'] === null && $found['ours'] === [] && str_contains($found['text'], "\nStartup entry: n1 fits."), 'what only fits is said, and never counts as found');
+$starter = "powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"\$x='8West-Westy-Terminal-" . str_repeat('a1', 16) . "'\"";
+$plain = $ran($starter, []);
+$hint = "was started the way Milepost's Agent starts a check of Westy.";
+wtf_check($plain['matched_job_id'] === null && substr_count($plain['text'], $hint) === 1 && str_contains($plain['text'], 'proves nothing'), 'plain terminal starter is only a clue');
+foreach (['Shell-', 'Terminal-b', 'Terminal-!'] as $wrong) {
+    wtf_check(!str_contains($ran(str_replace('Terminal-', $wrong, $starter), [])['text'], $hint), 'different pipe: ' . $wrong);
+}
+wtf_check(!str_contains($ran(str_replace("a1'", "a1-extra'", $starter), [])['text'], $hint), 'a longer pipe name is different');
 $pipe = $ran('powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ' . $encode("\$x='8West-Westy-Terminal-" . str_repeat('a1', 16) . "'"), [$job(12, ['payload' => $script])]);
-wtf_check($pipe['matched_job_id'] === null && str_contains($pipe['text'], "n3 was started the way Milepost's Agent starts a check of Westy.") && str_contains($pipe['text'], 'proves nothing'), 'a check of Westy in the new way of the Agent');
+wtf_check($pipe['matched_job_id'] === null && substr_count($pipe['text'], $hint) === 1 && str_contains($pipe['text'], "n3 was started the way Milepost's Agent starts a check of Westy.") && str_contains($pipe['text'], 'proves nothing'), 'a check of Westy in the new way of the Agent');
 
 /* ── A script from a file (ScriptFile.cs) ── */
 $real = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';

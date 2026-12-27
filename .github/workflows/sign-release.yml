@@ -287,7 +287,7 @@ jobs:
             }
             # Reinspect the final, signed artifact itself. This catches any future build-path
             # regression to an x86 package before release artifacts can be uploaded.
-            ./agent/Test-MilepostMsi.ps1 -MsiPath $msi -ExpectedVersion $expectedMsi -FronteraConsole:($expected -ne '1.41.1')
+            ./agent/Test-MilepostMsi.ps1 -MsiPath $msi -ExpectedVersion $expectedMsi -FronteraConsole:($expected -ne '1.42.1')
             # Test-MilepostMsi.ps1 is PowerShell and throws on validation failure. Do not inspect
             # LASTEXITCODE here: invoking a .ps1 file does not reliably reset stale native-command
             # state, which can falsely reject a successful validation.
@@ -302,7 +302,7 @@ jobs:
           EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:EXPECTED_VERSION -ne '1.41.1') {
+          if ($env:EXPECTED_VERSION -ne '1.42.1') {
             ./agent/signing/Invoke-MilepostAuthenticode.ps1 -Mode Verify -Artifact 'agent/dist/frontera/frontera-console.cat'
           }
           ./agent/signing/Invoke-MilepostAuthenticode.ps1 -Mode Verify -Artifact @(

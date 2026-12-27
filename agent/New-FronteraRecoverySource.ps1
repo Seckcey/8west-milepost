@@ -22,7 +22,7 @@ function Get-NextVersion([string]$Project) {
   if ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $Project)) -notmatch '<Version>(\d+\.\d+)\.(\d+)</Version>') { throw "No version in $Project." }
   return $Matches[1] + '.' + ([int]$Matches[2] + 1)
 }
-$old = @{ agent = '1.41.0'; companion = '0.1.45' }
+$old = @{ agent = '1.42.0'; companion = '0.1.47' }
 $new = @{ agent = Get-NextVersion 'EightWestAgent\EightWestAgent.csproj'; companion = Get-NextVersion 'WestyDesktop\WestyDesktop.csproj' }
 foreach ($part in 'agent', 'companion') { if ([version]$new[$part] -le [version]$old[$part]) { throw 'The way back needs a higher version than the pinned recovery source.' } }
 

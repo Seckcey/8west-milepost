@@ -116,7 +116,7 @@ if ($signing) {
 
 Assert-MpSharpSnmpPublisher (Join-Path $binDir 'SharpSnmpLib.dll')
 $fleet = Join-Path $root 'dist/frontera'
-$withConsole = $ver -ne '1.41.1'
+$withConsole = $ver -ne '1.42.1'
 $flags = @(New-MpFleetLayout -InputRoot $FronteraDirectory -Destination $fleet -Agent $agentExe -Version $ver -Wake $FronteraWakeTarget `
     -Approved $FronteraSha256 -Signed:($SigningMode -eq 'Production'))
 if ($withConsole -and $signing) {
