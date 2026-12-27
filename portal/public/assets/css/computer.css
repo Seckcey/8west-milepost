@@ -49,7 +49,7 @@
   .jobs-table tbody td:nth-child(2){grid-column:2;grid-row:1;justify-self:end}
   .jobs-table tbody td:nth-child(3){grid-column:1;grid-row:2;color:var(--slate);font-size:13px}
   .jobs-table tbody td:nth-child(4){grid-column:2;grid-row:2;text-align:right;font-size:13px;white-space:nowrap}
-  .jobs-table tbody td:nth-child(5){grid-column:1/-1;grid-row:3}
+  .jobs-table tbody td:nth-child(5){grid-column:1/-1;grid-row:3;width:auto}
   .jobs-table tbody td:nth-child(5) .btn-sm{min-height:44px;width:100%;justify-content:center}
 }
 

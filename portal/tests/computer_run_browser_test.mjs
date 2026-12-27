@@ -376,7 +376,8 @@ try {
     assert.deepEqual(await texts(page.locator('#qa-actions .tool-row .tool-name')), ['Disk space', 'Last boot time', 'Clear the DNS cache', 'Restart the print spooler'], 'a technician\'s tools');
     for (const b of await page.locator('#qa-actions .tool-row button').all()) assert.ok((await b.boundingBox()).height >= 44, 'a 44px Run button');
     await page.locator('.jobs-table [data-job-result]').first().scrollIntoViewIfNeeded();
-    assert.ok((await page.locator('.jobs-table [data-job-result]').first().boundingBox()).height >= 44);
+    const opens = await page.locator('.jobs-table [data-job-result]').first().boundingBox();
+    assert.ok(opens.height >= 44 && opens.width >= 200, 'on a phone the button has a line of its own: ' + Math.round(opens.width) + ' wide');
     await page.locator('.jobs-table [data-job-result]').first().click();
     await page.locator('#qa-out-when:not(:empty)').waitFor();
     for (const b of await page.locator('#qa-output-card .qa-panel-buttons button').all()) assert.ok((await b.boundingBox()).height >= 44);
