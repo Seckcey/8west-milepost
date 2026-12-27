@@ -606,7 +606,8 @@ if ($mpGuide): ?>
                            . ', runs at most ' . $plural((int)$v2Policy['tenant_hourly_cap'], 'time', 'times') . ' an hour across your whole workspace, and only on a computer seen in the last '
                            . $plural((int)$v2Policy['eligible_seen_within_min'], 'minute', 'minutes') . '.';
               } elseif ($broken) {
-                  $warn[] = 'It cannot run. ' . automation_broken_builtin_words($scr ?? []) . ' Do that on Scripts and fixes.';
+                  [$lbl, $cls] = ['Cannot run', 'tag-st-open'];
+                  $warn[] = automation_broken_builtin_words($scr ?? []);
               } else {
                   $facts[] = 'It does not check afterwards whether the alert cleared.';
               }
@@ -616,7 +617,7 @@ if ($mpGuide): ?>
               $warn[] = 'Its script no longer exists, so it cannot run.';
           } elseif ((string)$ctx['script_state'] === MP_APPROVAL_APPROVED) {
               $facts[] = $scriptSource === 'standing' ? $slbl . ' (script).' : 'Its script is approved.';
-          } else {
+          } elseif (!$broken) {
               $warn[] = 'Its script is not approved yet (' . strtolower($slbl) . '). Decide the script first.';
           }
           if ($isOn && !$broken && $eff !== MP_APPROVAL_APPROVED) {
@@ -637,7 +638,9 @@ if ($mpGuide): ?>
   <article class="ap-card<?= $focus === $anchor ? ' mp-focus' : '' ?>" id="<?= e($anchor) ?>">
     <header class="ap-head"><span class="ap-kind"><?= e($KIND_LABEL[$kind]) ?></span><h3><?= e($name) ?></h3><span class="tag <?= e($cls) ?>"><?= e($lbl) ?></span></header>
     <?php foreach ($facts as $f): ?><p class="ap-fact"><?= e($f) ?></p><?php endforeach; ?>
-    <?php if (($kind === 'schedule' || $kind === 'automation') && $scr !== null && (string)$ctx['script_state'] !== MP_APPROVAL_APPROVED): ?>
+    <?php if ($broken): ?>
+    <p class="ap-fact"><a href="automation.php#automation-<?= (int)$ctx['id'] ?>">Open it on Scripts and fixes</a></p>
+    <?php elseif (($kind === 'schedule' || $kind === 'automation') && $scr !== null && (string)$ctx['script_state'] !== MP_APPROVAL_APPROVED): ?>
     <p class="ap-fact"><a href="?focus=script-<?= (int)($sub['script_id'] ?? 0) ?>#script-<?= (int)($sub['script_id'] ?? 0) ?>">Open its script</a></p>
     <?php endif; ?>
     <?php if (!$broken): ?>
