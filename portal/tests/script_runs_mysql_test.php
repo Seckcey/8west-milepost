@@ -56,7 +56,7 @@ try {
     foreach (mp_test_sql_statements($schemaSource) as $statement) {
         if (preg_match('/CREATE TABLE IF NOT EXISTS script_run(?:s|_targets)\s*\(/', $statement)) continue;
         if (preg_match('/CREATE TABLE IF NOT EXISTS jobs\s*\(/', $statement)) {
-            $statement = preg_replace('/^  (?:script_run_id INT UNSIGNED NULL,|UNIQUE KEY uq_jobs_script_run_agent .*|KEY idx_jobs_script_run_status .*|-- Multi-computer scripts:.*)\n/m', '', $statement);
+            $statement = preg_replace('/^  (?:script_run_id INT UNSIGNED NULL,|UNIQUE KEY uq_jobs_script_run_agent .*|KEY idx_jobs_script_run_status .*|-- Multi-computer scripts:.*|launch       JSON NULL,|-- How the Agent started a PowerShell job:.*)\n/m', '', $statement);
         }
         $pdo->exec($statement);
     }
@@ -111,6 +111,7 @@ try {
         }
         return $result;
     };
+    mp_test_execute_sql_file($pdo, mp_test_migration('2026-12-26_job_launch.sql'));   // the later column of jobs
     $installed = $definitions($pdo);
     mp_test_execute_sql_file($pdo, $migration);
     sr_mysql_check($definitions($pdo) === $installed && $pdo->query('SELECT * FROM jobs ORDER BY id')->fetchAll() !== [], 'rerun preserves definitions and populated history');

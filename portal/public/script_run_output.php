@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/script_run_web.php';
-require_once __DIR__ . '/../lib/job_command_view.php';
 $user=script_run_web_user(); $row=null; $error='';
+require_once __DIR__ . '/../lib/job_command_view.php';
 try { $id=script_run_id($_GET['id'] ?? null); $agentId=script_run_id($_GET['computer'] ?? null); $row=script_run_output(db(),$id,$agentId); }
 catch(InvalidArgumentException|ScriptRunNotFound $e) { http_response_code(404); $error='Output not found.'; }
 catch(Throwable $e) { http_response_code(503); $error='Could not load this output. Refresh this page to try again.'; }

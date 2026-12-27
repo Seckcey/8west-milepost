@@ -74,7 +74,7 @@ function mp_job_launch(mixed $launch): ?string
     ['way' => $way, 'file' => $file, 'pid' => $pid, 'at' => $at, 'why' => $why] = $launch + ['way' => null, 'file' => null, 'pid' => null, 'at' => null, 'why' => null];
     if (!is_int($pid) || $pid < 0 || $pid > 4294967295 || !is_int($at) || $at < 0 || $at > 4294967295) return null;
     $known = match ($way) {
-        'file' => $why === '' && is_string($file) && preg_match(MP_JOB_SCRIPT_FILE, $file) === 1,
+        'file' => $pid > 0 && $at > 0 && $why === '' && is_string($file) && preg_match(MP_JOB_SCRIPT_FILE, $file) === 1,
         'encoded' => $file === '' && in_array($why, ['policy', 'folder', 'disk'], true),
         default => false,
     };

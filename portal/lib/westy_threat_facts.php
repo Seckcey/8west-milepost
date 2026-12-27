@@ -197,11 +197,11 @@ function westy_threat_script_file(array $node): ?string
     return preg_match(WESTY_THREAT_SCRIPT_FILE, $node['command'], $m) === 1 || preg_match(WESTY_THREAT_SCRIPT_FILE, $node['path'], $m) === 1 ? $m[0] : null;
 }
 
-/** The script file that the Agent says it started for this job, or null. Older Agents say nothing. @return ?array{file:string,pid:int} */
+/** The script file that the Agent says it started for this job, or null. Older Agents say nothing. @return ?array{file:string,pid:int,at:int} */
 function westy_threat_job_file(array $job): ?array
 {
     $launch = json_decode($job['launch'] ?? '', true);
-    return is_array($launch) && ($launch['way'] ?? null) === 'file' ? ['file' => (string)$launch['file'], 'pid' => (int)$launch['pid']] : null;
+    return is_array($launch) && ($launch['way'] ?? null) === 'file' ? ['file' => (string)$launch['file'], 'pid' => (int)$launch['pid'], 'at' => (int)$launch['at']] : null;
 }
 
 /** Whether Windows PowerShell itself ran exactly this command, the way ScriptFile.cs starts it. The text or the name of a script alone can stand in any command. */
@@ -517,7 +517,9 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
     foreach ($details['nodes'] as $node) if (($file = westy_threat_script_file($node)) !== null) {
         $id = $node['id'];
         foreach ($byFile as $of => $launch) if (strcasecmp($launch['file'], $file) === 0) {
-            $sure = westy_threat_own_launch($node) && $node['pid'] === $launch['pid'] && westy_threat_ran_then($byId[$of], $node['at']) === true;
+            // Bitdefender may give a later moment of the process, so only one before its start is refused here. Its end is that of the job.
+            $sure = westy_threat_own_launch($node) && $launch['pid'] > 0 && $node['pid'] === $launch['pid'] && $launch['at'] > 0
+                && westy_threat_ran_then($byId[$of], $node['at']) === true && (int)strtotime($node['at']) >= $launch['at'] - WESTY_THREAT_CLOCK;
             $alike[$id][$of] = $sure ? 'same' : 'names';
             $tied[$id] = [...array_diff($tied[$id] ?? [], [$of]), $of];
             if ($sure) $exact[$script($byId[$of])][$id] = $id;

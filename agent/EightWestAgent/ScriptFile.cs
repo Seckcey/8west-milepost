@@ -169,7 +169,7 @@ namespace EightWest.Agent
 
         /// <summary>
         /// Group Policy wins over -ExecutionPolicy Bypass. The computer's setting comes first, then that of
-        /// the user, here SYSTEM. If it cannot be read, a command is the way that surely works.
+        /// the user, here SYSTEM. A setting that cannot be read is not known to block, so the file is tried.
         /// </summary>
         private static bool PolicyBlocksFiles()
         {
@@ -181,7 +181,7 @@ namespace EightWest.Agent
                     return PolicyBlocksFiles(machine?.GetValue("EnableScripts"), machine?.GetValue("ExecutionPolicy"))
                         ?? PolicyBlocksFiles(user?.GetValue("EnableScripts"), user?.GetValue("ExecutionPolicy")) ?? false;
             }
-            catch { return true; }
+            catch { return false; }
         }
 
         /// <summary>PURE: whether this setting blocks our unsigned local file, or null when it sets nothing.</summary>
@@ -190,20 +190,20 @@ namespace EightWest.Agent
             var enabled = Convert.ToString(enableScripts);
             if (enabled == "0") return true;
             if (enabled != "1") return null;
-            switch ((Convert.ToString(executionPolicy) ?? "").Trim().ToLowerInvariant())
+            switch ((Convert.ToString(executionPolicy) ?? "").ToLowerInvariant())
             {
-                case "": case "undefined": return null;
+                case "": return null;
                 case "remotesigned": case "unrestricted": case "bypass": return false;
-                default: return true;   // AllSigned, Restricted, Default, or one we don't know
+                default: return true;   // AllSigned or Restricted. PowerShell takes every word it doesn't know for Restricted
             }
         }
 
-        private static readonly Regex MaybeBlocks = new Regex(@"\b(?:begin|process|end|dynamicparam)\s*\{", RegexOptions.IgnoreCase);
+        private static readonly Regex MaybeBlocks = new Regex(@"\b(?:begin|process|end|dynamicparam)\b", RegexOptions.IgnoreCase);
         private static readonly Regex Words = new Regex(
-            "<#.*?#>|@'[ \\t]*\\r?\\n.*?\\n'@|@\"[ \\t]*\\r?\\n.*?\\n\"@|'(?:[^']|'')*'|\"(?:[^\"`]|`.|\"\")*\"|#[^\\r\\n]*", RegexOptions.Singleline);
+            "`.|<#.*?#>|@'[ \\t]*\\r?\\n.*?\\n'@|@\"[ \\t]*\\r?\\n.*?\\n\"@|'(?:[^']|'')*'|\"(?:[^\"`]|`.|\"\")*\"|#[^\\r\\n]*", RegexOptions.Singleline);
         private static readonly Regex Inner = new Regex(@"\([^()\[\]{}]*\)|\[[^()\[\]{}]*\]|\{[^()\[\]{}]*\}");
         private static readonly Regex TopBlocks = new Regex(
-            "^\\s*(?:using\\s[^\\r\\n;]*[\\r\\n;]\\s*)*(?:\u0003\\s*)*(?:param\\s*\u0002\\s*)?(?:begin|process|end|dynamicparam)\\s*\u0001", RegexOptions.IgnoreCase);
+            "^\\s*(?:using\\s[^\\r\\n;]*[\\r\\n;]\\s*)*(?:\u0003\\s*)*(?:param\\s*\u0002\\s*)?(?:begin|process|end|dynamicparam)\\s*[\u0001{]", RegexOptions.IgnoreCase);
 
         /// <summary>
         /// PURE: whether the script itself is made of begin/process/end blocks. No other statement may

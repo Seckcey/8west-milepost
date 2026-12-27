@@ -206,7 +206,7 @@ wtf_check($pipe['matched_job_id'] === null && str_contains($pipe['text'], "n3 wa
 $real = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';
 $fileOf = static fn(string $letter, string $of = 'job'): string => 'C:\ProgramData\8WestIT\Agent\scripts\\' . "$of-" . str_repeat($letter, 32) . '.ps1';
 $byFile = static fn(string $file): string => "\"$real\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"$file\"";
-$launch = static fn(string $file, int $pid = 4711, string $way = 'file'): string => json_encode(['way' => $way, 'file' => $file, 'pid' => $pid, 'at' => 1766307600, 'why' => $way === 'file' ? '' : 'policy']);
+$launch = static fn(string $file, int $pid = 4711, string $way = 'file', int $at = 1797843600): string => json_encode(['way' => $way, 'file' => $file, 'pid' => $pid, 'at' => $at, 'why' => $way === 'file' ? '' : 'policy']);
 $new = static fn(int $id, array $over = []): array => $job($id, $over + ['payload' => $script, 'launch' => $launch($fileOf('a'))]);
 $shot = ['pid' => 4711, 'at' => '2026-12-21T09:00:02Z'];
 wtf_check(!str_contains($fileOf('a'), '\\\\') && strlen($byFile($fileOf('a'))) < WESTY_THREAT_SILENT_CUT, 'the command is never cut');
@@ -226,6 +226,10 @@ foreach (['another process' => ['pid' => 4712], 'no process in the threat' => ['
     $out = $ran($node['command'] ?? $byFile($fileOf('a')), [$new(12)], $node + $shot);
     wtf_check($out['matched_job_id'] === null && preg_match('/^Job 12: .* SAME FILE NAME IN n3$/m', $out['text']) === 1 && !str_contains($out['text'], 'SAME COMMAND') && !str_contains($out['text'], 'ran exactly') && str_contains($out['text'], "n3 names the script file of Milepost's job 12, but")
         && str_contains($out['ours']['n3'], 'proves nothing alone'), "only the name: $what: " . $out['text']);
+}
+foreach (['a process that started later' => [4711, 1797843608], 'no process reported' => [0, 1797843600], 'no start reported' => [4711, 0]] as $what => [$pid, $at]) {
+    $out = $ran($byFile($fileOf('a')), [$new(12, ['launch' => $launch($fileOf('a'), $pid, 'file', $at)])], ['pid' => $pid] + $shot);
+    wtf_check($out['matched_job_id'] === null && str_contains($out['text'], 'SAME FILE NAME IN n3') && !str_contains($out['text'], 'ran exactly'), "only the name: $what: " . $out['text']);
 }
 // A name that no job reported: an older portal, a job that has no result yet, Windows updates, or an attacker.
 foreach (['job', 'patch'] as $of) {

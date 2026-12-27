@@ -180,6 +180,8 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Seeds every old job type and the appended type in private migration-test databases.
   'portal/tests/lan_install_migration_mysql_test.php',
   'portal/tests/file_transfer_migration_mysql_test.php',
+  // Seeds running jobs only in the private database of its synthetic portal, to receive their results.
+  'portal/tests/job_launch_mysql_test.php',
   // Slice 1 schema proof seeds legacy/linked rows only in its CI-only, randomly named scratch DBs.
   'portal/tests/script_runs_mysql_test.php',
   // Settlement fixtures seed prior delivery only in a random, guarded CI schema.

@@ -306,9 +306,9 @@ srm_worker_check(($r['ok']??false) && array_key_exists('job',$r) && $r['job']===
     && srm_row('jobs',$jobs[0])===$jobBefore && srm_row('script_runs',$run)===$runBefore && srm_targets($run)===$targetsBefore,
     '#974 by-ID path refuses a valid linked delivery without mutation',$pageWorker);
 [$r,$pageWorker]=srm_page(['method'=>'POST','auth'=>'synthetic-token-1'],['job_id'=>$jobs[0],'status'=>'done','exit_code'=>0,'output'=>'Synthetic result',
-    'launch'=>['way'=>'encoded','file'=>'','pid'=>4711,'at'=>1766307600,'why'=>'policy']]);
+    'launch'=>['way'=>'encoded','file'=>'','pid'=>4711,'at'=>1797843600,'why'=>'policy']]);
 srm_worker_check(($r['ok']??false) && srm_targets($run)[0]['state']==='succeeded', 'actual polling POST accepts installed receipt with switch off',$pageWorker);
-srm_worker_check(json_decode((string)srm_row('jobs',$jobs[0])['launch'],true)==['way'=>'encoded','file'=>'','pid'=>4711,'at'=>1766307600,'why'=>'policy'], 'and keeps how the Agent started it',$pageWorker);
+srm_worker_check(json_decode((string)srm_row('jobs',$jobs[0])['launch'],true)==['way'=>'encoded','file'=>'','pid'=>4711,'at'=>1797843600,'why'=>'policy'], 'and keeps how the Agent started it',$pageWorker);
 // Independently inspect the physical row before relying on the run-scoped counting helper.
 $audits=$p->query("SELECT tenant_id,agent_id,detail FROM audit_log WHERE action='script_run_result' ORDER BY id")->fetchAll();
 srm_worker_check(count($audits)===1,'one physical result audit row',$pageWorker);
@@ -322,6 +322,16 @@ $before=srm_row('script_runs',$run);$jobBefore=srm_row('jobs',$jobs[0]);$targets
 script_run_receive($p,srm_row('agents',1),$jobs[0],'done',0,'Synthetic result');
 srm_check(srm_row('script_runs',$run)===$before && srm_row('jobs',$jobs[0])===$jobBefore
     && srm_targets($run)===$targetsBefore && srm_events($run,'result')===1, 'duplicate is a no-write success');
+// The database refuses how it was started: the result is kept once all the same.
+[$otherRun,$otherJobs]=srm_seed();
+$launch=json_encode(['way'=>'encoded','file'=>'','pid'=>4711,'at'=>1797843600,'why'=>'policy']);
+$p->exec('UPDATE jobs SET launch=NULL'); $p->exec('ALTER TABLE jobs ADD CONSTRAINT chk_no_launch CHECK (launch IS NULL)');
+$receipt=script_run_receive($p,srm_row('agents',1),$otherJobs[0],'done',0,'Synthetic result',$launch);
+srm_check($receipt===['ok'=>true] && srm_row('jobs',$otherJobs[0])['status']==='done' && srm_row('jobs',$otherJobs[0])['launch']===null
+    && srm_targets($otherRun)[0]['state']==='succeeded' && srm_events($otherRun,'result')===1, 'a refused launch never costs the result');
+$p->exec('ALTER TABLE jobs DROP CHECK chk_no_launch');
+script_run_receive($p,srm_row('agents',1),$otherJobs[0],'done',0,'Synthetic result',$launch);
+srm_check(srm_row('jobs',$otherJobs[0])['launch']!==null && srm_events($otherRun,'result')===1, 'and the same result sent again brings it');
 // A saved read-only service check retains closed evidence and still distinguishes different wire replies.
 require_once $root.'/lib/script_catalog.php';
 $catalog = array_column(mp_builtin_script_catalog(), null, 'key');

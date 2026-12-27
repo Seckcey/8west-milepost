@@ -442,7 +442,7 @@ check(!str_ends_with($encoded($deciding), '=') && $found['matched_job_id'] === $
 // A newer Agent starts a script from a file and reports the file and the process. Its script can be of any size.
 $scriptFile = static fn(string $letter): string => 'C:\ProgramData\8WestIT\Agent\scripts\job-' . str_repeat($letter, 32) . '.ps1';
 $reported = static function (int $job, string $file) use ($p): int {
-    $p->prepare('UPDATE jobs SET launch=? WHERE id=?')->execute([json_encode(['way' => 'file', 'file' => $file, 'pid' => 4711, 'at' => 1766307600, 'why' => '']), $job]);
+    $p->prepare('UPDATE jobs SET launch=? WHERE id=?')->execute([json_encode(['way' => 'file', 'file' => $file, 'pid' => 4711, 'at' => 1797843600, 'why' => '']), $job]);
     return $job;
 };
 $fromFile = static fn(string $letter, string $kind, int $pid = 4711, string $time = '09:00:00'): array => $wide([bd_test_incident_node(1, ['trigger' => true, 'pid' => $pid, 'at' => "2026-12-21T{$time}Z",

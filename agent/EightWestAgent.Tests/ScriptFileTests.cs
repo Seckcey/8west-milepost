@@ -66,18 +66,19 @@ namespace EightWest.Agent.Tests
         {
             foreach (var script in new[] {
                 "begin{'b'} end{'e'}", "  process { 1 }", "# note { }\n<# begin { #>\nparam([string]$a = 'x)', $b = @{ c = '}' })\nprocess\n{ 'p' }",
-                "using namespace System.IO\n[CmdletBinding()]\nparam()\nend { 'e' }", "dynamicparam { } end { }" })
+                "using namespace System.IO\n[CmdletBinding()]\nparam()\nend { 'e' }", "dynamicparam { } end { }",
+                "process # each item\n{ 1 }", "process <# { #> { 1 }", "process { 'a'; echo b#c }", "process { echo `} `\" `' }", "param($a = \"`\")\") # ) {\nend { 1 }" })
                 check(ScriptFile.HasNamedBlocks(script), "a script made of blocks is recognised: " + script.Split('\n')[0]);
             foreach (var script in new[] {
                 "", "'a'", "function f { process { $_ } }\n1 | f", "'begin { x }'", "\"end { x }\"", "# begin {\n'a'", "$process = 1; if (1) { 'end' }",
-                "@'\nbegin { }\n'@", "param($x)\nfunction g { begin { } end { } }\ng", "$end{0}", "get-process | foreach { $_ }" })
+                "@'\nbegin { }\n'@", "param($x)\nfunction g { begin { } end { } }\ng", "$end{0}", "'a' # process\n{ 1 }", "echo process `\n{ 1 }", "get-process | foreach { $_ }" })
                 check(!ScriptFile.HasNamedBlocks(script), "an ordinary script keeps its last line: " + script.Split('\n')[0]);
         }
 
         private static void Policy(Action<bool, string> check)
         {
             check(ScriptFile.PolicyBlocksFiles(null, null) == null && ScriptFile.PolicyBlocksFiles(null, "AllSigned") == null
-                && ScriptFile.PolicyBlocksFiles(1, null) == null && ScriptFile.PolicyBlocksFiles(1, "Undefined") == null,
+                && ScriptFile.PolicyBlocksFiles(1, null) == null && ScriptFile.PolicyBlocksFiles(1, "") == null,
                 "no Group Policy setting blocks nothing");
             check(ScriptFile.PolicyBlocksFiles(0, "Unrestricted") == true && ScriptFile.PolicyBlocksFiles(1, "AllSigned") == true
                 && ScriptFile.PolicyBlocksFiles(1, "restricted") == true && ScriptFile.PolicyBlocksFiles(1, "SomethingNew") == true,

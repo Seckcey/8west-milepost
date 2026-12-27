@@ -32,7 +32,7 @@ $live = static function (int $id, array $over = []) use ($key): int {
     $sign = hash_hmac('sha256', "POST\n/$path\n$now\n$nonce\n" . hash('sha256', $body), $key);
     return ft_test_request($path, 'POST', $body, ['Content-Type: application/json', "X-Milepost-Service: $key", "X-Milepost-Timestamp: $now", "X-Milepost-Nonce: $nonce", "X-Milepost-Sign: $sign"])[0];
 };
-$file = ['way' => 'file', 'file' => 'C:\ProgramData\8WestIT\Agent\scripts\job-' . str_repeat('0a', 16) . '.ps1', 'pid' => 4711, 'at' => 1766307600, 'why' => ''];
+$file = ['way' => 'file', 'file' => 'C:\ProgramData\8WestIT\Agent\scripts\job-' . str_repeat('0a', 16) . '.ps1', 'pid' => 4711, 'at' => 1797843600, 'why' => ''];
 $sent = [$poll, $live];
 
 // New code before the migration: the result still arrives. schema.sql already has the column.
@@ -80,7 +80,7 @@ ft_same(['running', null], [$row($foreign)['status'], $row($foreign)['launch']],
 ft_same($file, json_decode(mp_job_launch($file), true), 'as it was sent');
 $command = ['way' => 'encoded', 'file' => '', 'pid' => 0, 'at' => 0, 'why' => 'disk'];
 ft_same($command, json_decode(mp_job_launch($command), true), 'a command, also one that never started');
-foreach ([null, 'x', [], ['way' => ''] + $file, ['way' => 'encoded'] + $file, ['why' => 'policy'] + $file, ['pid' => '4711'] + $file, ['pid' => -1] + $file, ['at' => null] + $file, ['file' => ['x']] + $file,
+foreach ([null, 'x', [], ['way' => ''] + $file, ['way' => 'encoded'] + $file, ['why' => 'policy'] + $file, ['pid' => '4711'] + $file, ['pid' => -1] + $file, ['pid' => 0] + $file, ['at' => 0] + $file, ['at' => null] + $file, ['file' => ['x']] + $file,
     ['file' => $file['file'] . "\n"] + $file, ['file' => str_replace('job-', 'patch-', $file['file'])] + $file, ['why' => ''] + $command, ['why' => 'other'] + $command] as $other) ft_same(null, mp_job_launch($other), 'not known: ' . json_encode($other));
 ft_same([], ft_test_errors($app), 'no errors in the log');
 echo "Job launch tests passed\n";
