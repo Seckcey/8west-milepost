@@ -306,6 +306,8 @@ jobs:
           & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe --junction-selftest
           if ($LASTEXITCODE -ne 0) { throw 'Junction fixture self-test failed' }
           try {
+            & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe --plain-shell
+            if ($LASTEXITCODE -ne 0) { throw 'Plain PowerShell starter tests failed' }
             & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime --tty-unavailable
             if ($LASTEXITCODE -ne 0) { throw 'Pinned runtime contract tests failed' }
           } finally { Write-EndpointProcessSnapshot 'after-runtime-tests' }
@@ -366,6 +368,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Endpoint runtime harness build failed' }
           Write-EndpointProcessSnapshot 'after-runtime-build'
           try {
+            & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe --plain-shell
+            if ($LASTEXITCODE -ne 0) { throw 'Plain PowerShell starter tests failed' }
             & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime --tty-required
             if ($LASTEXITCODE -ne 0) { throw 'Required ConPTY runtime lifecycle failed' }
           } finally { Write-EndpointProcessSnapshot 'after-runtime-tests' }

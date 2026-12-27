@@ -822,6 +822,15 @@ internal static class Program
 
     private static async Task Run(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--plain-shell")
+        {
+            await PlainShellTests.Run(name => {
+                var argv = TerminalExecution.Arguments(powershell, name);
+                Check(argv.Length == 6 && argv[0] == powershell, "terminal argument count and executable");
+                return string.Join(" ", argv.Skip(1).Take(4)) + " \"" + argv[5] + "\"";
+            }, TerminalExecution.WriteScript, false);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--reject-older-module")
         {
             try { using (CodexExecutionRuntime.LockVerifiedImage(args[1])) { } }

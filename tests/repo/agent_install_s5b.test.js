@@ -36,18 +36,18 @@ function section(source, start, end) {
 
 test('S5b row 16 the reviewed fleet MSI still has only the two S5 intake rows', () => {
   const wxs = read('agent/installer/Product.wxs');
-  const version = '<?define AgentVersion = "1.41.0.0" ?>';
+  const version = '<?define AgentVersion = "1.42.0.0" ?>';
   assert.ok(wxs.includes(version));
   assert.doesNotMatch(wxs, /rustdesk/i);
   assert.equal(crypto.createHash('sha256').update(wxs).digest('hex'),
-    'acd74ea66c6bd047ac9e619ece4b8079c073746a124083091a001aabaed69ecf');
+    '0bdd7950484f395aad84427f6fe084eb7c8ab0fda27e805f1430185677c5871e');
   assert.deepEqual([...wxs.matchAll(/<RegistryValue\b[^>]*\bName="(EnrollToken|InstallSource)"[^>]*\bValue="([^"]+)"/g)]
     .map(m => m.slice(1)), [['EnrollToken', '[ENROLLTOKEN]'], ['InstallSource', '[OriginalDatabase]']]);
   // The receipt has its own slot. The installer never writes the file name into it.
   assert.deepEqual([...wxs.matchAll(/<RegistryValue\b[^>]*\bName="(VerifiedInstaller|ReceiptSource)"[^>]*\bValue="([^"]+)"/g)]
     .map(m => m.slice(1)), [['VerifiedInstaller', 'pending'], ['ReceiptSource', 'pending']]);
   assert.doesNotMatch(wxs, /(?:Name|Id)="[^"]*(?:Previous|Pending)/i);
-  assert.match(read('agent/EightWestAgent/EightWestAgent.csproj'), /<Version>1\.41\.0<\/Version>/);
+  assert.match(read('agent/EightWestAgent/EightWestAgent.csproj'), /<Version>1\.42\.0<\/Version>/);
 });
 
 test('S5b row 16 credential and funnel writes use only the four existing registry values', () => {

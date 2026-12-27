@@ -34,6 +34,6 @@ foreach ($name in 'Frontera','Frontera.Peer','Frontera.Console') {
 foreach ($name in 'ui/index.html','ui/main.js','ui/style.css') {
     [IO.File]::WriteAllText("$dest/$name", "Installer fixture $name")
 }
-Assert-MpFleetInputs '1.41.0' 'wss://wake.example.test' $dest
+Assert-MpFleetInputs '1.42.0' 'wss://wake.example.test' $dest
 if ($env:GITHUB_ENV) { "MP_FRONTERA_INPUT=$dest" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
 return $dest

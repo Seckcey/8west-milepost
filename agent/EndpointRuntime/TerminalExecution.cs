@@ -70,22 +70,14 @@ namespace EightWest.Endpoint
                     security.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl, AccessControlType.Allow));
                     using (var pipe = new NamedPipeServerStream(pipeName, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, security))
                     {
-                        var wrapper = "$westyScriptPipe=[IO.Pipes.NamedPipeClientStream]::new('.','" + pipeName + "',[IO.Pipes.PipeDirection]::In); $westyScriptPipe.Connect(15000); "
-                            + "$westyScriptReader=[IO.StreamReader]::new($westyScriptPipe,[Text.Encoding]::UTF8); $westyScriptBytes=$westyScriptReader.ReadLine(); $westyScriptReader.Dispose(); $westyScriptPipe.Dispose(); "
-                            + "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
-                            // Resolve the standard utility module directly before ordinary
-                            // commands trigger a potentially large module-discovery scan.
-                            // Keep PSModulePath and normal autoload available to the script.
-                            + "try { Import-Module ([IO.Path]::Combine($PSHOME,'Modules','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Utility.psd1')); "
-                            + "& ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($westyScriptBytes)))); if (-not $?) { exit 1 } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
-                        var argv = new[] { powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(wrapper)) };
+                        var argv = Arguments(powershell, pipeName);
                         trace?.Record(TerminalStage.ProcessStart, TerminalOutcome.Started);
                         await runtime.StartProcess(grant.action_id, argv, cwd, grant.tty, true, timeout.Token);
                         trace?.Record(TerminalStage.ProcessStart, TerminalOutcome.Succeeded);
                         trace?.Executing(); // Later pipe/read/control failures are not process/start failures.
                         await pipe.WaitForConnectionAsync(timeout.Token);
                         using (var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, true))
-                        { await writer.WriteLineAsync(Convert.ToBase64String(Encoding.Unicode.GetBytes(grant.command))); await writer.FlushAsync(); }
+                            await WriteScript(writer, grant.command);
                     }
                     long? cursor = null;
                     while (true)
@@ -144,6 +136,30 @@ namespace EightWest.Endpoint
         }
         private static void RequireLease(TerminalControl control)
         { if (control == null || control.state != "running") throw new OperationCanceledException("terminal_authority_lost"); }
+        internal static string[] Arguments(string powershell, string pipeName)
+        {
+            var wrapper = "$westyScriptPipe=[IO.Pipes.NamedPipeClientStream]::new('.','" + pipeName + "',[IO.Pipes.PipeDirection]::In); $westyScriptPipe.Connect(15000); "
+                + "$westyScriptReader=[IO.StreamReader]::new($westyScriptPipe,[Text.Encoding]::UTF8); try { $westyScriptLength=0; "
+                + "if (-not [int]::TryParse($westyScriptReader.ReadLine(),[Globalization.NumberStyles]::None,[Globalization.CultureInfo]::InvariantCulture,[ref]$westyScriptLength)) { throw }; "
+                + "$westyScriptChars=[char[]]::new($westyScriptLength); if ($westyScriptReader.ReadBlock($westyScriptChars,0,$westyScriptLength) -ne $westyScriptLength) { throw } "
+                + "} catch { [Console]::Error.WriteLine('The script could not be read in full.'); exit 125 } finally { $westyScriptReader.Dispose(); $westyScriptPipe.Dispose() }; "
+                + "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
+                // Resolve the standard utility module directly before ordinary
+                // commands trigger a potentially large module-discovery scan.
+                // Keep PSModulePath and normal autoload available to the script.
+                + "try { Import-Module ([IO.Path]::Combine($PSHOME,'Modules','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Utility.psd1')); "
+                + "$westyScriptText=-join $westyScriptChars; "
+                + "& ([ScriptBlock]::Create($westyScriptText)); if (-not $?) { exit 1 } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+            return new[] { powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", wrapper };
+        }
+
+        internal static async Task WriteScript(StreamWriter writer, string script)
+        {
+            await writer.WriteLineAsync(script.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            await writer.WriteAsync(script);
+            await writer.FlushAsync();
+        }
+
         private sealed class StreamOutput
         {
             private readonly Decoder decoder = new UTF8Encoding(false, false).GetDecoder();

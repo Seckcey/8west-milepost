@@ -477,7 +477,8 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
         if ($encoded !== null) $commands[$node['id']] = $encoded;
         if ($encoded !== null) $launched[$node['id']] = westy_threat_own_launch($node);
         // TerminalExecution.cs: the script itself comes through a pipe with this name.
-        if ($encoded !== null && preg_match('/\b8West-Westy-Terminal-[0-9a-f]{32}\b/', $encoded['text']) === 1) $pipes["was started the way Milepost's Agent starts a check of Westy. That fits a job \"Westy check\" at the same time. Its script is not in the command and anyone can start one this way, so this proves nothing."][] = $node['id'];
+        $starter = $encoded['text'] ?? (preg_split('/(?:^|\s)-Command\s+/i', $node['command'], 2)[1] ?? '');
+        if (preg_match('/(?<![\w-])8West-Westy-Terminal-[0-9a-f]{32}(?![\w-])/i', $starter) === 1) $pipes["was started the way Milepost's Agent starts a check of Westy. That fits a job \"Westy check\" at the same time. Its script is not in the command and anyone can start one this way, so this proves nothing."][] = $node['id'];
         // Anyone can make a folder with this name elsewhere. Only an administrator can write to this one.
         if (preg_match('~^(?:[A-Z]:|\\\\Device\\\\HarddiskVolume\d+)\\\\Program Files(?: \(x86\))?\\\\8 West IT\\\\Agent\\\\(?!.*\\\\\.\.?\\\\)~i', $node['path']) === 1) $agent["is a program in the folder of Milepost's Agent on this computer."][] = $node['id'];
         // Bitdefender gives only the name of the program that started another.

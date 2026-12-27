@@ -68,8 +68,8 @@ test('S3 T24/T29 migration is additive, append-only, and never fabricates human 
     // The isolation guard allows the lan_install and file transfer jobs ENUM migrations.
     // It pins all 30 Windows agent 1.33.10 baseline capabilities, including file_transfer and frontera_support_v1.
     // Also pins the exact queue exclusion and its two synthetic jobs.
-    // Now allows the computer_rename ENUM migration and pins build 1.41.0 with 31 baseline capabilities.
-    'tests/repo/phase6_1c_isolation.test.js': 'a754d79d258a1d3c1cf4c37eaeaced469f1f564f5242888bd63f4691ae871f20',
+    // Now allows the computer_rename ENUM migration and pins build 1.42.0 with 31 baseline capabilities.
+    'tests/repo/phase6_1c_isolation.test.js': '1f642cf08fb694ebf612bb6f2396549620e8961205f645089e7884fe7caf35cd',
     'tests/repo/phase6_1c_jobs_enum.test.js': 'cd5ade135e7104a376ccce636d6d89aed90ed1a3e6690fc6a96a090ad385f672',
     'tests/repo/westy_s0_fence.test.js': 'e896b040c757c320c9f174e26d82340b87391840c08022eb19238b8ff64e4a24',
     'tests/repo/westy_s1_fence.test.js': '2a99a3216641d3bb848132f3d60a0036f5c5eb421ac45376b3084d50138a53b9',
