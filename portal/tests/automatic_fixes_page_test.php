@@ -83,7 +83,7 @@ file_put_contents($root . '/lib/automation.php', <<<'PHP'
 function automations_list_with_v2(): array { return $GLOBALS['fx']['automations']; }
 function automation_set_enabled(int $id, bool $on): array { return $GLOBALS['fx']['toggle_result']; }
 function automation_v2_contract(array $row, array $script): array { return ['ok' => !empty($row['contract_ok']), 'mode' => isset($row['v2_policy']) ? 'v2' : 'legacy']; }
-function automation_broken_builtin_words(array $script): string { return 'Synthetic way out for script ' . ($script['id'] ?? 'none') . '.'; }
+function automation_broken_builtin_words(array $script): array { return ['Synthetic reason for script ' . ($script['id'] ?? 'none') . '.', 'Synthetic way out.']; }
 function automation_playbook_templates(): array { return $GLOBALS['fx']['templates']; }
 function automation_enabled(): bool { return (bool)$GLOBALS['fx']['gates']['event']; }
 function automation_recent_runs(int $limit = 30): array { return $GLOBALS['fx']['runs']; }
@@ -287,7 +287,7 @@ $expect = [
     'schedule-11'  => ['Rejected', 'tag-st-open', 'Its script was rejected.', ['Delete'], true],
     'automation-1' => ['On', 'tag-st-resolved', '', ['Turn off', 'Delete'], false],
     'automation-2' => ['Cannot run', 'tag-st-open', 'Its safety record could not be read. It is switched on, but it will not run.', ['Turn off', 'Delete'], false],
-    'automation-3' => ['Cannot run', 'tag-st-open', 'Synthetic way out for script 1.', ['Delete'], false],
+    'automation-3' => ['Cannot run', 'tag-st-open', 'Synthetic reason for script 1. Synthetic way out.', ['Delete'], false],
     'automation-4' => ['Off', '', '', ['Turn on', 'Delete'], false],
     'automation-5' => ['Cannot run', 'tag-st-open', 'Its approval record could not be read.', ['Delete'], false],
 ];
@@ -472,6 +472,7 @@ $automations[0]['v2_policy'] = $policy;
 $automations[0]['contract_ok'] = 1;
 $automations[0]['standing_approval'] = ['item' => 'standing', 'script' => 'person'];
 $withdrawn = 'It is switched on. The built-in scripts policy no longer covers it, so it will not run. Turn it off before approving it here.';
+$automations[2]['is_enabled'] = 1;
 $automations[3]['is_enabled'] = 1;
 $automations[3]['state'] = 'unreviewed';
 $automations[3]['policy_note'] = $withdrawn;
@@ -480,6 +481,7 @@ fixes_check($status($row($mixed, 'schedule-1'))['why'] === 'Approved by the buil
 fixes_check($status($row($mixed, 'automation-1'))['why'] === 'Approved by the built-in scripts policy (fix only).', 'A covered fix identifies the policy on the fix alone');
 fixes_check($status($row($mixed, 'schedule-2'))['why'] === '', 'A personal approval has no policy attribution');
 fixes_check($status($row($mixed, 'automation-4'))['why'] === $withdrawn, 'A switched-on fix displays the supplied withdrawal guidance');
+fixes_check($status($row($mixed, 'automation-3'))['why'] === 'Synthetic reason for script 1. It is switched on, but it will not run. Synthetic way out.', 'A switched-on fix that cannot run ends on what to do about it');
 $priorNote = 'A person rejected an earlier version, so the built-in scripts policy does not apply. Approve the current version to use it.';
 $scripts = $fx['scripts'];
 $scripts[0]['state'] = 'stale';

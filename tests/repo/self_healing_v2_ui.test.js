@@ -120,8 +120,8 @@ test('operator status copy distinguishes valid v2, drift, unavailable evidence, 
   assert.match(HUB, /\$runOutcomesAvailable\s*=\s*false/);
   assert.match(HUB, /self_healing_v2_recent_outcome_map_by_job/);
   assert.match(APPROVALS, /\$validV2\s*=.*automation_approval_v2_contract_valid/s);
-  assert.match(HUB, /\$hard = automation_broken_builtin_words\(/, 'a fix that no longer fits its built-in says why and what to do');
-  assert.match(APPROVALS, /\$warn\[\] = automation_broken_builtin_words\(/);
+  assert.match(HUB, /\[\$hard, \$wayOut\] = automation_broken_builtin_words\(/, 'a fix that no longer fits its built-in says why and what to do');
+  assert.match(APPROVALS, /\$warn\[\] = implode\(' ', automation_broken_builtin_words\(/);
 });
 
 test('the hub retains exactly the standing nine POST actions', () => {

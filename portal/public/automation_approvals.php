@@ -607,7 +607,7 @@ if ($mpGuide): ?>
                            . $plural((int)$v2Policy['eligible_seen_within_min'], 'minute', 'minutes') . '.';
               } elseif ($broken) {
                   [$lbl, $cls] = ['Cannot run', 'tag-st-open'];
-                  $warn[] = automation_broken_builtin_words($scr ?? []);
+                  $warn[] = implode(' ', automation_broken_builtin_words($scr ?? []));
               } else {
                   $facts[] = 'It does not check afterwards whether the alert cleared.';
               }
@@ -638,15 +638,14 @@ if ($mpGuide): ?>
   <article class="ap-card<?= $focus === $anchor ? ' mp-focus' : '' ?>" id="<?= e($anchor) ?>">
     <header class="ap-head"><span class="ap-kind"><?= e($KIND_LABEL[$kind]) ?></span><h3><?= e($name) ?></h3><span class="tag <?= e($cls) ?>"><?= e($lbl) ?></span></header>
     <?php foreach ($facts as $f): ?><p class="ap-fact"><?= e($f) ?></p><?php endforeach; ?>
-    <?php if ($broken): ?>
-    <p class="ap-fact"><a href="automation.php#automation-<?= (int)$ctx['id'] ?>">Open it on Scripts and fixes</a></p>
-    <?php elseif (($kind === 'schedule' || $kind === 'automation') && $scr !== null && (string)$ctx['script_state'] !== MP_APPROVAL_APPROVED): ?>
+    <?php if (!$broken && ($kind === 'schedule' || $kind === 'automation') && $scr !== null && (string)$ctx['script_state'] !== MP_APPROVAL_APPROVED): ?>
     <p class="ap-fact"><a href="?focus=script-<?= (int)($sub['script_id'] ?? 0) ?>#script-<?= (int)($sub['script_id'] ?? 0) ?>">Open its script</a></p>
     <?php endif; ?>
     <?php if (!$broken): ?>
     <p class="ap-fact ap-changed"><?= e($ctx['rejection_note'] ?? $whatChanged($own, $ctx['history'] ?? null, $thing, $itemSource)) ?></p>
     <?php endif; ?>
     <?php foreach ($warn as $w): ?><p class="ap-warn"><?= e($w) ?></p><?php endforeach; ?>
+    <?php if ($broken): ?><p class="ap-fact"><a href="automation.php#automation-<?= (int)$ctx['id'] ?>">Open it on Scripts and fixes</a></p><?php endif; ?>
     <?php if ($body !== null):
       $lines = preg_split('/\r\n|\n|\r/', rtrim($body, "\r\n"));
       $total = count($lines); ?>

@@ -367,7 +367,7 @@ if ($prefillScript > 0 || $prefillAuto > 0 || $focusRow !== '' || $new === 'sche
      Cannot run       it is on and approved but applies to no computer
      Paused by server setting   it is on and approved, and its server switch is off
      On               it is on, approved, and its server switch is on */
-$rowStatus = static function (string $kind, int $id, bool $on, bool $gateOn, int $targets, string $hard): array {
+$rowStatus = static function (string $kind, int $id, bool $on, bool $gateOn, int $targets, string $hard, string $wayOut = ''): array {
     $info = automation_approval_state($kind, $id);
     $own  = (string)$info['state'];
     $scr  = (string)$info['script_state'];
@@ -381,7 +381,7 @@ $rowStatus = static function (string $kind, int $id, bool $on, bool $gateOn, int
     $st   = static fn (string $key, string $label, string $cls, string $why, bool $review = false): array
         => ['key' => $key, 'label' => $label, 'cls' => $cls, 'why' => trim($why . ' ' . $approval), 'review' => $review];
     $butOn = $on ? ' It is switched on, but it will not run.' : '';
-    if ($hard !== '') return $st('cannot', 'Cannot run', 'tag-st-open', $hard . $butOn);
+    if ($hard !== '') return $st('cannot', 'Cannot run', 'tag-st-open', $hard . $butOn . ($wayOut !== '' ? ' ' . $wayOut : ''));
     if ($eff !== MP_APPROVAL_APPROVED) {
         $mine = $own !== MP_APPROVAL_APPROVED;          // which side holds it up: this item, or the script it runs
         $side = $mine ? $own : $scr;
@@ -413,12 +413,12 @@ foreach ($schedules as $sc0) {
 foreach ($automations as $au0) {
     $v2Policy0  = is_array($au0['v2_policy'] ?? null) ? $au0['v2_policy'] : null;
     $contract0  = $autoContracts[(int)$au0['id']] ?? ['ok' => false, 'mode' => 'unknown'];
-    $hard = '';
+    $hard = $wayOut = '';
     if (!empty($au0['v2_storage_unavailable'])) $hard = 'Its safety record could not be read.';
     elseif ($v2Policy0 !== null && !(!empty($contract0['ok']) && ($contract0['mode'] ?? '') === 'v2'))
-        $hard = automation_broken_builtin_words($autoScriptRows[(int)$au0['script_id']] ?? []);
+        [$hard, $wayOut] = automation_broken_builtin_words($autoScriptRows[(int)$au0['script_id']] ?? []);
     $runRows[] = ['kind' => 'automation', 'row' => $au0, 'name' => $au0['name'] !== '' ? (string)$au0['name'] : ('#' . (int)$au0['id']),
-        'st' => $rowStatus('automation', (int)$au0['id'], !empty($au0['is_enabled']), $eventGateOn, (int)($auTargets[(int)$au0['id']] ?? 0), $hard)];
+        'st' => $rowStatus('automation', (int)$au0['id'], !empty($au0['is_enabled']), $eventGateOn, (int)($auTargets[(int)$au0['id']] ?? 0), $hard, $wayOut)];
 }
 usort($runRows, static fn (array $a, array $b): int => strcasecmp($a['name'], $b['name']) ?: strcmp($a['kind'], $b['kind']) ?: ((int)$a['row']['id'] <=> (int)$b['row']['id']));
 $waitingCount = count(array_filter($runRows, static fn (array $r): bool => $r['st']['key'] === 'waiting'));

@@ -49,7 +49,7 @@ PHP);
 file_put_contents($root . '/lib/automation.php', <<<'PHP'
 <?php
 function automations_list(): array { return array_map(static fn (int $id): array => ['id' => $id], array_keys($GLOBALS['fx']['automation'])); }
-function automation_broken_builtin_words(array $script): string { return 'Synthetic way out for script ' . ($script['id'] ?? 'none') . '.'; }
+function automation_broken_builtin_words(array $script): array { return ['Synthetic reason for script ' . ($script['id'] ?? 'none') . '.', 'Synthetic way out.']; }
 PHP);
 file_put_contents($root . '/lib/automation_approval.php', <<<'PHP'
 <?php
@@ -242,7 +242,7 @@ $noFit['script'][1]['state'] = 'unreviewed';
 $noFit['script'][2] = ['state' => 'malformed', 'fp' => ''] + $noFit['script'][2];
 $noFitPage = $run([], $noFit)['html'];
 $card = $item($noFitPage, 'automation-1');
-inbox_check(str_contains($card, '<span class="tag tag-st-open">Cannot run</span>') && str_contains($card, '<p class="ap-warn">Synthetic way out for script 1.</p>')
+inbox_check(str_contains($card, '<span class="tag tag-st-open">Cannot run</span>') && str_contains($card, '<p class="ap-warn">Synthetic reason for script 1. Synthetic way out.</p>')
     && str_contains($card, '<a href="automation.php#automation-1">Open it on Scripts and fixes</a>'), 'A fix that no longer fits its built-in says why, what to do and where');
 inbox_check(!preg_match('/save it again|Correct it|After you approve|until this version is approved|before you approve it|Decide the script first|Open its script/', $card) && !in_array('automation', array_column($forms($noFitPage), 'type'), true),
     'and never says to save it again, to correct it, or to approve it or its script');

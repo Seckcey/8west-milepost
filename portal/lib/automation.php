@@ -41,18 +41,22 @@ function automation_v2_contract(array $automation, array $script): array
     return mp_catalog_self_heal_contract($automation, $script);
 }
 
-/** What a person can do about a fix that no longer fits the built-in it was made from. $script is the script it runs. */
-function automation_broken_builtin_words(array $script): string
+/**
+ * Why a fix no longer fits the built-in it was made from, and what a person can do. $script is the script it runs.
+ * @return array{0:string,1:string} the reason and the way out
+ */
+function automation_broken_builtin_words(array $script): array
 {
     $entry = array_column(mp_builtin_script_catalog(), null, 'key')[$script['catalog_key'] ?? ''] ?? null;
     // The overdue restart keeps its settings in the catalogue for old records, but nothing runs it.
     if ($entry !== null && (!isset($entry['self_heal']) || $entry['key'] === 'fix_restart_overdue')) {
-        return 'Milepost no longer runs this built-in fix by itself, so you can delete it.';
+        return ['Milepost no longer runs this built-in fix by itself.', 'You can delete it.'];
     }
     if ($entry !== null && mp_catalog_entry_status($entry, $script) === 'differs') {
-        return 'Its script is not the current built-in version. To let it run again, open Fix library, choose Import built-in scripts and import this script again.';
+        return ['Its script is not the current built-in version.',
+            'To let it run again: open the Fix library tab, choose “Import built-in scripts”, tick this script, then choose “Import selected scripts”.'];
     }
-    return 'Its script, trigger or safety settings no longer match the built-in fix it was made from. Edit it and choose them again.';
+    return ['It no longer matches the built-in fix it was made from.', 'Edit it, choose the script and the alert again, then save.'];
 }
 
 /**
