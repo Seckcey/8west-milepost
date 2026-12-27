@@ -329,12 +329,38 @@ foreach (['degraded', 'legacy'] as $state) {
         ->execute([json_encode(['installed' => true, 'provision_status' => $state])]);
     frt_check($sweep()['resolved'] === 1, 'Inventory alone does not keep a setup incident open');
 }
+// Moving the start of the wait back keeps every other timestamp fresh.
+$waited = static fn(int $minutes) => $pdo->exec("UPDATE alert_state SET breach_since=breach_since-INTERVAL $minutes MINUTE
+    WHERE rule_key='remote_access_lost'");
+$waiting = static fn(): int => (int)$pdo->query("SELECT COUNT(*) FROM alert_state WHERE rule_key='remote_access_lost'")->fetchColumn();
 $pdo->exec('UPDATE frontera_health SET generation=generation+1 WHERE agent_id=31');
+frt_check($sweep()['opened'] === 0 && $waiting() === 1, 'A PC that just woke up gets time to report its remote tools');
+$waited(14);
+frt_check($sweep()['opened'] === 0, 'Fourteen minutes without a remote tool are not lost access yet');
+$pdo->exec('UPDATE frontera_health SET generation=generation-1 WHERE agent_id=31');
+frt_check($sweep() === ['opened' => 0, 'resolved' => 0] && $waiting() === 0, 'A tool that reports in time ends the wait without an alert');
+$pdo->exec('UPDATE frontera_health SET generation=generation+1 WHERE agent_id=31');
+$sweep();
+$waited(15);
+$pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 5 MINUTE WHERE id=31');
+frt_check($sweep()['opened'] === 0 && $waiting() === 0, 'Going to sleep during the wait is not lost access');
+$pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=31');
+frt_check($sweep()['opened'] === 0 && $waiting() === 1, 'The wait starts over when the PC returns');
+$waited(15);
 frt_check($sweep()['opened'] === 1, 'A different policy generation cannot prove access');
 $pdo->exec('UPDATE frontera_health SET generation=generation-1 WHERE agent_id=31');
-frt_check($sweep()['resolved'] === 1, 'A fresh guarded console resolves lost access');
+frt_check($sweep()['resolved'] === 1 && $waiting() === 0, 'A fresh guarded console resolves lost access');
 $pdo->exec('UPDATE frontera_health SET polled_at=UTC_TIMESTAMP()-INTERVAL 5 MINUTE');
-frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0, 'Lost access opens one incident');
+$sweep();
+$waited(15);
+frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0 && $waiting() === 0, 'Lost access opens one incident');
+$lost = $pdo->query("SELECT id,severity,message FROM alerts WHERE rule_key='remote_access_lost' AND status='open'")->fetchAll(PDO::FETCH_ASSOC);
+frt_check(count($lost) === 1 && $lost[0]['severity'] === 'critical' && str_contains($lost[0]['message'], 'for 15 minutes'),
+    'The critical alert says how long access has been missing');
+frt_check(alert_manual_resolve((int)$lost[0]['id'], $pdo) && $sweep()['opened'] === 0 && $waiting() === 1,
+    'Closing the alert by hand starts a new wait');
+$waited(15);
+frt_check($sweep()['opened'] === 1, 'Access that stays lost alerts again');
 $rd = ['status_received_at' => gmdate('Y-m-d H:i:s'), 'id_present' => true,
     'device_id_binding' => hash('sha256','100000000'), 'service' => 'running',
     'credential_present_current_heartbeat' => true, 'readiness_contract' => MP_REMOTE_WINDOWS_READINESS_CONTRACT,
