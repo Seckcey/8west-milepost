@@ -35,6 +35,7 @@
 .ap-changed{color:var(--ink)}
 .ap-warn{margin:8px 0 0;padding:8px 12px;border-left:3px solid var(--mp-caution-ink);background:var(--mp-caution-bg);
   color:var(--mp-caution-ink);font-size:14px;line-height:1.5;max-width:96ch}
+.ap-warn + .ap-fact{margin-top:8px}
 .ap-note{margin:8px 0 0;color:var(--slate);font-size:14px}
 .ap-after{margin:12px 0 0;color:var(--slate);font-size:13.5px;line-height:1.55;max-width:96ch}
 .ap-after b{color:var(--ink)}
