@@ -227,7 +227,7 @@ foreach (['another process' => ['pid' => 4712], 'no process in the threat' => ['
     wtf_check($out['matched_job_id'] === null && preg_match('/^Job 12: .* SAME FILE NAME IN n3$/m', $out['text']) === 1 && !str_contains($out['text'], 'SAME COMMAND') && !str_contains($out['text'], 'ran exactly') && str_contains($out['text'], "n3 names the script file of Milepost's job 12, but")
         && str_contains($out['ours']['n3'], 'proves nothing alone'), "only the name: $what: " . $out['text']);
 }
-foreach (['a process that started later' => [4711, 1797843608], 'no process reported' => [0, 1797843600], 'no start reported' => [4711, 0]] as $what => [$pid, $at]) {
+foreach (['a process that started later' => [4711, 1797843608], 'no process reported' => [0, 1797843600], 'no start reported' => [4711, 0], 'a start a year before the job' => [4711, 1766307600]] as $what => [$pid, $at]) {
     $out = $ran($byFile($fileOf('a')), [$new(12, ['launch' => $launch($fileOf('a'), $pid, 'file', $at)])], ['pid' => $pid] + $shot);
     wtf_check($out['matched_job_id'] === null && str_contains($out['text'], 'SAME FILE NAME IN n3') && !str_contains($out['text'], 'ran exactly'), "only the name: $what: " . $out['text']);
 }

@@ -518,7 +518,7 @@ function westy_threat_activity_text(array $jobs, array $details, array $own = []
         $id = $node['id'];
         foreach ($byFile as $of => $launch) if (strcasecmp($launch['file'], $file) === 0) {
             // Bitdefender may give a later moment of the process, so only one before its start is refused here. Its end is that of the job.
-            $sure = westy_threat_own_launch($node) && $launch['pid'] > 0 && $node['pid'] === $launch['pid'] && $launch['at'] > 0
+            $sure = westy_threat_own_launch($node) && $launch['pid'] > 0 && $node['pid'] === $launch['pid'] && westy_threat_ran_then($byId[$of], gmdate('Y-m-d\TH:i:s\Z', $launch['at'])) === true
                 && westy_threat_ran_then($byId[$of], $node['at']) === true && (int)strtotime($node['at']) >= $launch['at'] - WESTY_THREAT_CLOCK;
             $alike[$id][$of] = $sure ? 'same' : 'names';
             $tied[$id] = [...array_diff($tied[$id] ?? [], [$of]), $of];
