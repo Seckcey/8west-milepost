@@ -110,6 +110,10 @@ $same(['One'], $alerts([['One', $path], ['Two', 'C:\Tools\other.exe', 'Hyper Det
 $same(['One', 'Two'], $alerts([['One', $path, 'Anomaly Detection'], ['Two', $path, '']]), 'any other part, or one that is not said');
 $same(true, str_starts_with(mp_bd_exclusion_none($threat([['One', BD_TEST_AGENT, 'AntiMalware'], ['Two', 'C:\Temp\EightWestAgent.exe']])), MP_BD_EXCLUSION_ELSEWHERE), 'a program of that name in another folder is still said first');
 
+$unsure = mp_bd_exclusion_none($threat([['One', BD_TEST_AGENT, 'Hyper Detect Report']]));
+$same([true, true, false], [str_contains($unsure, 'may have started'), str_contains($unsure, 'One may be another program with that name. If so, treat this threat as a real one.'), str_contains(mp_bd_exclusion_none($threat([['One', $path, 'Hyper Detect Report']])), 'another program')],
+    'a name without a folder is no proof there either, and that is said before what to do');
+
 /* ── The shape Bitdefender really answers with ── */
 $agent = static fn(array $over = []): array => bd_test_incident_node(200, $over + ['name' => BD_TEST_AGENT, 'path' => strtolower(MP_BD_AGENT_PATH), 'parent' => 'services.exe']);
 $with_nodes = static function (array $details, array ...$more): array { array_push($details['nodes'], ...$more); return $details; };
@@ -245,6 +249,8 @@ $set($threat([['Sample.Script', $path], ['Sample.Heur', $path, 'Hyper Detect Rep
 $has($send(1, $url)[1], ["Bitdefender&#039;s antivirus raised this alarm"], ['<form method="post" action="bitdefender_exclude', 'did not start'], 'an alarm of the antivirus');
 $has($send(1, $url, $post)[1], ['Choose one of the alerts.'], [], 'also when the form was open before');
 $same([], $state()['sent'], 'nothing sent for it');
+$set($threat([['Sample.Script', BD_TEST_AGENT, 'AntiMalware']]));
+$has($send(1, $url)[1], ['may have started', 'One may be another program with that name.'], ['<form method="post" action="bitdefender_exclude'], 'and that it may be another program');
 
 $set();
 $same(403, $send(1, $url, ['csrf' => str_repeat('0', 64)] + $post)[0], 'a wrong token');

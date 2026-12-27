@@ -418,7 +418,8 @@ const SCREEN_STATES = {
   'bitdefender_threat.php': [{ state: 'how-it-unfolded', query: 'client_id=10&incident=inc_00000000000000000000000000000001', connected: true, waitFor: '.bd-unfold', roles: ['tech'] },
     { state: 'several-computers', query: 'client_id=10&incident=inc_00000000000000000000000000000002', connected: true, waitFor: '.bd-unfold', roles: ['tech'] },
     { state: 'gone', query: 'client_id=10&incident=inc_00000000000000000000000000000009', connected: true, waitFor: '#bd-threat [role="status"]', roles: ['tech'] },
-    { state: 'set-off-by-our-agent', query: 'client_id=10&incident=inc_00000000000000000000000000000006', connected: true, waitFor: 'a[href^="bitdefender_exclude.php"]', roles: ['admin'] }],
+    { state: 'set-off-by-our-agent', query: 'client_id=10&incident=inc_00000000000000000000000000000006', connected: true, waitFor: 'a[href^="bitdefender_exclude.php"]', roles: ['admin'] },
+    { state: 'antivirus-on-our-agent', query: 'client_id=10&incident=inc_00000000000000000000000000000007', connected: true, waitFor: '#bd-threat a[href="bitdefender_exclusions.php"]', roles: ['admin'] }],
   // What the seed asked Bitdefender for decides whether a computer is cut off (mp_gallery_bitdefender_control() in screens_gallery_stubs.php).
   'bitdefender_isolate.php': [{ state: 'not-cut-off', query: 'id={agent.online_windows}', connected: true, waitFor: '#bd-do-isolate', roles: ['admin'] },
     { state: 'server', query: 'id={agent.fs}', connected: true, waitFor: '#bd-typed-name', roles: ['admin'] },

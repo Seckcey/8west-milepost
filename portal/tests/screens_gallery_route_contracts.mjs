@@ -106,6 +106,11 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
     assert.equal(await page.locator('#bitdefender-network a[href^="bitdefender_isolate.php?id="]').count(), 1, 'its computer can be cut off');
     assert.equal(await page.locator('#bd-threat a[href^="bitdefender_exclude.php?client_id=10&incident="]').count(), 1, 'and its alert excluded');
   }
+  if (screen === 'bitdefender_threat.php' && state === 'antivirus-on-our-agent') {
+    assert.equal(status, 200);
+    assert.equal(await page.locator('#bd-threat a[href^="bitdefender_exclude.php"]').count(), 0, 'nothing that would not work is offered');
+    assert.match(await page.locator('#bd-threat').innerText(), /Bitdefender's antivirus raised this alarm[\s\S]*set the threat to False positive in GravityZone/);
+  }
   if (screen === 'agent.php' && state === 'bitdefender-network') {
     const way = page.locator('#bitdefender-network a[href^="bitdefender_isolate.php?id="]');
     assert.deepEqual(await way.allInnerTexts(), [role === 'admin' ? 'Cut off from the network…' : 'Check whether it is cut off']);
@@ -161,9 +166,12 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
     if (state === 'none') assert.match(words, /Alerts from Milepost's own Agent \(0\)[\s\S]*Other exclusions in GravityZone \(0\)/);
     else if (state === 'no-answer') assert.match(words, /This does not mean that there are none\./);
     else if (state === 'no-js') assert.equal(await page.getByRole('link', { name: 'Show the exclusions', exact: true }).count(), 1, 'without the script a person asks for them');
-    else assert.match(words, /<b>text from a person stays text<\/b>/);
+    else {
+      assert.match(words, /<b>text from a person stays text<\/b>/);
+      assert.equal(await page.locator('#bd-exclusions article', { hasText: 'Has no effect' }).locator('h3').textContent(), 'Illusion.Sample.01@0A0A0A0A.16.1 Has no effect', 'only the one for an alert of the antivirus');
+    }
     if (state === 'before-removing') assert.match(await page.locator('#bd-exclusions details').first().textContent(), /It stays, so the alert stays excluded for \S/);
-    assert.deepEqual(counts, ['none', 'no-answer', 'no-js'].includes(state) ? [0, 0] : [6, role === 'admin' ? 3 : 0], 'one of ours is also for a client that Milepost does not know');
+    assert.deepEqual(counts, ['none', 'no-answer', 'no-js'].includes(state) ? [0, 0] : [7, role === 'admin' ? 4 : 0], 'one of ours is also for a client that Milepost does not know');
   }
   if (screen === 'clients.php' && role === 'admin') {
     if (state === 'add-client-more-options') {

@@ -179,7 +179,7 @@ tv_check(!str_contains($html, 'bitdefender_exclude.php') && str_contains($html, 
 $html = $page(['details' => ['cut' => [], 'detections' => [['nodes' => ['n2']] + $details['detections'][0]]] + $details, 'actions' => $can()]);
 tv_check(!str_contains($html, 'bitdefender_exclude.php') && str_contains($html, 'own Agent did not start a program that set off an alert here'), 'an alert of another program can not be excluded');
 $html = $page(['details' => ['cut' => [], 'detections' => [['by' => 'Hyper Detect Report'] + $own['detections'][0]]] + $own, 'actions' => $can()]);
-tv_check(!str_contains($html, 'bitdefender_exclude.php') && str_contains($html, "Bitdefender&#039;s antivirus raised this alarm") && str_contains($html, 'href="bitdefender_exclusions.php"') && str_contains($html, 'antivirus (HyperDetect)') && !str_contains($html, 'Hyper Detect Report'), 'an alarm of the antivirus can not be excluded, and the card says so');
+tv_check(!str_contains($html, 'bitdefender_exclude.php') && str_contains($html, "Bitdefender&#039;s antivirus raised this alarm") && str_contains($html, 'href="bitdefender_exclusions.php"') && str_contains($html, 'antivirus (HyperDetect)') && !str_contains($html, 'Hyper Detect Report') && str_contains($html, 'One may be another program with that name.'), 'an alarm of the antivirus can not be excluded, and the card says so');
 $html = $page(['details' => $own, 'actions' => $can(['admin' => false])]);
 tv_check(!str_contains($html, 'bitdefender_exclude.php') && !str_contains($html, 'Cut off from the network…') && str_contains($html, 'Check whether it is cut off'), 'a technician can only look');
 tv_check(!str_contains($page(['actions' => $can()]), 'bitdefender_exclude.php'), 'nor anybody before Bitdefender answered');

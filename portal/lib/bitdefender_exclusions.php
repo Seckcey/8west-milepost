@@ -14,7 +14,8 @@ const MP_BD_EXCLUSION_CLIENTS = 100;
 
 /** Said beside whatever is offered: a name alone is no proof, and anyone can give a program this one. */
 const MP_BD_EXCLUSION_ELSEWHERE = "A program named EightWestAgent.exe, like Milepost's own Agent, runs here from another folder. Treat this threat as a real one.";
-const MP_BD_EXCLUSION_UNSURE = "Bitdefender doesn't give the folder of every program named EightWestAgent.exe here. One may be another program with that name. If so, treat this threat as a real one: an exclusion would not stop that program's alerts, but it would hide this alert whenever Milepost's own Agent sets it off, for every client you choose.";
+const MP_BD_EXCLUSION_NO_FOLDER = "Bitdefender doesn't give the folder of every program named EightWestAgent.exe here. One may be another program with that name. If so, treat this threat as a real one";
+const MP_BD_EXCLUSION_UNSURE = MP_BD_EXCLUSION_NO_FOLDER . ": an exclusion would not stop that program's alerts, but it would hide this alert whenever Milepost's own Agent sets it off, for every client you choose.";
 
 /**
  * Whether an exclusion has no effect on this alert: these rules are for Bitdefender's EDR, and its antivirus makes a threat all the same.
@@ -157,7 +158,8 @@ function mp_bd_exclusion_none(array $details): string
 {
     if (mp_bd_exclusion_agents($details)['elsewhere']) return MP_BD_EXCLUSION_ELSEWHERE . ' Milepost excludes nothing here.';
     if (mp_bd_exclusion_antivirus($details)) {
-        return "Bitdefender's antivirus raised this alarm, on a program that Milepost's own Agent " . (mp_bd_exclusion_sure($details) ? 'started' : 'may have started') . ". An exclusion made here covers only alerts of Bitdefender's EDR, so it can't stop this one. If it was your own script or task, set the threat to False positive in GravityZone. If the alarm comes back every time it runs, switch that script or task off.";
+        [$verb, $doubt] = mp_bd_exclusion_sure($details) ? ['started', ''] : ['may have started', MP_BD_EXCLUSION_NO_FOLDER . '. '];
+        return "Bitdefender's antivirus raised this alarm, on a program that Milepost's own Agent $verb. An exclusion made here covers only alerts of Bitdefender's EDR, so it can't stop this one. {$doubt}If it was your own script or task, set the threat to False positive in GravityZone. If the alarm comes back every time it runs, switch that script or task off.";
     }
     if (mp_bd_exclusion_alerts($details, false) !== []) {
         return "Milepost's own Agent " . mp_bd_exclusion_verb($details) . " an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule can't have. Use GravityZone for it.";

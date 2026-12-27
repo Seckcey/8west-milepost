@@ -78,7 +78,7 @@ $csrf = csrf_token();
 <?php elseif ($review): $runnable=array_values(array_filter($review['preview_targets'],static fn(array $t): bool=>$t['state']==='pending')); ?>
 <section class="card sr-card">
   <h2><?= e($review['script']['script_name']) ?></h2>
-  <p><?= count($review['targets']) ?> <?= count($review['targets']) === 1 ? 'computer' : 'computers' ?> selected at <?= e($review['targets'][0]['client_name']) ?>. <strong><?= count($runnable) ?> can run this script.</strong></p>
+  <p><?= script_run_computers(count($review['targets'])) ?> selected at <?= e($review['targets'][0]['client_name']) ?>. <strong><?= count($runnable) ?> can run this script.</strong></p>
   <p>Version <?= (int)$review['script']['script_version'] ?>. Runs with administrator rights.</p>
   <?php if ($review['previous_script']): ?><div class="sr-notice" role="note">Use the latest version: version <?= (int)$review['previous_script']['script_version'] ?> → <?= (int)$review['script']['script_version'] ?>. This creates a new run and closes only the earlier run’s work that has never been sent. Already-sent work keeps its original version and results.</div>
   <div class="sr-compare"><?php script_run_script_details($review['previous_script'],'Previous version — exact text'); script_run_script_details($review['script'],'Latest approved version — exact text'); ?></div>
@@ -86,7 +86,7 @@ $csrf = csrf_token();
   <dl class="sr-facts">
     <div><dt>Offline computers</dt><dd><?= $review['options']['offline_policy']==='wait'?'Wait for them to check in':'Skip those offline when the run is created' ?></dd></div>
     <div><dt>Send waiting work within</dt><dd><?= e([3600=>'1 hour',14400=>'4 hours',86400=>'24 hours',604800=>'7 days'][$review['options']['deadline_seconds']]) ?> of starting the run</dd></div>
-    <div><dt>Sending at a time</dt><dd>Up to <?= (int)$review['options']['concurrency_limit'] ?> computers</dd></div>
+    <div><dt>Sending at a time</dt><dd>Up to <?= script_run_computers((int)$review['options']['concurrency_limit']) ?></dd></div>
   </dl>
   <p>Connectivity can change before you start. A computer included while online can still receive its script later, before the deadline. Scripts already sent may start or finish later.</p>
   <p>Sending pauses after 3 failed or unknown results, or 20% of evaluated outcomes, whichever happens first. An early first failure can pause the run. You can review and resume.</p>
@@ -95,7 +95,7 @@ $csrf = csrf_token();
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="create">
     <input type="hidden" name="request_key" value="<?= e($review['key']) ?>"><input type="hidden" name="request_hash" value="<?= e($review['hash']) ?>">
     <a class="btn btn-ghost" href="script_run_new.php?script=<?= $scriptId ?>&amp;client=<?= $clientId ?>">Back to selection</a>
-    <button class="btn btn-primary"><?= $review['options']['pilot_agent_id'] === null ? 'Run on '.count($runnable).(count($runnable) === 1 ? ' computer' : ' computers') : 'Run on the first computer' ?></button>
+    <button class="btn btn-primary"><?= $review['options']['pilot_agent_id'] === null ? 'Run on '.script_run_computers(count($runnable)) : 'Run on the first computer' ?></button>
   </form>
   <p class="muted small">This review expires in ten minutes.</p>
 </section>
