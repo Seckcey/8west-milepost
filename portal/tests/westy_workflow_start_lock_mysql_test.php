@@ -130,6 +130,35 @@ try {
     lock_check($competing === null && microtime(true) - $began >= 0.9, 'a queue that stays busy is still refused after the wait');
     diag_unlock($reader, $competing);
     diag_unlock($writer, $queueLock);
+
+    // One technician, one sign-in, two clicks: Approve waits for the queue, and Stop must not wait behind it.
+    mkdir($fixtureRoot . '/portal/public/api', 0700, true);
+    mkdir($fixtureRoot . '/portal/lib', 0700);
+    mkdir($fixtureRoot . '/sessions', 0700);
+    copy(__DIR__ . '/../public/api/assistant_queue.php', $fixtureRoot . '/portal/public/api/assistant_queue.php');
+    copy(__DIR__ . '/../lib/westy_diag_lock.php', $fixtureRoot . '/portal/lib/westy_diag_lock.php');
+    foreach (['auth.php', 'westy_diag_driver.php'] as $dependency) file_put_contents($fixtureRoot . '/portal/lib/' . $dependency, '<?php');
+    $click = static function (string $action) use ($fixtureRoot, $tid): array {
+        $process = proc_open([PHP_BINARY, __DIR__ . '/fixtures/westy_queue_request.php', $fixtureRoot . '/portal', $fixtureRoot . '/sessions', $action, (string)$tid],
+            [1 => ['pipe', 'w']], $pipes);
+        return [$process, $pipes[1]];
+    };
+    $ended = static function (array $request, float $seconds): bool {
+        for ($until = microtime(true) + $seconds; proc_get_status($request[0])['running']; usleep(20000)) if (microtime(true) >= $until) return false;
+        return true;
+    };
+    $queueLock = diag_lock($reader, 'queue');
+    $approve = $click('approve');
+    for ($waiting = 0, $until = microtime(true) + 4; $waiting === 0 && microtime(true) < $until; usleep(20000)) {
+        $waiting = (int)$writer->query("SELECT COUNT(*) FROM information_schema.processlist WHERE state='User lock'")->fetchColumn();
+    }
+    lock_check($waiting === 1, 'Approve waits for the busy queue');
+    $stop = $click('stop');
+    lock_check($ended($stop, 2) && !$ended($approve, 0), 'Stop with the same sign-in is answered while Approve still waits');
+    diag_unlock($reader, $queueLock);
+    lock_check(trim((string)stream_get_contents($approve[1])) === '400', 'Approve goes on as soon as the queue is free');
+    lock_check(trim((string)stream_get_contents($stop[1])) === '400', 'Stop reached the queue controls');
+    foreach ([$approve, $stop] as $request) { fclose($request[1]); proc_close($request[0]); }
 } finally {
     if ($writer instanceof PDO) { diag_unlock($writer, $newSessionLock); diag_unlock($writer, $startLock); }
     if ($reader instanceof PDO) diag_unlock($reader, $readerLock);
@@ -138,7 +167,10 @@ try {
     $actual = realpath($fixtureRoot); $temp = realpath(sys_get_temp_dir());
     if ($actual && $temp && str_starts_with($actual, $temp . DIRECTORY_SEPARATOR)
         && str_starts_with(basename($actual), 'mp-westy-lock-')) {
-        foreach (glob($actual . '/*.php') ?: [] as $file) unlink($file);
+        foreach (['/portal/public/api/*', '/portal/lib/*', '/sessions/*', '/*.php'] as $files) {
+            foreach (glob($actual . $files) ?: [] as $file) unlink($file);
+        }
+        foreach (['/portal/public/api', '/portal/public', '/portal/lib', '/portal', '/sessions'] as $dir) if (is_dir($actual . $dir)) rmdir($actual . $dir);
         rmdir($actual);
     }
 }

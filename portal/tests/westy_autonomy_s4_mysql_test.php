@@ -763,7 +763,16 @@ check($response->status===409&&($response->body['reason']??null)==='busy','a ses
 $other->query("SELECT RELEASE_ALL_LOCKS()");
 $response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>999999]);
 check($response->status===404&&!isset($response->body['reason']),'a real refusal is not called busy '.json_encode($response->body));
-westy_diag_session_close($p,1,$ordinarySid,'aborted',null);
+// Someone who lost access while the click waited sends and decides nothing. The kill switch still works.
+$p->exec('UPDATE users SET is_active=0 WHERE id=1');
+foreach([['action'=>'approve','session_id'=>$sid,'probe_id'=>$probe['id'],'script_sha256'=>$probe['script_sha256']],
+    ['action'=>'deny','session_id'=>$sid,'probe_id'=>$probe['id']],['action'=>'start','agent_id'=>3,'problem'=>'Synthetic']] as $post){
+    $response=s4m_diag_post($p,$root,$post);
+    check($response->status===403&&s4m_probe($p,$session,(int)$probe['id'])['decision']==='pending','access is checked again after the wait: '.$post['action'].' '.json_encode($response->body));
+}
+$response=s4m_diag_post($p,$root,['action'=>'abort','session_id'=>$ordinarySid]);
+check($response->status===200&&$response->body['status']==='aborted','and Stop still stops '.json_encode($response->body));
+$p->exec('UPDATE users SET is_active=1 WHERE id=1');
 $response=s4m_diag_post($p,$root,['action'=>'deny','session_id'=>$sid,'probe_id'=>$probe['id']]);
 check($response->status===200&&$GLOBALS['queue_provider_requests']===[]&&s4m_probe($p,$session,(int)$probe['id'])['decision']==='denied'&&westy_diag_session_get($p,1,$sid)['status']==='active','a no is saved, and the job goes on with it');
 // A question about the finished report waits for the AI, but the alert work does not wait with it.

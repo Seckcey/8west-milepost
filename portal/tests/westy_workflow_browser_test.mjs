@@ -229,7 +229,7 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
   page.on('console', message => {
     if (!['error','warning'].includes(message.type())) return;
     // A deliberately refused API response is a tested HTTP error, not a JS defect.
-    if (refusedPoll && message.text().includes('404 (Not Found)')
+    if (refusedPoll && message.text().includes(refusedPoll === 409 ? '409 (Conflict)' : '404 (Not Found)')
       && message.location().url.endsWith('/api/assistant_diag.php')) return;
     if (busy && message.text().includes('409 (Conflict)')
       && message.location().url.endsWith('/api/assistant_diag.php')) return;
@@ -254,7 +254,7 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
       requests.push(Object.fromEntries(body));
       const action = body.get('action');
       if (refusedPoll && action === 'poll') {
-        return route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({ok:false,error:'Session not found.'})});
+        return route.fulfill({status:refusedPoll,contentType:'application/json',body:JSON.stringify({ok:false,error:'Session not found.'})});
       }
       if (busyNow && action === 'poll') {
         return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({ok:false,reason:'busy',error:'Westy is updating this team’s queue. Try again in a moment.'})});
@@ -609,12 +609,15 @@ try {
     check(`continued ${status} history stops polling`,history.requests.length===count);
     await history.context.close();
   }
-  const refused = await newFixture({query:'session=101',refusedPoll:true});
-  await refused.page.getByText('Session not found.',{exact:true}).waitFor();
-  const refusedCount = refused.requests.length;
-  await refused.page.clock.runFor(8000);
-  check('a refused session stops polling and exposes no approval',refused.requests.length===refusedCount&&await refused.page.locator('#wd-approval button').count()===0);
-  await refused.context.close();
+  // Only a busy answer brings the page back. A real refusal stops it, with the same status code or another.
+  for (const status of [404, 409]) {
+    const refused = await newFixture({query:'session=101',refusedPoll:status});
+    await refused.page.getByText('Session not found.',{exact:true}).waitFor();
+    const refusedCount = refused.requests.length;
+    await refused.page.clock.runFor(8000);
+    check(`a session refused with ${status} stops polling and exposes no approval`,refused.requests.length===refusedCount&&await refused.page.locator('#wd-approval button').count()===0);
+    await refused.context.close();
+  }
   // Westy's minute job holds the queue for a moment. The page must come back by itself instead of stopping on it.
   const working = snapshot({status:'active',pending:null,probes:[{...probe(),decision:'auto',execution:{status:'running',exit_code:null}}]});
   const busy = await newFixture({query:'session=101',initial:working,busy:true});

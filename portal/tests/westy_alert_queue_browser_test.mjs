@@ -49,6 +49,7 @@ function current_user():?array {return isset($_SERVER['HTTP_X_FIXTURE_ANON'])?nu
 function require_login():array{return current_user()??[];}
 function tenant_require():int{return (int)($_SERVER['HTTP_X_FIXTURE_TENANT']??1);}
 function tenant_effective():int{return 1;}
+function tenant_bind(int $t):void{}
 function westy_policy_read(PDO $p,bool $lock=false):?array{return null;}
 function westy_workflow_current_readiness(PDO $p,array $a):array{return westy_workflow_readiness($a,westy_workflow_config(),true,false);}
 function tenant_prepare(PDO $db,string $sql,?int $t=null):PDOStatement{return $db->prepare($sql);}

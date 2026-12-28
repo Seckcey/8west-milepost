@@ -101,6 +101,10 @@ if (!$readOnlySnapshot && $actionLock === null) {
 }
 register_shutdown_function(static function () use ($pdo, $actionLock): void { diag_unlock($pdo, $actionLock); });
 if ($threatSession) diag_unlock($pdo, $queueLock);
+// Access or the assistant's approval can have been withdrawn while the click waited. Stop always works.
+if (!in_array($_POST['action'] ?? '', ['snapshot', 'poll', 'abort'], true) && !diag_workflow_actor_allowed($pdo, $tid, $uid)) {
+    json_err('The staff account or assistant approval changed. No command was sent.', 403);
+}
 
 /* ── Shared helpers ──────────────────────────────────────────────────────────────────────────── */
 
