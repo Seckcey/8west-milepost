@@ -29,6 +29,8 @@
   var feed = document.getElementById('wd-feed');
   var approvalSlot = document.getElementById('wd-approval');
   var reportSlot = document.getElementById('wd-report');
+  var actionErr = document.getElementById('wd-action-err');
+  var actionErrProbe = 0;   // the approval the message is about; 0 = Stop
   var abortBtn = document.getElementById('wd-abort');
   var resumeIn = document.getElementById('wd-resume');
   var levelSel = document.getElementById('wd-level');
@@ -51,6 +53,7 @@
 
   var sessionId = parseInt(root.getAttribute('data-session') || '0', 10) || 0;
   var timer = null;
+  var acting = 0;        // clicks still waiting for their answer; no check-in redraws the page under them
   var stopped = false;   // terminal status reached, or the server said stop — polling halts
 
   var STATUS_LABEL = {
@@ -98,6 +101,21 @@
     var target = slot || approvalSlot;
     target.innerHTML = '';
     target.appendChild(el('div', 'alert', msg));
+  }
+
+  /* A click can wait a few seconds for Westy's background work. The button says so until its answer is here. */
+  function waitOn(button, label) {
+    var was = button.textContent;
+    acting++;
+    button.disabled = true;
+    button.textContent = label;
+    return function () { acting--; button.disabled = false; button.textContent = was; };
+  }
+
+  /* An answer to Approve, Decline or Stop. It never replaces the approval card: the person still needs it. */
+  function showActionError(msg, probeId) {
+    showError(msg, actionErr);
+    actionErrProbe = probeId || 0;
   }
 
   function renderProbe(p) {
@@ -164,29 +182,32 @@
     approve.type = 'button';
     var deny = el('button', 'btn-ghost', 'Decline');
     deny.type = 'button';
-    var buttons = [approve, deny];
-    function disable(b) { for (var i = 0; i < buttons.length; i++) buttons[i].disabled = b; }
-
     approve.addEventListener('click', function () {
-      disable(true);
+      actionErr.textContent = '';
+      var answered = waitOn(approve, 'Approving…');
+      deny.disabled = true;
       post('approve', {
         session_id: sessionId, probe_id: pend.probe_id, script_sha256: pend.script_sha256
       }).then(function (res) {
+        answered(); deny.disabled = false;
         if (res.http === 200 && res.j && res.j.ok) { render(res.j); pollSoon(0); }
-        else { disable(false); showError((res.j && res.j.error) ? res.j.error : 'The approval did not stick — try again.'); }
-      }).catch(function () {
-        disable(false);
-        showError('Westy could not reach Milepost — check your connection and try again.');
+        else showActionError((res.j && res.j.error) ? res.j.error : 'Approve did not go through. Try again.', pend.probe_id);
+      }, function () {
+        answered(); deny.disabled = false;
+        showActionError('Westy could not reach Milepost — check your connection and try again.', pend.probe_id);
       });
     });
     deny.addEventListener('click', function () {
-      disable(true);
+      actionErr.textContent = '';
+      var answered = waitOn(deny, 'Declining…');
+      approve.disabled = true;
       post('deny', { session_id: sessionId, probe_id: pend.probe_id }).then(function (res) {
+        answered(); approve.disabled = false;
         if (res.http === 200 && res.j && res.j.ok) { render(res.j); pollSoon(0); }
-        else { disable(false); showError((res.j && res.j.error) ? res.j.error : 'The denial did not stick — try again.'); }
-      }).catch(function () {
-        disable(false);
-        showError('Westy could not reach Milepost — check your connection and try again.');
+        else showActionError((res.j && res.j.error) ? res.j.error : 'Decline did not go through. Try again.', pend.probe_id);
+      }, function () {
+        answered(); approve.disabled = false;
+        showActionError('Westy could not reach Milepost — check your connection and try again.', pend.probe_id);
       });
     });
     row.appendChild(approve);
@@ -294,6 +315,8 @@
     }
     var terminal = (j.status === 'done' || j.status === 'aborted' || j.status === 'error');
     abortBtn.hidden = readOnly || terminal;
+    // The message goes when what it was about is over.
+    if (terminal || (actionErrProbe && (!j.pending || j.pending.probe_id !== actionErrProbe))) actionErr.textContent = '';
     if (j.status === 'aborted') {
       feed.appendChild(el('p', 'muted small',
         'Session stopped. A command already sent may finish; Westy will send no new commands.'));
@@ -312,13 +335,16 @@
 
   function poll() {
     if (stopped || !sessionId) return;
+    if (acting) { pollSoon(); return; }
     var params = { session_id: sessionId };
     (readOnly ? post('snapshot', params) : post('poll', params)).then(function (res) {
       if (res.http === 200 && res.j && res.j.ok) {
-        render(res.j);
+        if (!acting) render(res.j);
         pollSoon();
         return;
       }
+      /* Westy's own background work holds the session for a moment. Nothing was refused: come back. */
+      if (res.http === 409 && res.j && res.j.reason === 'busy') { pollSoon(); return; }
       /* A refused poll (403 stale assistant approval, 404 unknown session, a 429 breather) is a
        * stop, not a retry loop — the reason is shown and a refresh resumes from server state. */
       stopped = true;
@@ -347,37 +373,39 @@
     var agentId = parseInt(agentSel.value || '0', 10) || 0;
     var problem = (problemIn.value || '').trim();
     if (!agentId || !problem) return;
-    startBtn.disabled = true;
+    startErr.textContent = '';
+    var answered = waitOn(startBtn, 'Starting…');
     post('start', { agent_id: agentId, problem: problem, alert_id: alertId }).then(function (res) {
+      answered();
       if (res.http === 200 && res.j && res.j.ok && res.j.session_id) {
         enterSession(parseInt(res.j.session_id, 10));
         render(res.j);
         pollSoon();
         return;
       }
-      startBtn.disabled = false;
       showError((res.j && res.j.error) ? res.j.error : 'Westy is unavailable right now — try again in a minute.', startErr);
       if (res.http === 409 && res.j && Number.isSafeInteger(res.j.historical_session_id) && res.j.historical_session_id > 0) {
         var historyLink = el('a', '', 'View the historical session');
         historyLink.href = '/westy_diag.php?session=' + res.j.historical_session_id;
         startErr.appendChild(document.createTextNode(' ')); startErr.appendChild(historyLink);
       }
-    }).catch(function () {
-      startBtn.disabled = false;
+    }, function () {
+      answered();
       showError('Westy could not reach Milepost — check your connection and try again.', startErr);
     });
   });
 
   abortBtn.addEventListener('click', function () {
     if (!sessionId) return;
-    abortBtn.disabled = true;
+    actionErr.textContent = '';
+    var answered = waitOn(abortBtn, 'Stopping…');
     post('abort', { session_id: sessionId }).then(function (res) {
-      abortBtn.disabled = false;
+      answered();
       if (res.http === 200 && res.j && res.j.ok) { stopped = true; render(res.j); }
-      else showError((res.j && res.j.error) ? res.j.error : 'The abort did not stick — try again.');
-    }).catch(function () {
-      abortBtn.disabled = false;
-      showError('Westy could not reach Milepost — check your connection and try again.');
+      else showActionError((res.j && res.j.error) ? res.j.error : 'Stop did not go through. Try again.');
+    }, function () {
+      answered();
+      showActionError('Westy could not reach Milepost — check your connection and try again.');
     });
   });
 
@@ -387,13 +415,14 @@
     ev.preventDefault();
     var q = (followupQ.value || '').trim();
     if (!q || !sessionId) return;
-    followupSend.disabled = true;
+    followupErr.textContent = '';
+    var answered = waitOn(followupSend, 'Asking…');
     post('followup', { session_id: sessionId, question: q }).then(function (res) {
-      followupSend.disabled = false;
+      answered();
       if (res.http === 200 && res.j && res.j.ok) { followupQ.value = ''; render(res.j); }
       else showError((res.j && res.j.error) ? res.j.error : 'That follow-up did not go through — try again.', followupErr);
-    }).catch(function () {
-      followupSend.disabled = false;
+    }, function () {
+      answered();
       showError('Westy could not reach Milepost — check your connection and try again.', followupErr);
     });
   });

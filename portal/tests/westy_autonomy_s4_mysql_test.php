@@ -56,12 +56,12 @@ function s4m_patch_action(PDO $pdo,string $root,string $action,string $kb=''):ar
         return $reply;
     });
 }
-function s4m_diag_post(PDO $pdo,string $root,array $post):S4mResponse
+function s4m_diag_post(PDO $pdo,string $root,array $post,string $page='assistant_diag.php'):S4mResponse
 {
-    $file=$root.'/public/api/assistant_diag.php';
+    $file=$root.'/public/api/'.$page;
     if(!is_dir(dirname($file)))mkdir(dirname($file),0700,true);
     // The controller's own functions exist already after the first request of this process.
-    $source=preg_replace_callback('/^function (\w+)\([\s\S]*?^\}\n/m',static fn(array $m):string=>function_exists($m[1])?'':$m[0],str_replace("\r\n","\n",file_get_contents(__DIR__.'/../public/api/assistant_diag.php')));
+    $source=preg_replace_callback('/^function (\w+)\([\s\S]*?^\}\n/m',static fn(array $m):string=>function_exists($m[1])?'':$m[0],str_replace("\r\n","\n",file_get_contents(__DIR__.'/../public/api/'.$page)));
     file_put_contents($file,strtr($source,[
         'json_out('=>'s4m_json_out(','json_err('=>'s4m_json_err(','register_shutdown_function('=>'s4m_on_shutdown(']));
     return s4m_post($pdo,static function()use($file,$post):S4mResponse{
@@ -738,6 +738,41 @@ check($response->status===200&&$response->body['status']==='active','looking nee
 $other->query("SELECT RELEASE_ALL_LOCKS()");
 $probe=westy_diag_probe_add($p,$sid,1,'Synthetic','Synthetic',$body,'read_only','pending',endpoint_terminal_alert_review($p,$session,$body,'Synthetic',[],$ordinary));
 westy_diag_session_set_open($p,1,$sid,'awaiting_approval');
+// The minute job is at work on the queue. A check-in is told so at once and comes back; a click waits a moment first. Neither changes anything.
+$ordinarySid=westy_diag_session_create($p,1,1,3,'Synthetic question','ask');
+$other->query("SELECT GET_LOCK('westy:1:queue',0)");
+$began=microtime(true);$response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>$ordinarySid]);
+check($response->status===409&&($response->body['reason']??null)==='busy'&&microtime(true)-$began<2,'a check-in during the job is told to come back '.json_encode($response->body));
+$began=microtime(true);$response=s4m_diag_post($p,$root,['action'=>'deny','session_id'=>$sid,'probe_id'=>$probe['id']]);
+check($response->status===409&&($response->body['reason']??null)==='busy'&&microtime(true)-$began>=4&&s4m_probe($p,$session,(int)$probe['id'])['decision']==='pending','a click waits for the job before it is refused '.json_encode($response->body));
+// The alert queue page waits the same way. Its safety controls never wait for the job.
+foreach(['start','approve','resume','retry'] as $action){
+    $began=microtime(true);$response=s4m_diag_post($p,$root,['action'=>$action,'queue_id'=>'none'],'assistant_queue.php');
+    check($response->status===409&&str_contains($response->body['error'],'Westy is busy right now')&&microtime(true)-$began>=4,'the queue page waits for the job: '.$action);
+}
+foreach(['snapshot','pause','stop','skip','deny'] as $action){
+    $began=microtime(true);$response=s4m_diag_post($p,$root,['action'=>$action,'queue_id'=>'none'],'assistant_queue.php');
+    check($response->status===400&&microtime(true)-$began<2,'the queue page does not wait: '.$action);
+}
+$other->query("SELECT RELEASE_ALL_LOCKS()");
+$response=s4m_diag_post($p,$root,['action'=>'approve','queue_id'=>'none'],'assistant_queue.php');
+check($response->status===400,'with the queue free a click goes straight on '.json_encode($response->body));
+$other->query("SELECT GET_LOCK('westy:1:session:$ordinarySid',0)");
+$response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>$ordinarySid]);
+check($response->status===409&&($response->body['reason']??null)==='busy','a session that is being updated is busy too '.json_encode($response->body));
+$other->query("SELECT RELEASE_ALL_LOCKS()");
+$response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>999999]);
+check($response->status===404&&!isset($response->body['reason']),'a real refusal is not called busy '.json_encode($response->body));
+// Someone who lost access while the click waited sends and decides nothing. The kill switch still works.
+$p->exec('UPDATE users SET is_active=0 WHERE id=1');
+foreach([['action'=>'approve','session_id'=>$sid,'probe_id'=>$probe['id'],'script_sha256'=>$probe['script_sha256']],
+    ['action'=>'deny','session_id'=>$sid,'probe_id'=>$probe['id']],['action'=>'start','agent_id'=>3,'problem'=>'Synthetic']] as $post){
+    $response=s4m_diag_post($p,$root,$post);
+    check($response->status===403&&s4m_probe($p,$session,(int)$probe['id'])['decision']==='pending','access is checked again after the wait: '.$post['action'].' '.json_encode($response->body));
+}
+$response=s4m_diag_post($p,$root,['action'=>'abort','session_id'=>$ordinarySid]);
+check($response->status===200&&$response->body['status']==='aborted','and Stop still stops '.json_encode($response->body));
+$p->exec('UPDATE users SET is_active=1 WHERE id=1');
 $response=s4m_diag_post($p,$root,['action'=>'deny','session_id'=>$sid,'probe_id'=>$probe['id']]);
 check($response->status===200&&$GLOBALS['queue_provider_requests']===[]&&s4m_probe($p,$session,(int)$probe['id'])['decision']==='denied'&&westy_diag_session_get($p,1,$sid)['status']==='active','a no is saved, and the job goes on with it');
 // A question about the finished report waits for the AI, but the alert work does not wait with it.

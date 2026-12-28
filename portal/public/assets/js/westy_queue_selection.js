@@ -15,7 +15,7 @@
       var box = boxes.find(function (b) { return Number(b.value) === id; });
       var li = document.createElement('li'); li.textContent = box.dataset.summary; list.append(li);
     });
-    start.disabled = pending || selected.length === 0; persist();
+    start.disabled = pending || selected.length === 0; start.textContent = pending ? 'Starting…' : 'Start Westy'; persist();
   }
   function change(next) {
     if (pending) return;
@@ -44,7 +44,7 @@
   document.getElementById('westy-clear-selection').addEventListener('click', function () { change([]); });
   start.addEventListener('click', async function () {
     if (pending || !selected.length) return;
-    requestKey = requestKey || crypto.randomUUID(); pending = true; render();
+    requestKey = requestKey || crypto.randomUUID(); pending = true; error.hidden = true; render();
     try {
       var response = await fetch('api/assistant_queue.php', { method: 'POST', credentials: 'same-origin', body: new URLSearchParams({ action: 'start', csrf: panel.dataset.csrf, request_key: requestKey, alert_ids: JSON.stringify(selected) }) });
       var data = await response.json();

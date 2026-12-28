@@ -77,8 +77,12 @@ if ($threatSession && $_POST['action'] === 'poll') {
     diag_snapshot($pdo, $tid, $uid, (int)$session['id'], null);
 }
 // Same lock order as the background worker and queue API: tenant queue, then agent/session.
-$queueLock = $readOnlySnapshot ? null : diag_lock($pdo, 'queue');
-if (!$readOnlySnapshot && $queueLock === null) json_err('Westy is updating this team’s queue. Try again in a moment.', 409);
+// The minute job holds the queue while it works. A click waits a moment for it; a check-in comes back by itself. 'busy' tells the
+// page that nothing was refused, so it keeps checking in.
+$queueLock = $readOnlySnapshot ? null : diag_lock($pdo, 'queue', ($_POST['action'] ?? '') === 'poll' ? 0 : 5);
+if (!$readOnlySnapshot && $queueLock === null) {
+    json_out(['ok' => false, 'reason' => 'busy', 'error' => 'Westy is busy right now. Nothing was changed. Try again in a moment.'], 409);
+}
 register_shutdown_function(static function () use ($pdo,$queueLock): void { diag_unlock($pdo,$queueLock); });
 if (($_POST['action'] ?? '') === 'start') {
     try { westy_queue_assert_start_free($pdo); }
@@ -92,9 +96,15 @@ if (($_POST['action'] ?? '') !== 'abort' && westy_workflow_enabled() && !westy_w
 $actionLock = $readOnlySnapshot ? null : diag_lock($pdo, (($_POST['action'] ?? '') === 'start')
     ? 'start-agent:' . (int)($_POST['agent_id'] ?? 0)
     : 'session:' . (int)($_POST['session_id'] ?? 0));
-if (!$readOnlySnapshot && $actionLock === null) json_err('Westy is already updating this session. Refresh in a moment.', 409);
+if (!$readOnlySnapshot && $actionLock === null) {
+    json_out(['ok' => false, 'reason' => 'busy', 'error' => 'Westy is still working on this session. Nothing was changed. Try again in a moment.'], 409);
+}
 register_shutdown_function(static function () use ($pdo, $actionLock): void { diag_unlock($pdo, $actionLock); });
 if ($threatSession) diag_unlock($pdo, $queueLock);
+// Access or the assistant's approval can have been withdrawn while the click waited. Stop always works.
+if (!in_array($_POST['action'] ?? '', ['snapshot', 'poll', 'abort'], true) && !diag_workflow_actor_allowed($pdo, $tid, $uid)) {
+    json_err('The staff account or assistant approval changed. No command was sent.', 403);
+}
 
 /* ── Shared helpers ──────────────────────────────────────────────────────────────────────────── */
 

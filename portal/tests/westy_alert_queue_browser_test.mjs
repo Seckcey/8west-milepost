@@ -49,6 +49,7 @@ function current_user():?array {return isset($_SERVER['HTTP_X_FIXTURE_ANON'])?nu
 function require_login():array{return current_user()??[];}
 function tenant_require():int{return (int)($_SERVER['HTTP_X_FIXTURE_TENANT']??1);}
 function tenant_effective():int{return 1;}
+function tenant_bind(int $t):void{}
 function westy_policy_read(PDO $p,bool $lock=false):?array{return null;}
 function westy_workflow_current_readiness(PDO $p,array $a):array{return westy_workflow_readiness($a,westy_workflow_config(),true,false);}
 function tenant_prepare(PDO $db,string $sql,?int $t=null):PDOStatement{return $db->prepare($sql);}
@@ -250,6 +251,24 @@ try {
    check((await page.locator('#westy-approval-target-2').textContent()).includes('Example Accounting'),'second approval identifies its own customer/device '+width);
    check(await page.evaluate(()=>new Set([...document.querySelectorAll('[id]')].map(e=>e.id)).size===document.querySelectorAll('[id]').length),'multiple cards have unique accessible IDs '+width);
    const sent=[];page.on('request',r=>{if(r.url().endsWith('assistant_queue.php'))sent.push(new URLSearchParams(r.postData()||''));});
+   // A click that finds Westy busy says it is waiting and leaves the other buttons usable. Its answer stays in view through the status reads.
+   let answer;const busyText='Westy is busy right now. Nothing was changed. Try again in a moment.';
+   const busyRoute=async route=>{
+    if(new URLSearchParams(route.request().postData()||'').get('action')!=='approve')return route.continue();
+    await new Promise(resolve=>{answer=resolve;});await route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({ok:false,error:busyText})});
+   };
+   await page.route('**/api/assistant_queue.php',busyRoute);
+   const waitingCard=page.locator('#westy-queue-approval-2');
+   await waitingCard.getByRole('button',{name:'Approve and run'}).click();
+   await waitingCard.getByRole('button',{name:'Working…',exact:true}).waitFor();
+   check(await waitingCard.getByRole('button',{name:'Decline',exact:true}).isEnabled()&&await page.getByRole('button',{name:'Stop',exact:true}).isEnabled(),'Stop and Decline stay usable while Approve waits '+width);
+   while(!answer)await page.waitForTimeout(20);answer();
+   await page.getByText(busyText,{exact:true}).waitFor();
+   check(await waitingCard.getByRole('button',{name:'Approve and run'}).isEnabled(),'after a busy answer Approve can be tried again '+width);
+   const read=page.waitForResponse(r=>r.url().endsWith('assistant_queue.php')&&r.ok(),{timeout:15000});await read;await page.waitForTimeout(100);
+   check(await page.locator('#westy-queue-error').evaluate((e,text)=>{const r=e.getBoundingClientRect();return !e.hidden&&e.textContent===text&&r.top>=0&&r.bottom<=innerHeight;},busyText),'the busy answer stays in view through a status read '+width);
+   await page.unroute('**/api/assistant_queue.php',busyRoute);
+   for(let i=errors.length-1;i>=0;i--)if(errors[i].includes('409 (Conflict)'))errors.splice(i,1);
    const second=page.locator('#westy-queue-approval-2');await second.getByRole('button',{name:'Approve and run'}).focus();
    await page.clock.install();await page.clock.runFor(5100);
    check(await second.getByRole('button',{name:'Approve and run'}).evaluate(e=>e===document.activeElement),'refresh preserves focus on the exact approval '+width);

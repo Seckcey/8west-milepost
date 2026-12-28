@@ -15,8 +15,12 @@ $action=(string)($_POST['action']??'snapshot');
 // Safety controls must preempt a slow provider turn. Their tenant transaction serializes with
 // dispatch/delivery; they do not need the worker's named driver lock or its network call to end.
 $needsLock=!in_array($action,['snapshot','pause','stop','skip','deny'],true);
-$lock=$needsLock?diag_lock($pdo,'queue'):null;
-if ($needsLock && $lock===null) json_err('Westy is updating this queue. Try again in a moment.',409);
+// The minute job holds the queue while it works. A click waits a moment for it, without holding this person's other clicks:
+// Stop must get through while Approve waits. The bound tenant keeps the session from reopening.
+tenant_bind($tid);
+if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
+$lock=$needsLock?diag_lock($pdo,'queue',5):null;
+if ($needsLock && $lock===null) json_err('Westy is busy right now. Nothing was changed. Try again in a moment.',409);
 register_shutdown_function(static function()use($pdo,$lock):void {diag_unlock($pdo,$lock);});
 try {
     if (!westy_queue_installed($pdo)) throw new WestyQueueRefused('storage_unavailable');

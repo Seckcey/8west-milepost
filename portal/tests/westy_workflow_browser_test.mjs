@@ -189,6 +189,8 @@ function probe(classification = 'read_only') {
     script, script_sha256: createHash('sha256').update(script).digest('hex'), class: classification };
 }
 
+const BUSY = 'Westy is busy right now. Nothing was changed. Try again in a moment.';
+
 function snapshot(overrides = {}) {
   return {
     ok: true, session_id: 101, status: 'awaiting_approval', permission: 'yolo',
@@ -218,17 +220,20 @@ function renderPage(query, renderer = 'render.php') {
   return rendered.stdout;
 }
 
-async function newFixture({ width = 1440, query = 'alert_id=42', initial = snapshot(), afterApprove = snapshot({status:'active',pending:null}), refusedPoll = false, hub = false } = {}) {
+async function newFixture({ width = 1440, query = 'alert_id=42', initial = snapshot(), afterApprove = snapshot({status:'active',pending:null}), refusedPoll = false, busy = false, busyClick = false, hub = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const page = await context.newPage();
   await page.clock.install();
   const requests = [];
   let current = initial;
+  let busyNow = busy, releaseClick = null;
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
     if (!['error','warning'].includes(message.type())) return;
     // A deliberately refused API response is a tested HTTP error, not a JS defect.
-    if (refusedPoll && message.text().includes('404 (Not Found)')
+    if (refusedPoll && message.text().includes(refusedPoll === 409 ? '409 (Conflict)' : '404 (Not Found)')
+      && message.location().url.endsWith('/api/assistant_diag.php')) return;
+    if ((busy || busyClick) && message.text().includes('409 (Conflict)')
       && message.location().url.endsWith('/api/assistant_diag.php')) return;
     errors.push(message.text());
   });
@@ -251,7 +256,14 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
       requests.push(Object.fromEntries(body));
       const action = body.get('action');
       if (refusedPoll && action === 'poll') {
-        return route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({ok:false,error:'Session not found.'})});
+        return route.fulfill({status:refusedPoll,contentType:'application/json',body:JSON.stringify({ok:false,error:'Session not found.'})});
+      }
+      if (busyNow && action === 'poll') {
+        return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({ok:false,reason:'busy',error:BUSY})});
+      }
+      if (busyClick && action !== 'poll') {
+        await new Promise(resolve => { releaseClick = resolve; });
+        return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({ok:false,reason:'busy',error:BUSY})});
       }
       if (action === 'approve') current = afterApprove;
       if (!['start','poll','snapshot','approve','deny','abort','followup'].includes(action)) unexpectedRequests.push(action);
@@ -268,7 +280,8 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
     return route.fulfill({status:404,body:''});
   });
   await page.goto(`http://milepost.fixture/${hub ? 'westy' : 'westy_diag'}.php?${query}`);
-  return { context, page, requests, setSnapshot: value => { current = value; } };
+  return { context, page, requests, setSnapshot: value => { current = value; }, setBusy: value => { busyNow = value; },
+    answerClick: async () => { while (!releaseClick) await page.waitForTimeout(20); releaseClick(); releaseClick = null; } };
 }
 
 async function nextPoll(fixture) {
@@ -603,12 +616,57 @@ try {
     check(`continued ${status} history stops polling`,history.requests.length===count);
     await history.context.close();
   }
-  const refused = await newFixture({query:'session=101',refusedPoll:true});
-  await refused.page.getByText('Session not found.',{exact:true}).waitFor();
-  const refusedCount = refused.requests.length;
-  await refused.page.clock.runFor(8000);
-  check('a refused session stops polling and exposes no approval',refused.requests.length===refusedCount&&await refused.page.locator('#wd-approval button').count()===0);
-  await refused.context.close();
+  // Only a busy answer brings the page back. A real refusal stops it, with the same status code or another.
+  for (const status of [404, 409]) {
+    const refused = await newFixture({query:'session=101',refusedPoll:status});
+    await refused.page.getByText('Session not found.',{exact:true}).waitFor();
+    const refusedCount = refused.requests.length;
+    await refused.page.clock.runFor(8000);
+    check(`a session refused with ${status} stops polling and exposes no approval`,refused.requests.length===refusedCount&&await refused.page.locator('#wd-approval button').count()===0);
+    await refused.context.close();
+  }
+  // Westy's minute job holds the queue for a moment. The page must come back by itself instead of stopping on it.
+  const working = snapshot({status:'active',pending:null,probes:[{...probe(),decision:'auto',execution:{status:'running',exit_code:null}}]});
+  const busy = await newFixture({query:'session=101',initial:working,busy:true});
+  // The page sets its next check-in only after it has read the answer, so move its clock on until the check-in is there.
+  const checkIns = async count => {
+    for (let step = 0; step < 200 && busy.requests.length < count; step++) {
+      await busy.page.clock.runFor(500);
+      await busy.page.waitForTimeout(20);
+    }
+  };
+  await checkIns(3);
+  check('a busy queue keeps the page checking in',busy.requests.length>=3&&busy.requests.every(request=>request.action==='poll'));
+  check('a busy queue shows no error',!(await busy.page.locator('#wd-session-card').innerText()).includes('Try again in a moment'));
+  busy.setBusy(false);
+  busy.setSnapshot(snapshot({status:'done',diagnostic_outcome:'completed',pending:null,workflow:null,report:'The restarts come from a graphics driver.'}));
+  await checkIns(busy.requests.length + 2);
+  await busy.page.getByText('The restarts come from a graphics driver.',{exact:true}).waitFor();
+  check('the report appears after the busy moment without a refresh',true);
+  await busy.context.close();
+  // A click that finds Westy busy says it is waiting, then leaves the card, its script and both buttons for another try.
+  const clicked = await newFixture({query:'session=101',busyClick:true});
+  const slot = clicked.page.locator('#wd-approval'), told = clicked.page.locator('#wd-action-err');
+  for (const [name, waiting] of [['Approve and run','Approving…'],['Decline','Declining…']]) {
+    await slot.getByRole('button',{name,exact:true}).click();
+    await slot.getByRole('button',{name:waiting,exact:true}).waitFor();
+    const during = clicked.requests.length;
+    await clicked.page.clock.runFor(8000);
+    check(`${name} says it is waiting and no check-in redraws the card`,clicked.requests.length===during&&await slot.getByRole('button',{name:waiting,exact:true}).isDisabled());
+    await clicked.answerClick();
+    await told.getByText(BUSY,{exact:true}).waitFor();
+    check(`a busy answer to ${name} keeps the script and the buttons`,(await slot.locator('pre').innerText()).includes('Spooler')&&await slot.getByRole('button',{name:'Approve and run',exact:true}).isEnabled()&&await slot.getByRole('button',{name:'Decline',exact:true}).isEnabled());
+  }
+  await nextPoll(clicked);
+  check('the message stays through the next check-in',await told.getByText(BUSY,{exact:true}).isVisible());
+  await clicked.page.locator('#wd-abort').click();
+  await clicked.answerClick();
+  await told.getByText(BUSY,{exact:true}).waitFor();
+  check('a busy answer to Stop keeps the card too',await slot.getByRole('button',{name:'Approve and run',exact:true}).isEnabled()&&await clicked.page.locator('#wd-abort').innerText()==='Stop');
+  clicked.setSnapshot(snapshot({status:'done',diagnostic_outcome:'completed',pending:null,workflow:null,report:'Finished.'}));
+  for (let step = 0; step < 100 && await told.innerText() !== ''; step++) { await clicked.page.clock.runFor(500); await clicked.page.waitForTimeout(20); }
+  check('the message goes when the session is over',await told.innerText()==='');
+  await clicked.context.close();
   check('no request escaped the isolated fixture origin',unexpectedRequests.length===0,JSON.stringify(unexpectedRequests));
   check('the real diagnostic script had no unexpected browser errors',errors.length===0,JSON.stringify(errors));
   console.log(`Westy workflow browser: ${checks.length} passed. Screenshots: ${SCREENSHOTS}`);
