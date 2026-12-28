@@ -618,20 +618,19 @@ try {
   // Westy's minute job holds the queue for a moment. The page must come back by itself instead of stopping on it.
   const working = snapshot({status:'active',pending:null,probes:[{...probe(),decision:'auto',execution:{status:'running',exit_code:null}}]});
   const busy = await newFixture({query:'session=101',initial:working,busy:true});
-  const busyReply = () => busy.page.waitForResponse(response => response.url().endsWith('/api/assistant_diag.php'));
-  while (!busy.requests.length) await busy.page.waitForTimeout(20);
-  for (let round = 0; round < 2; round++) {
-    const answered = busyReply();
-    await busy.page.clock.runFor(2600);
-    await answered;
-  }
+  // The page sets its next check-in only after it has read the answer, so move its clock on until the check-in is there.
+  const checkIns = async count => {
+    for (let step = 0; step < 200 && busy.requests.length < count; step++) {
+      await busy.page.clock.runFor(500);
+      await busy.page.waitForTimeout(20);
+    }
+  };
+  await checkIns(3);
   check('a busy queue keeps the page checking in',busy.requests.length>=3&&busy.requests.every(request=>request.action==='poll'));
   check('a busy queue shows no error',!(await busy.page.locator('#wd-session-card').innerText()).includes('Try again in a moment'));
   busy.setBusy(false);
   busy.setSnapshot(snapshot({status:'done',diagnostic_outcome:'completed',pending:null,workflow:null,report:'The restarts come from a graphics driver.'}));
-  const recovered = busyReply();
-  await busy.page.clock.runFor(2600);
-  await recovered;
+  await checkIns(busy.requests.length + 2);
   await busy.page.getByText('The restarts come from a graphics driver.',{exact:true}).waitFor();
   check('the report appears after the busy moment without a refresh',true);
   await busy.context.close();

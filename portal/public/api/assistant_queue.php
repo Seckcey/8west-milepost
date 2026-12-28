@@ -15,7 +15,8 @@ $action=(string)($_POST['action']??'snapshot');
 // Safety controls must preempt a slow provider turn. Their tenant transaction serializes with
 // dispatch/delivery; they do not need the worker's named driver lock or its network call to end.
 $needsLock=!in_array($action,['snapshot','pause','stop','skip','deny'],true);
-$lock=$needsLock?diag_lock($pdo,'queue'):null;
+// The minute job holds the queue while it works. A click waits a moment for it.
+$lock=$needsLock?diag_lock($pdo,'queue',5):null;
 if ($needsLock && $lock===null) json_err('Westy is updating this queue. Try again in a moment.',409);
 register_shutdown_function(static function()use($pdo,$lock):void {diag_unlock($pdo,$lock);});
 try {
