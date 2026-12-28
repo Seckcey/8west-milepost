@@ -150,7 +150,7 @@ try {
     $queueLock = diag_lock($reader, 'queue');
     $approve = $click('approve');
     for ($waiting = 0, $until = microtime(true) + 4; $waiting === 0 && microtime(true) < $until; usleep(20000)) {
-        $waiting = (int)$writer->query("SELECT COUNT(*) FROM information_schema.processlist WHERE state='User lock'")->fetchColumn();
+        $waiting = (int)$writer->query("SELECT COUNT(*) FROM information_schema.processlist WHERE state='User lock' AND info LIKE '%westy:$tid:queue%'")->fetchColumn();
     }
     lock_check($waiting === 1, 'Approve waits for the busy queue');
     $stop = $click('stop');

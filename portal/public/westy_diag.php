@@ -256,7 +256,7 @@ layout_header('Westy Troubleshooting', $user);
       <p class="muted small">Your Westy permission: <strong class="<?= $levelMeta['red'] ? 'westy-perm-yolo' : '' ?>"><?= e($levelMeta['label']) ?></strong>
         — <?= e($levelMeta['desc']) ?> Change it in <a class="btn-ghost" href="account.php">My preferences</a>.</p>
       <?php endif; ?>
-      <div id="wd-start-err"></div>
+      <div id="wd-start-err" role="alert"></div>
       <?php if ($workflowMode): ?><p class="muted small">Updated Windows computers can run ordinary checks and maintenance after an independent review. Dangerous or disruptive actions show their exact script for your approval. Older computers retain reviewed-check restrictions; an unavailable runtime waits until it reconnects.</p><?php endif; ?>
       <button class="btn-primary" id="wd-start"<?= $anyOnline && $workflowReady ? '' : ' disabled' ?>><?= $workflowMode ? 'Ask Westy to troubleshoot this alert' : 'Start diagnosing' ?></button>
     </form>
@@ -280,6 +280,7 @@ layout_header('Westy Troubleshooting', $user);
     <p class="muted small" id="wd-agent-line"></p>
     <div id="wd-workflow-status" role="status" aria-live="polite"></div>
     <div class="wd-feed" id="wd-feed" aria-live="polite"></div>
+    <div id="wd-action-err" role="alert"></div>
     <div id="wd-approval"></div>
     <div id="wd-report"></div>
 
@@ -294,7 +295,7 @@ layout_header('Westy Troubleshooting', $user);
           <textarea id="wd-followup-q" rows="2" maxlength="2000" required
             placeholder="e.g. Which of these should I fix first, and how?"></textarea>
         </label>
-        <div id="wd-followup-err"></div>
+        <div id="wd-followup-err" role="alert"></div>
         <button class="btn-sm btn-primary" id="wd-followup-send">Ask Westy</button>
         <p class="muted small" id="wd-followup-left"></p>
         <p class="muted small">Westy answers from this session's evidence only — it cannot run new

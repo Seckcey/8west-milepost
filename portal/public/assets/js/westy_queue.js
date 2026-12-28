@@ -11,6 +11,8 @@
   var approvalHost = document.createElement('div');
   approvalTemplate.replaceWith(approvalHost);
   var error = document.getElementById('westy-queue-error');
+  // The click an error message is about. It stays through the status reads until the next click, or until its button is gone.
+  var clickError = null;
   function node(tag, text, className) {
     var el = document.createElement(tag); el.textContent = text;
     if (className) el.className = className; return el;
@@ -41,6 +43,9 @@
     var known = { active: ['Working', 'tag tag-running'], draining: ['Finishing', 'tag tag-running'], pending: ['Waiting its turn', 'tag'],
       deferred: ['Put aside', 'tag'], skipped: ['Skipped', 'tag'], completed: ['Done', 'tag tag-done'], done: ['Done', 'tag tag-done'] };
     return known[item.status] || [String(item.status).replaceAll('_', ' '), 'tag'];
+  }
+  function sameButton(command, item, approval) {
+    return Array.from(root.querySelectorAll('button[data-command]')).find(function (b) { return b.dataset.command === command && b.dataset.item === item && b.dataset.approval === approval; });
   }
   function render(data) {
     var focused = document.activeElement && document.activeElement.closest('button[data-command]');
@@ -103,11 +108,15 @@
       approvalHost.append(card);
     });
     if (focusCommand && focusItem) {
-      var replacement = Array.from(root.querySelectorAll('button[data-command]')).find(function (b) { return b.dataset.command === focusCommand && b.dataset.item === focusItem && b.dataset.approval === focusApproval; });
+      var replacement = sameButton(focusCommand, focusItem, focusApproval);
       if (replacement) replacement.focus({ preventScroll: true });
     }
+    if (clickError) {
+      var about = sameButton(clickError.command, clickError.item, clickError.approval);
+      if (!about || about.hidden) { clickError = null; error.hidden = true; }
+    }
   }
-  async function request(action, extra) {
+  async function request(action, extra, clicked) {
     var snapshot = action === 'snapshot';
     var safety = ['pause', 'stop', 'skip', 'deny'].includes(action);
     if (snapshot && (reading || writing)) return;
@@ -116,7 +125,7 @@
     // A later control also supersedes a pending approval response in this browser.
     if (!snapshot && reading) { reading.abort(); reading = null; }
     var controller = new AbortController(), id = ++sequence;
-    if (snapshot) reading = controller; else writing = { id: id, action: action };
+    if (snapshot) reading = controller; else { writing = { id: id, action: action }; clickError = null; error.hidden = true; }
     var timeout = setTimeout(function () { controller.abort(); }, 20000);
     var body = new URLSearchParams(Object.assign({ action: action, queue_id: root.dataset.queue, csrf: root.dataset.csrf }, extra || {}));
     try {
@@ -126,9 +135,11 @@
       var answered = Date.parse(response.headers.get('Date') || '');
       if (answered) serverAhead = answered - Date.now();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Westy could not confirm the request.');
-      error.hidden = true; render(data);
+      if (!clickError) error.hidden = true;
+      render(data);
     } catch (e) {
-      if (id !== sequence) return;
+      if (id !== sequence || (snapshot && clickError)) return;
+      if (!snapshot) clickError = clicked;
       error.textContent = e.name === 'AbortError' ? 'The request timed out. Saved work remains tracked; refresh its status before retrying.' : e.message;
       error.hidden = false;
     } finally {
@@ -138,7 +149,7 @@
     }
   }
   root.addEventListener('click', function (event) {
-    var b = event.target.closest('button[data-command]'); if (!b || !current) return;
+    var b = event.target.closest('button[data-command]'); if (!b || !current || b.getAttribute('aria-busy') === 'true') return;
     var action = b.dataset.command, extra = {};
     if (action === 'skip-current') { action = 'skip'; extra.item_id = b.dataset.item; }
     if (b.dataset.item) extra.item_id = b.dataset.item;
@@ -147,7 +158,12 @@
       if (!approval) return;
       extra.approval_id = approval.id; extra.script_sha256 = approval.script_sha256;
     }
-    request(action, extra);
+    // The button says it is working until its answer is here. It stays focusable, and every other button stays usable.
+    var label = b.textContent;
+    b.setAttribute('aria-busy', 'true'); b.textContent = 'Working…';
+    request(action, extra, { command: b.dataset.command, item: b.dataset.item, approval: b.dataset.approval }).then(function () {
+      b.removeAttribute('aria-busy'); b.textContent = label;
+    });
   });
   request('snapshot');
   setInterval(function () {

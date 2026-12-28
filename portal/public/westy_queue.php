@@ -14,7 +14,7 @@ try {
 } catch (WestyQueueRefused $e) {http_response_code(409);exit(e($e->getMessage()));}
 layout_header('Westy alert queue',$user);
 ?>
-<link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
+<link rel="stylesheet" href="assets/css/westy_queue.css?v=20261228">
 <link rel="stylesheet" href="assets/css/approval.css?v=<?= e(MP_ASSET_VER) ?>">
 <div class="westy-queue" id="westy-queue" data-queue="<?= e($queue['id']) ?>" data-csrf="<?= e(csrf_token()) ?>">
   <?php mp_page_head('Westy alert queue', [

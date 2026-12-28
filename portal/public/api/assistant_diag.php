@@ -81,7 +81,7 @@ if ($threatSession && $_POST['action'] === 'poll') {
 // page that nothing was refused, so it keeps checking in.
 $queueLock = $readOnlySnapshot ? null : diag_lock($pdo, 'queue', ($_POST['action'] ?? '') === 'poll' ? 0 : 5);
 if (!$readOnlySnapshot && $queueLock === null) {
-    json_out(['ok' => false, 'reason' => 'busy', 'error' => 'Westy is updating this team’s queue. Try again in a moment.'], 409);
+    json_out(['ok' => false, 'reason' => 'busy', 'error' => 'Westy is busy right now. Nothing was changed. Try again in a moment.'], 409);
 }
 register_shutdown_function(static function () use ($pdo,$queueLock): void { diag_unlock($pdo,$queueLock); });
 if (($_POST['action'] ?? '') === 'start') {
@@ -97,7 +97,7 @@ $actionLock = $readOnlySnapshot ? null : diag_lock($pdo, (($_POST['action'] ?? '
     ? 'start-agent:' . (int)($_POST['agent_id'] ?? 0)
     : 'session:' . (int)($_POST['session_id'] ?? 0));
 if (!$readOnlySnapshot && $actionLock === null) {
-    json_out(['ok' => false, 'reason' => 'busy', 'error' => 'Westy is already updating this session. Try again in a moment.'], 409);
+    json_out(['ok' => false, 'reason' => 'busy', 'error' => 'Westy is still working on this session. Nothing was changed. Try again in a moment.'], 409);
 }
 register_shutdown_function(static function () use ($pdo, $actionLock): void { diag_unlock($pdo, $actionLock); });
 if ($threatSession) diag_unlock($pdo, $queueLock);

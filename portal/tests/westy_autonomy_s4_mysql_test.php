@@ -748,7 +748,7 @@ check($response->status===409&&($response->body['reason']??null)==='busy'&&micro
 // The alert queue page waits the same way. Its safety controls never wait for the job.
 foreach(['start','approve','resume','retry'] as $action){
     $began=microtime(true);$response=s4m_diag_post($p,$root,['action'=>$action,'queue_id'=>'none'],'assistant_queue.php');
-    check($response->status===409&&str_contains($response->body['error'],'updating this queue')&&microtime(true)-$began>=4,'the queue page waits for the job: '.$action);
+    check($response->status===409&&str_contains($response->body['error'],'Westy is busy right now')&&microtime(true)-$began>=4,'the queue page waits for the job: '.$action);
 }
 foreach(['snapshot','pause','stop','skip','deny'] as $action){
     $began=microtime(true);$response=s4m_diag_post($p,$root,['action'=>$action,'queue_id'=>'none'],'assistant_queue.php');

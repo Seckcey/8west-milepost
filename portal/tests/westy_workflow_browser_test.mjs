@@ -189,6 +189,8 @@ function probe(classification = 'read_only') {
     script, script_sha256: createHash('sha256').update(script).digest('hex'), class: classification };
 }
 
+const BUSY = 'Westy is busy right now. Nothing was changed. Try again in a moment.';
+
 function snapshot(overrides = {}) {
   return {
     ok: true, session_id: 101, status: 'awaiting_approval', permission: 'yolo',
@@ -218,20 +220,20 @@ function renderPage(query, renderer = 'render.php') {
   return rendered.stdout;
 }
 
-async function newFixture({ width = 1440, query = 'alert_id=42', initial = snapshot(), afterApprove = snapshot({status:'active',pending:null}), refusedPoll = false, busy = false, hub = false } = {}) {
+async function newFixture({ width = 1440, query = 'alert_id=42', initial = snapshot(), afterApprove = snapshot({status:'active',pending:null}), refusedPoll = false, busy = false, busyClick = false, hub = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const page = await context.newPage();
   await page.clock.install();
   const requests = [];
   let current = initial;
-  let busyNow = busy;
+  let busyNow = busy, releaseClick = null;
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
     if (!['error','warning'].includes(message.type())) return;
     // A deliberately refused API response is a tested HTTP error, not a JS defect.
     if (refusedPoll && message.text().includes(refusedPoll === 409 ? '409 (Conflict)' : '404 (Not Found)')
       && message.location().url.endsWith('/api/assistant_diag.php')) return;
-    if (busy && message.text().includes('409 (Conflict)')
+    if ((busy || busyClick) && message.text().includes('409 (Conflict)')
       && message.location().url.endsWith('/api/assistant_diag.php')) return;
     errors.push(message.text());
   });
@@ -257,7 +259,11 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
         return route.fulfill({status:refusedPoll,contentType:'application/json',body:JSON.stringify({ok:false,error:'Session not found.'})});
       }
       if (busyNow && action === 'poll') {
-        return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({ok:false,reason:'busy',error:'Westy is updating this team’s queue. Try again in a moment.'})});
+        return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({ok:false,reason:'busy',error:BUSY})});
+      }
+      if (busyClick && action !== 'poll') {
+        await new Promise(resolve => { releaseClick = resolve; });
+        return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({ok:false,reason:'busy',error:BUSY})});
       }
       if (action === 'approve') current = afterApprove;
       if (!['start','poll','snapshot','approve','deny','abort','followup'].includes(action)) unexpectedRequests.push(action);
@@ -274,7 +280,8 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
     return route.fulfill({status:404,body:''});
   });
   await page.goto(`http://milepost.fixture/${hub ? 'westy' : 'westy_diag'}.php?${query}`);
-  return { context, page, requests, setSnapshot: value => { current = value; }, setBusy: value => { busyNow = value; } };
+  return { context, page, requests, setSnapshot: value => { current = value; }, setBusy: value => { busyNow = value; },
+    answerClick: async () => { while (!releaseClick) await page.waitForTimeout(20); releaseClick(); releaseClick = null; } };
 }
 
 async function nextPoll(fixture) {
@@ -637,6 +644,29 @@ try {
   await busy.page.getByText('The restarts come from a graphics driver.',{exact:true}).waitFor();
   check('the report appears after the busy moment without a refresh',true);
   await busy.context.close();
+  // A click that finds Westy busy says it is waiting, then leaves the card, its script and both buttons for another try.
+  const clicked = await newFixture({query:'session=101',busyClick:true});
+  const slot = clicked.page.locator('#wd-approval'), told = clicked.page.locator('#wd-action-err');
+  for (const [name, waiting] of [['Approve and run','Approving…'],['Decline','Declining…']]) {
+    await slot.getByRole('button',{name,exact:true}).click();
+    await slot.getByRole('button',{name:waiting,exact:true}).waitFor();
+    const during = clicked.requests.length;
+    await clicked.page.clock.runFor(8000);
+    check(`${name} says it is waiting and no check-in redraws the card`,clicked.requests.length===during&&await slot.getByRole('button',{name:waiting,exact:true}).isDisabled());
+    await clicked.answerClick();
+    await told.getByText(BUSY,{exact:true}).waitFor();
+    check(`a busy answer to ${name} keeps the script and the buttons`,(await slot.locator('pre').innerText()).includes('Spooler')&&await slot.getByRole('button',{name:'Approve and run',exact:true}).isEnabled()&&await slot.getByRole('button',{name:'Decline',exact:true}).isEnabled());
+  }
+  await nextPoll(clicked);
+  check('the message stays through the next check-in',await told.getByText(BUSY,{exact:true}).isVisible());
+  await clicked.page.locator('#wd-abort').click();
+  await clicked.answerClick();
+  await told.getByText(BUSY,{exact:true}).waitFor();
+  check('a busy answer to Stop keeps the card too',await slot.getByRole('button',{name:'Approve and run',exact:true}).isEnabled()&&await clicked.page.locator('#wd-abort').innerText()==='Stop');
+  clicked.setSnapshot(snapshot({status:'done',diagnostic_outcome:'completed',pending:null,workflow:null,report:'Finished.'}));
+  for (let step = 0; step < 100 && await told.innerText() !== ''; step++) { await clicked.page.clock.runFor(500); await clicked.page.waitForTimeout(20); }
+  check('the message goes when the session is over',await told.innerText()==='');
+  await clicked.context.close();
   check('no request escaped the isolated fixture origin',unexpectedRequests.length===0,JSON.stringify(unexpectedRequests));
   check('the real diagnostic script had no unexpected browser errors',errors.length===0,JSON.stringify(errors));
   console.log(`Westy workflow browser: ${checks.length} passed. Screenshots: ${SCREENSHOTS}`);

@@ -146,7 +146,7 @@ $renderViews = static function (bool $first) use ($openCount, $historyCount, $ig
 layout_header('Needs attention', $user);
 ?>
 <link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-workfirst5">
-<link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
+<link rel="stylesheet" href="assets/css/westy_queue.css?v=20261228">
 <div class="attention-page">
 <div class="page-head attention-head">
   <div class="attention-head-copy">

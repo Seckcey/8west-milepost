@@ -1,5 +1,7 @@
 .westy-queue { max-width: 1100px; margin: 0 auto; }
 .westy-queue .card, .westy-selection { padding: 20px; margin-bottom: 20px; }
+/* The answer to a click stays in view on a long page. */
+#westy-queue-error { position: sticky; top: 8px; z-index: 5; }
 .westy-queue-controls, .westy-selection-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .westy-queue-items { padding: 0; list-style: none; }
 .westy-queue-items > li { border: 1px solid var(--border, #50657a); border-radius: 12px; padding: 18px; margin: 12px 0; }

@@ -20,7 +20,7 @@ $needsLock=!in_array($action,['snapshot','pause','stop','skip','deny'],true);
 tenant_bind($tid);
 if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
 $lock=$needsLock?diag_lock($pdo,'queue',5):null;
-if ($needsLock && $lock===null) json_err('Westy is updating this queue. Try again in a moment.',409);
+if ($needsLock && $lock===null) json_err('Westy is busy right now. Nothing was changed. Try again in a moment.',409);
 register_shutdown_function(static function()use($pdo,$lock):void {diag_unlock($pdo,$lock);});
 try {
     if (!westy_queue_installed($pdo)) throw new WestyQueueRefused('storage_unavailable');
