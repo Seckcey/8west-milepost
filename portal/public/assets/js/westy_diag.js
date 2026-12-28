@@ -319,6 +319,8 @@
         pollSoon();
         return;
       }
+      /* Westy's own background work holds the session for a moment. Nothing was refused: come back. */
+      if (res.http === 409 && res.j && res.j.reason === 'busy') { pollSoon(); return; }
       /* A refused poll (403 stale assistant approval, 404 unknown session, a 429 breather) is a
        * stop, not a retry loop — the reason is shown and a refresh resumes from server state. */
       stopped = true;

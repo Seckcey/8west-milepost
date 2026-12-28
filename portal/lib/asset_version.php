@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261226-run-button');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261228-westy-busy');

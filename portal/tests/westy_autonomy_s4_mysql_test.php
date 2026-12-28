@@ -738,6 +738,21 @@ check($response->status===200&&$response->body['status']==='active','looking nee
 $other->query("SELECT RELEASE_ALL_LOCKS()");
 $probe=westy_diag_probe_add($p,$sid,1,'Synthetic','Synthetic',$body,'read_only','pending',endpoint_terminal_alert_review($p,$session,$body,'Synthetic',[],$ordinary));
 westy_diag_session_set_open($p,1,$sid,'awaiting_approval');
+// The minute job is at work on the queue. A check-in is told so at once and comes back; a click waits a moment first. Neither changes anything.
+$ordinarySid=westy_diag_session_create($p,1,1,3,'Synthetic question','ask');
+$other->query("SELECT GET_LOCK('westy:1:queue',0)");
+$began=microtime(true);$response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>$ordinarySid]);
+check($response->status===409&&($response->body['reason']??null)==='busy'&&microtime(true)-$began<2,'a check-in during the job is told to come back '.json_encode($response->body));
+$began=microtime(true);$response=s4m_diag_post($p,$root,['action'=>'deny','session_id'=>$sid,'probe_id'=>$probe['id']]);
+check($response->status===409&&($response->body['reason']??null)==='busy'&&microtime(true)-$began>=4&&s4m_probe($p,$session,(int)$probe['id'])['decision']==='pending','a click waits for the job before it is refused '.json_encode($response->body));
+$other->query("SELECT RELEASE_ALL_LOCKS()");
+$other->query("SELECT GET_LOCK('westy:1:session:$ordinarySid',0)");
+$response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>$ordinarySid]);
+check($response->status===409&&($response->body['reason']??null)==='busy','a session that is being updated is busy too '.json_encode($response->body));
+$other->query("SELECT RELEASE_ALL_LOCKS()");
+$response=s4m_diag_post($p,$root,['action'=>'poll','session_id'=>999999]);
+check($response->status===404&&!isset($response->body['reason']),'a real refusal is not called busy '.json_encode($response->body));
+westy_diag_session_close($p,1,$ordinarySid,'aborted',null);
 $response=s4m_diag_post($p,$root,['action'=>'deny','session_id'=>$sid,'probe_id'=>$probe['id']]);
 check($response->status===200&&$GLOBALS['queue_provider_requests']===[]&&s4m_probe($p,$session,(int)$probe['id'])['decision']==='denied'&&westy_diag_session_get($p,1,$sid)['status']==='active','a no is saved, and the job goes on with it');
 // A question about the finished report waits for the AI, but the alert work does not wait with it.

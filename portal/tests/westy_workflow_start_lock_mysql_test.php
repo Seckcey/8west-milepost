@@ -10,6 +10,15 @@ $port = (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306);
 $user = (string)(getenv('MILEPOST_TEST_DB_USER') ?: '');
 $password = (string)(getenv('MILEPOST_TEST_DB_PASS') ?: '');
 $base = (string)(getenv('MILEPOST_TEST_DB_NAME') ?: '');
+// The background job of the waiting proof below: a second process that holds a lock for a moment.
+if (($argv[1] ?? '') === '--hold') {
+    $holder = new PDO("mysql:host=$host;port=$port;charset=utf8mb4", $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $take = $holder->prepare('SELECT GET_LOCK(?,0)');
+    $take->execute([$argv[2]]);
+    echo $take->fetchColumn(), "\n";
+    usleep(1000000);
+    exit(0);
+}
 if ($host === '' || $user === '' || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES'
     || preg_match('/^[A-Za-z0-9_]*test[A-Za-z0-9_]*$/i', $base) !== 1 || strlen($base) > 35) {
     fwrite(STDERR, "Requires explicit disposable test database environment\n"); exit(2);
@@ -106,6 +115,21 @@ try {
     diag_unlock($writer, $newSessionLock); $newSessionLock = null;
     $readerLock = diag_lock($reader, 'session:' . $sid);
     lock_check($readerLock !== null, 'worker acquires the session only after the initial driver releases it');
+
+    // The minute job holds the queue for a moment. A person's click waits for it, other callers do not.
+    $holder = proc_open([PHP_BINARY, __FILE__, '--hold', 'westy:' . $tid . ':queue'], [1 => ['pipe', 'w']], $pipes);
+    lock_check(is_resource($holder) && trim((string)fgets($pipes[1])) === '1', 'the background job holds the queue');
+    $began = microtime(true);
+    lock_check(diag_lock($writer, 'queue') === null && microtime(true) - $began < 0.5, 'without a wait a busy queue is refused at once');
+    $queueLock = diag_lock($writer, 'queue', 5);
+    lock_check($queueLock !== null && microtime(true) - $began < 4, 'a short wait gets the queue as soon as the job lets go');
+    fclose($pipes[1]);
+    proc_close($holder);
+    $began = microtime(true);
+    $competing = diag_lock($reader, 'queue', 1);
+    lock_check($competing === null && microtime(true) - $began >= 0.9, 'a queue that stays busy is still refused after the wait');
+    diag_unlock($reader, $competing);
+    diag_unlock($writer, $queueLock);
 } finally {
     if ($writer instanceof PDO) { diag_unlock($writer, $newSessionLock); diag_unlock($writer, $startLock); }
     if ($reader instanceof PDO) diag_unlock($reader, $readerLock);

@@ -218,17 +218,20 @@ function renderPage(query, renderer = 'render.php') {
   return rendered.stdout;
 }
 
-async function newFixture({ width = 1440, query = 'alert_id=42', initial = snapshot(), afterApprove = snapshot({status:'active',pending:null}), refusedPoll = false, hub = false } = {}) {
+async function newFixture({ width = 1440, query = 'alert_id=42', initial = snapshot(), afterApprove = snapshot({status:'active',pending:null}), refusedPoll = false, busy = false, hub = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const page = await context.newPage();
   await page.clock.install();
   const requests = [];
   let current = initial;
+  let busyNow = busy;
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
     if (!['error','warning'].includes(message.type())) return;
     // A deliberately refused API response is a tested HTTP error, not a JS defect.
     if (refusedPoll && message.text().includes('404 (Not Found)')
+      && message.location().url.endsWith('/api/assistant_diag.php')) return;
+    if (busy && message.text().includes('409 (Conflict)')
       && message.location().url.endsWith('/api/assistant_diag.php')) return;
     errors.push(message.text());
   });
@@ -253,6 +256,9 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
       if (refusedPoll && action === 'poll') {
         return route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({ok:false,error:'Session not found.'})});
       }
+      if (busyNow && action === 'poll') {
+        return route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({ok:false,reason:'busy',error:'Westy is updating this team’s queue. Try again in a moment.'})});
+      }
       if (action === 'approve') current = afterApprove;
       if (!['start','poll','snapshot','approve','deny','abort','followup'].includes(action)) unexpectedRequests.push(action);
       return route.fulfill({contentType:'application/json',body:JSON.stringify(current)});
@@ -268,7 +274,7 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
     return route.fulfill({status:404,body:''});
   });
   await page.goto(`http://milepost.fixture/${hub ? 'westy' : 'westy_diag'}.php?${query}`);
-  return { context, page, requests, setSnapshot: value => { current = value; } };
+  return { context, page, requests, setSnapshot: value => { current = value; }, setBusy: value => { busyNow = value; } };
 }
 
 async function nextPoll(fixture) {
@@ -609,6 +615,26 @@ try {
   await refused.page.clock.runFor(8000);
   check('a refused session stops polling and exposes no approval',refused.requests.length===refusedCount&&await refused.page.locator('#wd-approval button').count()===0);
   await refused.context.close();
+  // Westy's minute job holds the queue for a moment. The page must come back by itself instead of stopping on it.
+  const working = snapshot({status:'active',pending:null,probes:[{...probe(),decision:'auto',execution:{status:'running',exit_code:null}}]});
+  const busy = await newFixture({query:'session=101',initial:working,busy:true});
+  const busyReply = () => busy.page.waitForResponse(response => response.url().endsWith('/api/assistant_diag.php'));
+  while (!busy.requests.length) await busy.page.waitForTimeout(20);
+  for (let round = 0; round < 2; round++) {
+    const answered = busyReply();
+    await busy.page.clock.runFor(2600);
+    await answered;
+  }
+  check('a busy queue keeps the page checking in',busy.requests.length>=3&&busy.requests.every(request=>request.action==='poll'));
+  check('a busy queue shows no error',!(await busy.page.locator('#wd-session-card').innerText()).includes('Try again in a moment'));
+  busy.setBusy(false);
+  busy.setSnapshot(snapshot({status:'done',diagnostic_outcome:'completed',pending:null,workflow:null,report:'The restarts come from a graphics driver.'}));
+  const recovered = busyReply();
+  await busy.page.clock.runFor(2600);
+  await recovered;
+  await busy.page.getByText('The restarts come from a graphics driver.',{exact:true}).waitFor();
+  check('the report appears after the busy moment without a refresh',true);
+  await busy.context.close();
   check('no request escaped the isolated fixture origin',unexpectedRequests.length===0,JSON.stringify(unexpectedRequests));
   check('the real diagnostic script had no unexpected browser errors',errors.length===0,JSON.stringify(errors));
   console.log(`Westy workflow browser: ${checks.length} passed. Screenshots: ${SCREENSHOTS}`);
