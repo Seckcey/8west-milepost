@@ -67,8 +67,10 @@ $one = static fn(array $crash) => $read($answer(['crashes' => [$crash], 'drivers
 foreach ([
     [['d1', ['named' => 'contoso.sys', 'in4' => 'fabrikam.sys']], ['driver' => 'contoso.sys', 'how' => 'named by Windows']],
     [['d1', ['named' => 'storport.sys', 'in4' => 'fabrikam.sys']], ['driver' => 'fabrikam.sys', 'how' => 'found at the crash address']],
-    [['1a', ['in4' => 'fabrikam.sys']], ['driver' => null, 'how' => 'no driver can be told']],          // that parameter of 1a is no code address
-    [['d1', ['in2' => 'fabrikam.sys']], ['driver' => null, 'how' => 'no driver can be told']],
+    [['7f', ['in4' => 'fabrikam.sys']], ['driver' => 'fabrikam.sys', 'how' => 'found at the crash address']],                      // seen in a real crash file
+    [['1a', ['in4' => 'fabrikam.sys']], ['driver' => 'fabrikam.sys', 'how' => 'a parameter of the crash points into it, a hint']],  // that parameter of 1a is no code address
+    [['d1', ['in2' => 'fabrikam.sys', 'in4' => 'storport.sys']], ['driver' => 'fabrikam.sys', 'how' => 'a parameter of the crash points into it, a hint', 'part_of_windows' => 'storport.sys']],
+    [['1a', ['in1' => 'fabrikam.sys', 'in3' => 'storport.sys']], ['driver' => null, 'how' => 'no driver can be told']],
     [['d1', ['in4' => 'storport.sys', 'stack' => 'contoso.sys|fabrikam.sys']], ['driver' => 'contoso.sys, fabrikam.sys', 'how' => 'only seen on the stack, a hint', 'part_of_windows' => 'storport.sys']],
     [['d1', ['in4' => 'ntoskrnl.exe']], ['driver' => null, 'how' => 'a part of Windows, seldom the cause', 'part_of_windows' => 'ntoskrnl.exe']],
 ] as [[$code, $more], $want]) {

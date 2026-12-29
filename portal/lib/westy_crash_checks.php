@@ -19,7 +19,7 @@ function westy_crash_instruction(): string
     return 'Named checks: put [{"check":"crash_dumps"}] in probe_script, with nothing else in it, and Milepost runs its own reviewed script. '
         . json_encode(westy_crash_checks(), JSON_UNESCAPED_SLASHES)
         . ' Use it for blue screens, stop codes and unexplained restarts, instead of a script of your own that opens crash files. In its answer "how" says how far a driver can be trusted: '
-        . 'named by Windows or found at the crash address is strong, seen on the stack is only a hint, and a part of Windows is seldom the cause. '
+        . 'named by Windows or found at the crash address is strong, one that a parameter points into or that is seen on the stack is only a hint, and a part of Windows is seldom the cause. '
         . 'Several different stop codes on one computer suggest memory or other hardware; say that this is a lead and not proof.';
 }
 
@@ -168,7 +168,7 @@ function westy_crash_codes(): array
     return [
         'a' => ['IRQL_NOT_LESS_OR_EQUAL', 4], '1a' => ['MEMORY_MANAGEMENT', 0], '1e' => ['KMODE_EXCEPTION_NOT_HANDLED', 2], '24' => ['NTFS_FILE_SYSTEM', 0],
         '3b' => ['SYSTEM_SERVICE_EXCEPTION', 2], '4e' => ['PFN_LIST_CORRUPT', 0], '50' => ['PAGE_FAULT_IN_NONPAGED_AREA', 3], '77' => ['KERNEL_STACK_INPAGE_ERROR', 0],
-        '7a' => ['KERNEL_DATA_INPAGE_ERROR', 0], '7b' => ['INACCESSIBLE_BOOT_DEVICE', 0], '7e' => ['SYSTEM_THREAD_EXCEPTION_NOT_HANDLED', 2], '7f' => ['UNEXPECTED_KERNEL_MODE_TRAP', 0],
+        '7a' => ['KERNEL_DATA_INPAGE_ERROR', 0], '7b' => ['INACCESSIBLE_BOOT_DEVICE', 0], '7e' => ['SYSTEM_THREAD_EXCEPTION_NOT_HANDLED', 2], '7f' => ['UNEXPECTED_KERNEL_MODE_TRAP', 4],
         '8e' => ['KERNEL_MODE_EXCEPTION_NOT_HANDLED', 2], '9c' => ['MACHINE_CHECK_EXCEPTION', 0], '9f' => ['DRIVER_POWER_STATE_FAILURE', 0], 'be' => ['ATTEMPTED_WRITE_TO_READONLY_MEMORY', 0],
         'c1' => ['SPECIAL_POOL_DETECTED_MEMORY_CORRUPTION', 0], 'c2' => ['BAD_POOL_CALLER', 0], 'c4' => ['DRIVER_VERIFIER_DETECTED_VIOLATION', 0], 'c5' => ['DRIVER_CORRUPTED_EXPOOL', 4],
         'd1' => ['DRIVER_IRQL_NOT_LESS_OR_EQUAL', 4], 'e2' => ['MANUALLY_INITIATED_CRASH', 0], 'ef' => ['CRITICAL_PROCESS_DIED', 0], 'f4' => ['CRITICAL_OBJECT_TERMINATION', 0],
@@ -192,6 +192,8 @@ function westy_crash_driver(array $crash, array $windows): array
     }
     // A part of Windows is where a crash shows, and seldom why. What else was on the stack tells more.
     $part = $crash['named'] ?? $at;
+    // Another parameter that points into a driver. The computer does not search the stack then, so this must not be lost.
+    foreach (['in2', 'in3', 'in4'] as $in) if (isset($crash[$in]) && !isset($windows[$crash[$in]])) return ['driver' => $crash[$in], 'how' => 'a parameter of the crash points into it, a hint'] + ($part === null ? [] : ['part_of_windows' => $part]);
     if (isset($crash['stack'])) return ['driver' => str_replace('|', ', ', $crash['stack']), 'how' => 'only seen on the stack, a hint'] + ($part === null ? [] : ['part_of_windows' => $part]);
     return $part === null ? ['how' => 'no driver can be told'] : ['part_of_windows' => $part, 'how' => 'a part of Windows, seldom the cause'];
 }
