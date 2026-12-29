@@ -91,6 +91,14 @@ jobs:
           $path = Join-Path $env:RUNNER_TEMP 'eventlog-checks.txt'
           [IO.File]::WriteAllBytes($path, $bytes)
           php portal/tests/westy_eventlog_verdict_test.php --parse-checks $path $digest
+      - name: Exercise the blue screen check on made-up crash files, and read its answers with the server
+        shell: powershell
+        run: |
+          ./portal/tests/westy_crash_check_test.ps1
+          $path = Join-Path $env:RUNNER_TEMP 'crash-answers.txt'
+          [IO.File]::WriteAllLines($path, [string[]]@(./portal/tests/westy_crash_check_test.ps1 -Emit))
+          php portal/tests/westy_crash_checks_test.php --answers $path
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Exercise the data-drive Recycle Bin cleanup on a temporary drive
         shell: powershell
         run: ./portal/tests/repair_data_drive_test.ps1
@@ -161,6 +169,7 @@ jobs:
           php portal/tests/bitdefender_modules_test.php
           php portal/tests/bitdefender_threats_view_test.php
           php portal/tests/westy_threat_checks_test.php
+          php portal/tests/westy_crash_checks_test.php
           php portal/tests/westy_threat_facts_test.php
           php portal/tests/westy_threat_report_test.php
           php portal/tests/westy_threat_view_test.php

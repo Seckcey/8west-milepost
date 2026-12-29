@@ -196,9 +196,13 @@ function westy_diag_turn_normalize($data): array
     if (mb_strlen($script) > 8192) return ['ok' => false, 'error' => 'probe_script exceeded 8192 characters', 'turn' => null];
     if(str_starts_with($script,'[')){
         require_once __DIR__.'/endpoint_shell_policy.php';
-        try{$script=endpoint_shell_compile(json_decode($script,true,16,JSON_THROW_ON_ERROR));}
+        require_once __DIR__.'/westy_crash_checks.php';
+        try{$named=westy_crash_check_compile($script);}
+        catch(InvalidArgumentException $e){return ['ok'=>false,'error'=>'invalid named check: '.$e->getMessage(),'turn'=>null];}
+        try{$script=$named??endpoint_shell_compile(json_decode($script,true,16,JSON_THROW_ON_ERROR));}
         catch(Throwable $e){return ['ok'=>false,'error'=>'invalid diagnostic command pipeline: '.endpoint_shell_rule($e),'turn'=>null];}
-        if(strlen($script)>8192)return ['ok'=>false,'error'=>'compiled diagnostic pipeline exceeded the limit','turn'=>null];
+        // The length of a script Milepost wrote itself is not one of the model.
+        if($named===null&&strlen($script)>8192)return ['ok'=>false,'error'=>'compiled diagnostic pipeline exceeded the limit','turn'=>null];
     }
     if ($hyp === '') return ['ok' => false, 'error' => 'a probe without a stated hypothesis is never run (spec §1 audit trail)', 'turn' => null];
     return ['ok' => true, 'error' => null, 'turn' => [

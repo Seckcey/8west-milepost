@@ -15,6 +15,7 @@ require_once __DIR__ . '/westy_autonomy.php';
 require_once __DIR__ . '/westy_untrusted.php';
 require_once __DIR__ . '/westy_diag_lock.php';
 require_once __DIR__ . '/westy_threat.php';
+require_once __DIR__ . '/westy_crash_checks.php';
 
 /** The answer of the planner in a threat investigation. The model names a check, and Milepost writes the script. */
 function diag_threat_turn(mixed $data,array $files):array
@@ -150,6 +151,7 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
         $body = (string)($job['output'] ?? '');
         // Stored as every AI and person may read it: the planner, the reviewer and the page all take it from there.
         if (westy_threat_for_session($pdo,$sid)!==null) { require_once __DIR__.'/westy_threat_checks.php'; $body=westy_threat_answer($body,substr((string)westy_threat_check_identity((string)$exec['script']),7),(string)$exec['script']); }
+        elseif (westy_crash_check_identity((string)$exec['script'])!==null) $body=westy_crash_answer($body,(string)$exec['script']);
         if ($job['status'] !== 'done' || $job['exit_code'] === null || (int)$job['exit_code'] !== 0) {
             $body = '[job status: ' . $job['status'] . ', exit code: ' . ($job['exit_code'] ?? 'unknown') . "]\n" . $body;
         }
@@ -480,6 +482,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     if ($threat===null&&($terminal||$workflow||westy_policy_read($pdo)!==null)) {
         $instructions[]='Reviewed diagnostic scripts (use exact bytes for automatic checks): '.json_encode(westy_workflow_checks(),JSON_UNESCAPED_SLASHES);
         $instructions[]='You may put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (literal string array; switches use []). One source followed by up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates it. Values must be plain printable ASCII, at most 200 characters each; a count is 1 to 100; properties are plain names. For a name with other characters, send an ordinary script instead; a technician approves it. Catalog: '.json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
+        $instructions[]=westy_crash_instruction();
     }
     // Server-written planner guidance is an instruction; the device facts beside it stay data.
     foreach($adaptive['instructions']??[] as $line)$instructions[]=$line;
@@ -644,7 +647,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 return null;
             }
             $class='read_only';
-        } elseif (endpoint_shell_script_plan((string)$t['probe_script'])!==null) $class='read_only';
+        } elseif (endpoint_shell_script_plan((string)$t['probe_script'])!==null||westy_crash_check_identity((string)$t['probe_script'])!==null) $class='read_only';
         if (!in_array($class, ['read_only', 'mutating', 'unknown'], true)) $class = 'unknown';   // fail closed
         $seq   = $count + 1;
         // Decided here, before a reviewer or a person sees it. The gate, the reservation and the delivery decide it again.
