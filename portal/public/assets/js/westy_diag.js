@@ -29,6 +29,9 @@
   var feed = document.getElementById('wd-feed');
   var approvalSlot = document.getElementById('wd-approval');
   var reportSlot = document.getElementById('wd-report');
+  var memorySlot = document.getElementById('wd-memory');
+  var memoryShown = '';   // what the memory test card shows, so a check-in does not draw it again under a click
+  var memoryOpen = false;
   var actionErr = document.getElementById('wd-action-err');
   var actionErrProbe = 0;   // the approval the message is about; 0 = Stop
   var abortBtn = document.getElementById('wd-abort');
@@ -163,7 +166,7 @@
     head.appendChild(el('span', 'tag tag-queued', 'Needs your approval'));
     card.appendChild(head);
     card.appendChild(el('h3', null,
-      pend.class === 'read_only' ? 'Westy wants your approval for this check' : pend.class === 'unknown'
+      pend.memory_test ? 'Westy wants to schedule a memory test' : pend.class === 'read_only' ? 'Westy wants your approval for this check' : pend.class === 'unknown'
         ? 'Westy wants to run a script it could not prove is read-only'
         : 'Westy wants to run a script that changes this computer'));
     if (pend.hypothesis || pend.explanation) {
@@ -179,7 +182,7 @@
     card.appendChild(pre);
 
     var row = el('div', 'westy-card-actions mp-approval-actions');
-    var approve = el('button', 'btn-primary', 'Approve and run');
+    var approve = el('button', 'btn-primary', pend.memory_test ? 'Approve and schedule' : 'Approve and run');
     approve.type = 'button';
     var deny = el('button', 'btn-ghost', 'Decline');
     deny.type = 'button';
@@ -215,6 +218,60 @@
     row.appendChild(deny);
     card.appendChild(row);
     approvalSlot.appendChild(card);
+  }
+
+  /* The Windows memory test of this session: where it stands, then the result. The server writes the words. */
+  function renderMemory(m) {
+    var now = JSON.stringify(m || null);
+    memoryOpen = !!m && m.step !== 'ended';
+    if (now === memoryShown) return;
+    memoryShown = now;
+    memorySlot.innerHTML = '';
+    if (!m) return;
+    var card = el('div', 'card wd-memory-card');
+    card.dataset.outcome = m.outcome || m.step;
+    card.appendChild(el('h3', null, m.title));
+    card.appendChild(el('p', null, m.text));
+    var facts = el('dl', 'wd-memory-times');
+    [['Approved', m.scheduled_at], ['Canceled if not restarted by', m.cancels_at], ['Ended', m.ended_at]].forEach(function (pair) {
+      if (!pair[1]) return;
+      facts.appendChild(el('dt', null, pair[0]));
+      facts.appendChild(el('dd', null, new Date(pair[1]).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })));
+    });
+    if (facts.childNodes.length) card.appendChild(facts);
+    if (m.can_cancel) {
+      var err = el('div'); err.setAttribute('role', 'alert');
+      var cancel = el('button', 'btn-sm btn-ghost', 'Cancel the memory test');
+      cancel.type = 'button';
+      cancel.addEventListener('click', function () {
+        err.textContent = '';
+        var answered = waitOn(cancel, 'Canceling…');
+        post('memory_test_cancel', { session_id: sessionId, memory_test_id: m.id }).then(function (res) {
+          answered();
+          if (res.http === 200 && res.j && res.j.ok) { renderMemory(res.j.memory_test); pollMemory(); }
+          else showError((res.j && res.j.error) ? res.j.error : 'Cancel did not go through. Try again.', err);
+        }, function () {
+          answered();
+          showError('Westy could not reach Milepost — check your connection and try again.', err);
+        });
+      });
+      card.appendChild(cancel);
+      card.appendChild(err);
+    }
+    memorySlot.appendChild(card);
+  }
+
+  /* The case can be over long before somebody restarts the computer. Then only this card is kept up to date. */
+  function pollMemory() {
+    if (!stopped || !memoryOpen || !sessionId) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(function () {
+      if (acting) { pollMemory(); return; }
+      post('snapshot', { session_id: sessionId }).then(function (res) {
+        if (res.http === 200 && res.j && res.j.ok && !acting) renderMemory(res.j.memory_test);
+        if (res.http === 200 || res.http >= 500) pollMemory();
+      }, pollMemory);
+    }, 30000);
   }
 
   function renderReport(text, inconclusive) {
@@ -259,6 +316,7 @@
       feed.appendChild(el('p', 'muted small', 'Westy is forming its first hypothesis…'));
     }
     if (j.pending) renderApproval(j.pending); else approvalSlot.innerHTML = '';
+    renderMemory(j.memory_test);
     if (j.report) renderReport(j.report, inconclusive); else reportSlot.innerHTML = '';
     var claimRefused = j.workflow && (j.workflow.state === 'ticket_handled' || j.workflow.state === 'claim_conflict');
     if (workflowStatus) {
@@ -326,6 +384,7 @@
     else if (j.status === 'error' && j.error) showError(j.error);
     if (terminal) stopped = !(j.workflow && !j.workflow.needs_operator
       && (j.workflow.handoff_pending || j.workflow.state === 'working' || j.workflow.state === 'unclaimed'));
+    pollMemory();
   }
 
   function pollSoon(ms) {

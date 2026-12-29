@@ -444,6 +444,7 @@ function westy_diag_public_outcome(string $status, array $probes): ?string
 /** The pending-approval card of the same contract: the EXACT script + its sha256 the UI renders and posts back. PURE. */
 function westy_diag_pending_card(array $row): array
 {
+    require_once __DIR__ . '/westy_memory_test.php';
     return [
         'probe_id'      => (int)($row['id'] ?? 0),
         'seq'           => (int)($row['seq'] ?? 0),
@@ -452,6 +453,7 @@ function westy_diag_pending_card(array $row): array
         'script'        => (string)($row['script'] ?? ''),
         'script_sha256' => (string)($row['script_sha256'] ?? ''),
         'class'         => (string)($row['class'] ?? 'unknown'),
+        'memory_test'   => westy_memory_identity((string)($row['script'] ?? '')) === 'schedule',
     ];
 }
 

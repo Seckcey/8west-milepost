@@ -285,6 +285,7 @@ function tenant_scoped_tables(): array
         'westy_hardware_issues',
         'westy_lesson_case_marks',
         'westy_lessons',
+        'westy_memory_tests',
         'westy_provider_health',
         'westy_queue_approvals',
         'westy_recipe_overrides',
@@ -2018,6 +2019,19 @@ function mp_tenant_lifecycle_atomic(
                     }
                     if ($which === 1) $counts['westy_threats_stopped'] = $threats->rowCount();
                 }
+            }
+
+            // The same job follows the memory tests. A test that is set runs at the next restart, and nobody reads its result.
+            if (mp_lifecycle_optional_tables_present($pdo,
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='westy_memory_tests'",
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='westy_memory_tests'", 1)) {
+                $endedAt = gmdate('Y-m-d H:i:s');
+                $memory = $pdo->prepare("UPDATE westy_memory_tests SET step='ended', outcome='left', open_key=NULL, ended_at=?, told_at=?, next_at=NULL WHERE tenant_id=? AND step<>'ended'");
+                if (!$memory instanceof PDOStatement || $memory->execute([$endedAt, $endedAt, $tenantId]) !== true) throw new TenantLifecycleInvalid('tenant memory-test shutdown failed');
+                $counts['westy_memory_tests_ended'] = $memory->rowCount();
+                // One that is being sent now may still arrive. It is never sent again, also when the tenant comes back.
+                $mails = $pdo->prepare("UPDATE westy_memory_tests SET mail_state=CASE mail_state WHEN 'pending' THEN '' ELSE 'unknown' END, next_at=NULL WHERE tenant_id=? AND mail_state IN ('pending','sending')");
+                if (!$mails instanceof PDOStatement || $mails->execute([$tenantId]) !== true) throw new TenantLifecycleInvalid('tenant memory-test shutdown failed');
             }
 
             $tools = $pdo->prepare(

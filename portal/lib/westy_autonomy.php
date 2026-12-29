@@ -27,7 +27,7 @@ function westy_autonomy_min(array $levels):string
 function westy_autonomy_class(string $script,?array $stage=null):string
 {
     $identity=westy_autonomy_identity($script,$stage);
-    return $identity===null?'C4':($identity['class']==='C2-updates'?'C2-updates':'C0');
+    return $identity===null?'C4':match($identity['class']){'C2-updates'=>'C2-updates','person_only'=>'C3',default=>'C0'};
 }
 /** Only server catalog entries may be passed as recipes. Never accept a payload's class. */
 function westy_autonomy_client_limits(?array $row,string $class,?array $recipe=null,?int $now=null):array
@@ -289,6 +289,9 @@ function westy_autonomy_identity(string $script,?array $stage=null):?array
     require_once __DIR__.'/westy_crash_checks.php';
     $crash=westy_crash_check_identity($script);
     if($crash!==null)return ['key'=>$crash,'script'=>$script,'class'=>'read_only'];
+    // It changes how the computer starts next, so a person decides every time (westy_autonomy_decision). Milepost sends the other two
+    // memory test scripts itself, and never through here.
+    if(westy_memory_identity($script)==='schedule')return ['key'=>'memory:schedule','script'=>$script,'class'=>'person_only'];
     return null;
 }
 
@@ -338,6 +341,8 @@ function westy_autonomy_decision(string $level,string $script,?array $policy,
     $identity=westy_autonomy_identity($script,$stage);
     $verdict=$review['decision']??null;
     if($verdict==='refuse'||$level==='off')return 'refuse';
+    // Before any level or review is looked at: nothing below can turn this into a run.
+    if(($identity['class']??null)==='person_only')return 'prompt';
     $base='prompt';
     $allowed=$level==='auto_notify'&&$identity!==null;
     if($level==='auto'){

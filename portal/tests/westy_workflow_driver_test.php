@@ -36,7 +36,7 @@ copy(__DIR__.'/../lib/westy_autonomy.php',$root.'/westy_autonomy.php');
 copy(__DIR__.'/../lib/westy_routes.php',$root.'/westy_routes.php');
 copy(__DIR__.'/../lib/westy_sponsor.php',$root.'/westy_sponsor.php');
 copy(__DIR__.'/../lib/westy_stop.php',$root.'/westy_stop.php');
-foreach (['westy_case_verdict.php','westy_threat.php','westy_threat_checks.php','westy_crash_checks.php','westy_threat_describe.php','westy_self_recovery.php','terminal_grant.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php','script_catalog_pins.php','westy_recipe_allow.php','automation_approval.php'] as $file) copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
+foreach (['westy_case_verdict.php','westy_threat.php','westy_threat_checks.php','westy_crash_checks.php','westy_memory_test.php','westy_memory_follow.php','westy_threat_describe.php','westy_self_recovery.php','terminal_grant.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php','script_catalog_pins.php','westy_recipe_allow.php','automation_approval.php'] as $file) copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
 file_put_contents($root.'/bootstrap.php','<?php');
 file_put_contents($root.'/endpoint_shell_policy.php','<?php require_once '.var_export(realpath(__DIR__.'/../lib/endpoint_shell_policy.php'),true).';');
 copy(__DIR__.'/../lib/westy_alert_guides.php',$root.'/westy_alert_guides.php');
@@ -74,6 +74,7 @@ $s1SponsorPdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER
     CREATE TABLE westy_diag_sessions(id INTEGER,tenant_id INTEGER,agent_id INTEGER,user_id INTEGER,workflow_key TEXT);
     INSERT INTO westy_diag_sessions VALUES(10,7,71,9,'fixture');
     CREATE TABLE westy_threat_diagnoses(tenant_id INTEGER,session_id INTEGER);
+    CREATE TABLE westy_memory_tests(id INTEGER PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,open_key TEXT,step TEXT);
     CREATE TABLE westy_alert_workflows(tenant_id INTEGER,session_id INTEGER)");
 function tenant_query(PDO $p,string $sql,array $params):PDOStatement{
     global $s1SponsorPdo;$q=$s1SponsorPdo->prepare($sql);$q->execute($params);return $q;

@@ -50,16 +50,18 @@ csrf_check();
 $uid  = (int)$user['id'];
 $role = (string)($user['role'] ?? '');
 $readOnlySnapshot = ($_POST['action'] ?? '') === 'snapshot';
+// Stop, and canceling a memory test, always work: also without an AI or its approval.
+$takesBack = in_array($_POST['action'] ?? '', ['abort', 'memory_test_cancel'], true);
 
 // Internal-only: deny anything that isn't a known internal role (mirrors assistant_chat.php).
 if (!in_array($role, ['admin', 'tech'], true)) json_err('Your account cannot use Westy.', 403);
-if (!$readOnlySnapshot && ($_POST['action'] ?? '') !== 'abort' && !ai_enabled()) json_err('Westy is not set up on this Milepost installation.', 503);
+if (!$readOnlySnapshot && !$takesBack && !ai_enabled()) json_err('Westy is not set up on this Milepost installation.', 503);
 
 // The approval gate runs BEFORE validation/rate-limit/audit: an unapproved assistant must never
 // invoke the provider, consume budget, or write an assistant_diag audit row.
-$gate = $readOnlySnapshot || ($_POST['action'] ?? '') === 'abort' ? ['ok' => true]
+$gate = $readOnlySnapshot || $takesBack ? ['ok' => true]
     : ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''));
-if (($_POST['action'] ?? '') !== 'abort' && empty($gate['ok'])) json_err((string)$gate['error'], 403);
+if (!$takesBack && empty($gate['ok'])) json_err((string)$gate['error'], 403);
 
 // The §2 classifier and §3 permission store are parallel slices; without both, every gate input
 // would be a guess, so the whole endpoint refuses closed.
@@ -75,6 +77,13 @@ $threatSession = in_array($_POST['action'] ?? '', ['poll', 'deny', 'followup'], 
 if ($threatSession && $_POST['action'] === 'poll') {
     $session = diag_owned_session($pdo, $tid, (int)$_POST['session_id'], $uid, $role);
     diag_snapshot($pdo, $tid, $uid, (int)$session['id'], null);
+}
+// Canceling a memory test only takes back what a person approved, so it needs no lock of the queue and works while Westy is stopped.
+if (($_POST['action'] ?? '') === 'memory_test_cancel') {
+    $session = diag_owned_session($pdo, $tid, (int)($_POST['session_id'] ?? 0), $uid, $role);
+    $why = westy_memory_cancel($pdo, (int)($_POST['memory_test_id'] ?? 0), (int)$session['id'], $uid);
+    if ($why !== null) json_err($why, 409);
+    diag_snapshot($pdo, $tid, $uid, (int)$session['id'], null, true);
 }
 // Same lock order as the background worker and queue API: tenant queue, then agent/session.
 // The minute job holds the queue while it works. A click waits a moment for it; a check-in comes back by itself. 'busy' tells the
@@ -191,6 +200,7 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
         'probes'     => $probes,
         'pending'    => (!$readOnly && $status === 'awaiting_approval' && $pending) ? westy_diag_pending_card($pending) : null,
         'read_only'  => $readOnly,
+        'memory_test' => westy_memory_public($pdo, $sessionId),
         'report'     => $status === 'done' ? (string)($session['report'] ?? '') : null,
         'followups'      => $followups,
         'followups_left' => max(0, WESTY_DIAG_MAX_FOLLOWUPS - count($followups)),
@@ -326,7 +336,12 @@ case 'approve':
     }
     // Other work on the computer would refuse the check and end the case, so the question stays open instead. From the look at the
     // computer until the check is queued no other job can get in. Where that rule is not on, the check goes out as before.
-    $together = $threat && repair_execution_required($pdo, $agentId);
+    // The same for a memory test: a second one, or other work on the computer, leaves the question open.
+    $memory = !$threat && westy_memory_identity((string)$probe['script']) === 'schedule';
+    if ($memory && westy_memory_open($pdo, $agentId) !== null) {
+        json_err('This computer already has a memory test that has not ended. No command was sent. Decline this one, or cancel the other one first.', 409);
+    }
+    $together = ($threat || $memory) && repair_execution_required($pdo, $agentId);
     $busy = 'Other work is waiting or running on this computer. No command was sent. Approve the check again in a few minutes.';
     if ($together) $pdo->beginTransaction();
     if ($together && diag_threat_busy($pdo, $tid, $agentId, $sid)) {

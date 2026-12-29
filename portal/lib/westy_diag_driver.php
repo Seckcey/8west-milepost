@@ -16,6 +16,7 @@ require_once __DIR__ . '/westy_untrusted.php';
 require_once __DIR__ . '/westy_diag_lock.php';
 require_once __DIR__ . '/westy_threat.php';
 require_once __DIR__ . '/westy_crash_checks.php';
+require_once __DIR__ . '/westy_memory_follow.php';
 
 /** The answer of the planner in a threat investigation. The model names a check, and Milepost writes the script. */
 function diag_threat_turn(mixed $data,array $files):array
@@ -152,6 +153,7 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
         // Stored as every AI and person may read it: the planner, the reviewer and the page all take it from there.
         if (westy_threat_for_session($pdo,$sid)!==null) { require_once __DIR__.'/westy_threat_checks.php'; $body=westy_threat_answer($body,substr((string)westy_threat_check_identity((string)$exec['script']),7),(string)$exec['script']); }
         elseif (westy_crash_check_ran((string)$exec['script'])) $body=westy_crash_answer($body,(string)$exec['script']);
+        elseif (westy_memory_ran((string)$exec['script'])) $body=westy_memory_answer($body);
         if (endpoint_shell_found_nothing((string)$exec['script'], (string)$job['status'], $job['exit_code'], $body)) $body = ENDPOINT_SHELL_NOTHING;
         elseif ($job['status'] !== 'done' || $job['exit_code'] === null || (int)$job['exit_code'] !== 0) {
             $body = '[job status: ' . $job['status'] . ', exit code: ' . ($job['exit_code'] ?? 'unknown') . "]\n" . $body;
@@ -484,6 +486,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         $instructions[]='Reviewed diagnostic scripts (use exact bytes for automatic checks): '.json_encode(westy_workflow_checks(),JSON_UNESCAPED_SLASHES);
         $instructions[]='You may put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (literal string array; switches use []). One source followed by up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates it. Values must be plain printable ASCII, at most 200 characters each; a count is 1 to 100; properties are plain names. For a name with other characters, send an ordinary script instead; a technician approves it. Catalog: '.json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
         $instructions[]=westy_crash_instruction();
+        $memory=westy_memory_state($pdo,$agentId);
+        if($memory!==null)$instructions[]=westy_memory_instruction($memory);
     }
     // Server-written planner guidance is an instruction; the device facts beside it stay data.
     foreach($adaptive['instructions']??[] as $line)$instructions[]=$line;
@@ -592,6 +596,12 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             return 'Westy is unavailable right now — the session was closed. Start a new one in a minute.';
         }
         $norm ??= $threat !== null ? diag_threat_turn($r['data'] ?? null, $case['files'] ?? []) : westy_diag_turn_normalize($r['data'] ?? null);
+        if($threat===null&&!empty($norm['ok'])&&westy_memory_identity((string)$norm['turn']['probe_script'])==='schedule'){
+            if(westy_memory_state($pdo,$agentId)===null)$norm=['ok'=>false,'error'=>'the memory test is not available here','turn'=>null];
+            elseif(westy_memory_open($pdo,$agentId)!==null)$norm=['ok'=>false,'error'=>'this computer already has a memory test that has not ended, so use another check or finish the report','turn'=>null];
+            // The person who approves it reads what Milepost knows about it, not what the model thinks it does.
+            else $norm['turn']['explanation']=WESTY_MEMORY_CARD;
+        }
         if (empty($norm['ok'])) {
             // The next turn is told what was wrong. A person's own case goes on with the next check-in; an automatic one waits its minute.
             $again=$threat===null&&$asked&&$correction===null
@@ -649,6 +659,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             }
             $class='read_only';
         } elseif (endpoint_shell_script_plan((string)$t['probe_script'])!==null||westy_crash_check_identity((string)$t['probe_script'])!==null) $class='read_only';
+        elseif (westy_memory_identity((string)$t['probe_script'])==='schedule') $class='mutating';
         if (!in_array($class, ['read_only', 'mutating', 'unknown'], true)) $class = 'unknown';   // fail closed
         $seq   = $count + 1;
         // Decided here, before a reviewer or a person sees it. The gate, the reservation and the delivery decide it again.

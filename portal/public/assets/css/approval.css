@@ -18,7 +18,16 @@
 .mp-approval-actions .mp-approval-aside{margin-left:auto}
 /* a queue item's state is a tag, then what Westy says about it */
 .westy-queue-items .mp-item-state{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
+/* the Windows memory test of a session: where it stands, then the result */
+.wd-memory-card{margin:16px 0;border-left:4px solid var(--line-strong)}
+.wd-memory-card[data-outcome="errors"]{border-left-color:var(--mp-urgent-ink)}
+.wd-memory-card h3{margin:0 0 8px}
+.wd-memory-card p{margin:0 0 12px;max-width:70ch}
+.wd-memory-times{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:0 0 12px;font-size:14px}
+.wd-memory-times dt{margin:0;color:var(--slate)}
+.wd-memory-times dd{margin:0}
 @media (max-width:600px){
+  .wd-memory-card button{min-height:44px}
   .mp-approval{padding:14px}
   .mp-approval dl{grid-template-columns:minmax(0,1fr);gap:2px 0}
   .mp-approval dt{margin-top:8px}

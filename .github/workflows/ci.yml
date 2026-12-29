@@ -99,6 +99,14 @@ jobs:
           [IO.File]::WriteAllLines($path, [string[]]@(./portal/tests/westy_crash_check_test.ps1 -Emit))
           php portal/tests/westy_crash_checks_test.php --answers $path
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Exercise the memory test scripts on made-up start settings, and read their answers with the server
+        shell: powershell
+        run: |
+          ./portal/tests/westy_memory_test.ps1
+          $path = Join-Path $env:RUNNER_TEMP 'memory-answers.txt'
+          [IO.File]::WriteAllLines($path, [string[]]@(./portal/tests/westy_memory_test.ps1 -Emit))
+          php portal/tests/westy_memory_test_test.php --answers $path
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Exercise the data-drive Recycle Bin cleanup on a temporary drive
         shell: powershell
         run: ./portal/tests/repair_data_drive_test.ps1
@@ -170,6 +178,7 @@ jobs:
           php portal/tests/bitdefender_threats_view_test.php
           php portal/tests/westy_threat_checks_test.php
           php portal/tests/westy_crash_checks_test.php
+          php portal/tests/westy_memory_test_test.php
           php portal/tests/westy_threat_facts_test.php
           php portal/tests/westy_threat_report_test.php
           php portal/tests/westy_threat_view_test.php
@@ -626,7 +635,7 @@ jobs:
           sudo install -d -m 0700 /run/8west-westy-test
           # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
           trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT
-          for desktop_suite in repair_cpu_helper_mysql_test ai_staff_mysql_test westy_threat_mysql_test westy_recipe_first_mysql_test westy_autonomy_s4_mysql_test desktop_connection_mysql_test desktop_seat_mysql_test desktop_lock_order_mysql_test westy_self_recovery_mysql_test westy_handoff_recovery_mysql_test repair_baseline_helper_mysql_test; do
+          for desktop_suite in repair_cpu_helper_mysql_test ai_staff_mysql_test westy_threat_mysql_test westy_memory_mysql_test westy_recipe_first_mysql_test westy_autonomy_s4_mysql_test desktop_connection_mysql_test desktop_seat_mysql_test desktop_lock_order_mysql_test westy_self_recovery_mysql_test westy_handoff_recovery_mysql_test repair_baseline_helper_mysql_test; do
             sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,noswap,mode=0700,size=16m tmpfs /run/8west-westy-test
             sudo chown "$(id -u):$(id -g)" /run/8west-westy-test
             php "portal/tests/${desktop_suite}.php"

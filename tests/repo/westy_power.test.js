@@ -8,7 +8,9 @@ const source = name => readFileSync(join(__dirname, '../../portal/lib', name + '
 test('only refusal can return before the final free-form power check', () => {
   const php = source('westy_autonomy');
   const decision = php.slice(php.indexOf('function westy_autonomy_decision('), php.indexOf('function westy_autonomy_gate('));
-  assert.deepEqual([...decision.matchAll(/\breturn\s+([^;]+);/g)].map(m => m[1]), ["'refuse'", "'prompt'", '$base']);
+  assert.deepEqual([...decision.matchAll(/\breturn\s+([^;]+);/g)].map(m => m[1]), ["'refuse'", "'prompt'", "'prompt'", '$base']);
+  // The first of them is for scripts that a person must approve every time. No level and no review is asked before it.
+  assert.match(decision, /return 'refuse';(?:\s*\/\/[^\n]*)*\s*if\(\(\$identity\['class'\]\?\?null\)==='person_only'\)return 'prompt';\s*\$base='prompt';/);
   assert.match(decision, /westy_autonomy_review_gate\(\$base,\$review\);\s*if\(\$base==='run'&&\$identity===null&&\(!westy_autonomy_power_clear\(\$review,\$script\)\|\|westy_probe_power_backstop\(\$script\)!==\[\]\)\)return 'prompt';\s*return \$base;\s*}/);
 });
 

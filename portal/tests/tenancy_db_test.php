@@ -449,6 +449,8 @@ $ddl = [
     "CREATE TABLE automation_standing_policy_history (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_case_log_entries (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_case_log_outbox (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE westy_memory_tests (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1, step VARCHAR(12) NOT NULL DEFAULT 'ended', outcome VARCHAR(16) NOT NULL DEFAULT '',
+        open_key VARCHAR(12) NULL, next_at DATETIME NULL, told_at DATETIME NULL, ended_at DATETIME NULL, mail_state VARCHAR(12) NOT NULL DEFAULT '') ENGINE=InnoDB",
     "CREATE TABLE westy_lessons (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_lesson_case_marks (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_runbooks (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -1476,6 +1478,8 @@ $pdo->exec("INSERT INTO westy_threat_diagnoses (id,tenant_id,state,session_id,op
     (3101,3,'working',3101,'3:a','what an attacker wrote',''),(3102,3,'waiting',NULL,'3:b',NULL,''),(3103,1,'working',3103,'1:a','of another tenant',''),
     (3104,3,'done',NULL,NULL,NULL,'pending'),(3105,3,'done',NULL,NULL,NULL,'sent'),(3106,1,'done',NULL,NULL,NULL,'pending'),(3107,3,'done',NULL,NULL,NULL,'sending')");
 $pdo->exec("UPDATE westy_threat_diagnoses SET late='a late answer' WHERE id IN (3101,3103)");
+$pdo->exec("INSERT INTO westy_memory_tests (id,tenant_id,step,outcome,open_key,next_at,mail_state) VALUES
+    (3201,3,'waiting','','31','2026-12-28 00:00:00',''),(3202,1,'waiting','','11','2026-12-28 00:00:00',''),(3203,3,'ended','errors',NULL,'2026-12-28 00:00:00','pending'),(3204,3,'ended','errors',NULL,NULL,'sending')");
 $pdo->exec("INSERT INTO westy_provider_health
     (tenant_id,provider,model,surface,health_state,consecutive_failures,first_failure_at,
      last_failure_at,last_occurred_at,last_failure_event_id) VALUES
@@ -1742,6 +1746,9 @@ $threats = $pdo->query("SELECT CONCAT_WS('|',id,state,reason,IFNULL(open_key,'-'
 t('lifecycle suspend: open investigations of threats end, their copy is deleted and no late email goes out, for this tenant only',
     $threats === ['3101|stopped|stopped|-|-|-||1', '3102|stopped|stopped|-|-|-||1', '3103|working||1:a|of another tenant|a late answer||0', '3104|done||-|-|-||0', '3105|done||-|-|-|sent|0', '3106|done||-|-|-|pending|0', '3107|done||-|-|-|unknown|0']
     && $pdo->query('SELECT GROUP_CONCAT(status ORDER BY id) FROM westy_diag_sessions WHERE id BETWEEN 3101 AND 3103')->fetchColumn() === 'aborted,active,active');
+$memory = $pdo->query("SELECT CONCAT_WS('|',id,step,outcome,IFNULL(open_key,'-'),next_at IS NOT NULL,told_at IS NOT NULL,mail_state) FROM westy_memory_tests WHERE id BETWEEN 3201 AND 3204 ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+t('lifecycle suspend: memory tests are no longer followed and no late email goes out, for this tenant only',
+    $memory === ['3201|ended|left|-|0|1|', '3202|waiting||11|1|0|', '3203|ended|errors|-|0|0|', '3204|ended|errors|-|0|0|unknown']);
 t('lifecycle suspend: status and audit committed with the reclaim',
     $pdo->query("SELECT status FROM tenants WHERE id=3")->fetchColumn() === 'suspended'
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=3 AND action='tenant_suspend'")->fetchColumn() === 1);
