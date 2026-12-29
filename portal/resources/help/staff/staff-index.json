@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.20",
+  "version": "0.5.23",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -3276,7 +3276,10 @@
         "ask first",
         "permission",
         "follow-up",
-        "online"
+        "online",
+        "blue screen",
+        "crash",
+        "stop code"
       ],
       "ui_labels": [
         "Personal Westy permission",
@@ -3296,8 +3299,8 @@
       "order": 250,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-28",
+        "commit": "3612565d5713da6b3fbfcdd1cfd8c9f347966695"
       },
       "body": {
         "format": "blocks",
@@ -3317,6 +3320,10 @@
           },
           {
             "type": "paragraph",
+            "text": "**If the computer has blue screens.** Describe blue screens or unexplained restarts under **What's wrong?** so Westy can check recent crash files and the System log. The report can show each crash time, how long Windows had been running, the stop code, and any driver found. A driver shown as only a hint is a lead, not proof. A part of Windows is seldom the cause. If crash files are not saved, the check tells him so and only the System log can help. This check only reads. No crash file leaves the computer."
+          },
+          {
+            "type": "paragraph",
             "text": "**Expected result.** Westy runs up to eight diagnostic checks and writes a plain-language report. Supported computers may have setup checks first. The report explains what Westy found. Fresh readings show whether an alert has cleared."
           },
           {
@@ -3326,8 +3333,8 @@
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "opus-5.6",
+        "verdict": "The paragraph about blue screens checked against the Milepost code of the check. The rest is unchanged."
       }
     },
     {

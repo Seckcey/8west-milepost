@@ -4,12 +4,12 @@ declare(strict_types=1);
 require_once __DIR__.'/../lib/help_catalog.php';
 
 const CATALOG_DIR = __DIR__.'/../resources/help';
-const CATALOG_VERSION = '0.5.20';
+const CATALOG_VERSION = '0.5.23';
 // The release files do not embed a source SHA. These manifest pins identify its exact dist/ bytes.
-const CATALOG_SOURCE_COMMIT = '7f37794069f1787cbe7007bd81f22b0e8ca0737a';
+const CATALOG_SOURCE_COMMIT = '922f05a8d7ff9f7da0ffad59800e07d04019ae17';
 const CATALOG_MANIFEST_PINS = [
-    'customer' => '9689a92fbda5d34fda0a8a5c4f2863e1e543f7d4d8158ec236110d99e39da1aa',
-    'staff' => 'c28387585813970e9dc559384c85583396f786489c45084580f34f8bc6924faf',
+    'customer' => '0ac1dcb070c1d45720ae6449271a754643bfd6af26b0d4aafa211855898ef196',
+    'staff' => 'e667507ca36298905dde4e48b3ab7df49340d0b5e012e4594547af0746efe57e',
 ];
 
 $checks = 0;
@@ -73,10 +73,10 @@ foreach (CATALOG_MANIFEST_PINS as $name => $pin) {
 }
 $customer = help_catalog_index('customer');
 $staff = help_catalog_index('staff');
-catalog_check(count($customer['articles']) === 63, 'v0.5.20 has 63 customer articles');
+catalog_check(count($customer['articles']) === 66, 'v0.5.23 has 66 customer articles');
 $staffCounts = array_count_values(array_column($staff['articles'], 'app'));
 ksort($staffCounts);
-catalog_check($staffCounts === ['milepost'=>62, 'safeharbor'=>5], 'v0.5.20 has 62 Milepost and 5 Safeharbor desk articles');
+catalog_check($staffCounts === ['milepost'=>62, 'safeharbor'=>5], 'v0.5.23 has 62 Milepost and 5 Safeharbor desk articles');
 catalog_denied('other', 'unknown index name is refused');
 catalog_denied('../staff', 'index names cannot select a path');
 
