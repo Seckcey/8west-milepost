@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "customer",
-  "version": "0.5.24",
+  "version": "0.5.26",
   "articles": [
     {
       "id": "cm-invoices",
@@ -163,6 +163,7 @@
         "Approve and send",
         "Send invoice",
         "Credit memo",
+        "Undo payment",
         "Void invoice",
         "Delete draft"
       ],
@@ -173,8 +174,8 @@
       "order": 420,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "f7b2531534278d83db412ad304907facf84acf33"
+        "date": "2026-12-28",
+        "commit": "03b7b360191811a9d0fec5298538d52202517c7b"
       },
       "body": {
         "format": "blocks",
@@ -190,7 +191,7 @@
               "To record the amount owed and send later, choose **Approve**, or **More** then **Approve only** if that is what you see. To do both together, choose **Approve and send**, check **To**, **Subject** and **Message**, then choose **Approve and send** in the email form.",
               "For an approved invoice ready to send, choose **Send invoice**, check the email and choose **Send email**. If you can also manage **Payments received**, **More** can offer **Stripe Checkout** on an open invoice when Stripe is set up.",
               "To reduce the amount still owed, choose **More**, then **Credit memo**. Enter the amount and reason and choose **Record credit**.",
-              "To reverse an eligible, fully unpaid invoice, choose **Void invoice** under **More**, enter the **Reason** and confirm with **Void and reverse invoice**. To remove an eligible draft, choose **Delete draft** under **More**. Check the invoice number and give a reason if asked before confirming."
+              "To reverse an eligible, fully unpaid invoice, choose **Void invoice** under **More**, enter the **Reason** and confirm with **Void and reverse invoice**. A paid invoice cannot be voided until its payment is undone. For a check, transfer or cash payment, someone who can manage **Payments received** can choose **More**, then **Undo payment**, type a **Reason** and choose **Undo payment** first. To remove an eligible draft, choose **Delete draft** under **More**. Check the invoice number and give a reason if asked before confirming."
             ]
           },
           {
@@ -204,8 +205,8 @@
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Discount steps and labels, the before-tax rule and the $0.01 minimum checked against Coastmark f7b2531 invoice-create, invoice-review and InvoiceDiscount."
+        "approved_by": "opus-5.6",
+        "verdict": "Undo payment sentence and label checked against Coastmark 03b7b36 invoice-review and PaymentService; the rest is unchanged."
       }
     },
     {
@@ -222,24 +223,35 @@
         "check number",
         "bank reference",
         "partial payment",
-        "date received"
+        "date received",
+        "undo",
+        "reverse",
+        "delete payment",
+        "wrong payment",
+        "test payment"
       ],
       "ui_labels": [
         "Choose an open invoice",
         "Amount ($)",
         "Date received",
         "Reference",
-        "Record payment"
+        "Record payment",
+        "More",
+        "Undo payment",
+        "Reason"
       ],
-      "related": [],
+      "related": [
+        "cm-invoice-page",
+        "cm-reconcile"
+      ],
       "anchor": "record-payment",
       "audience_label": "For owners and their team",
       "application": "area:payments",
       "order": 430,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+        "date": "2026-12-28",
+        "commit": "03b7b360191811a9d0fec5298538d52202517c7b"
       },
       "body": {
         "format": "blocks",
@@ -263,12 +275,35 @@
           {
             "type": "paragraph",
             "text": "**If you need help.** If the invoice is missing, check that it is approved and still has a balance. If Coastmark refuses the date, read the message about the invoice date or closed month. Ask the person who manages payments or 8 West IT before entering it again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What if I recorded a payment by mistake?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "You can take back a check, bank transfer or cash payment if you recorded it by mistake or the money never arrived. You need access to manage **Payments received** and access to open **Invoices**."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open the invoice under **Invoices**. Choose **More**, then **Undo payment**. If the invoice has more than one payment, each shows its amount, date and reference.",
+              "Type a **Reason** and choose **Undo payment**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "The invoice is owed again, so reminders can go out if it is overdue. The payment stays in **History**, marked as undone, with the reason. No money moves. If the invoice was a mistake too, choose **Void invoice** next."
+          },
+          {
+            "type": "paragraph",
+            "text": "The undo uses the payment's own date. If that month is closed or already reconciled, it uses today's date. Undo payment is not for card payments made online, which are refunded in Stripe. Coastmark also refuses it when the payment is matched to a bank deposit, was moved to another bank account, or is part of the starting balance checked against the bank."
           }
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+        "approved_by": "opus-5.6",
+        "verdict": "Undo steps, access, dates and refusals checked against Coastmark 03b7b36 InvoiceReview and PaymentService; the rest is unchanged."
       }
     },
     {
@@ -1167,6 +1202,9 @@
         "Recorded, but not yet on the statement",
         "Prepare this decision",
         "Approve this prepared decision",
+        "Open invoice",
+        "More",
+        "Undo payment",
         "Try again"
       ],
       "related": [
@@ -1180,8 +1218,8 @@
       "order": 540,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-27",
-        "commit": "d026c4b9590c8109d6fb8c0edb1bcea87f5e5076"
+        "date": "2026-12-28",
+        "commit": "03b7b360191811a9d0fec5298538d52202517c7b"
       },
       "body": {
         "format": "blocks",
@@ -1227,7 +1265,7 @@
           },
           {
             "type": "paragraph",
-            "text": "Pick **Recorded, but not yet at the bank** (or **Recorded, but not yet on the statement**), press **Prepare this decision**, then **Approve this prepared decision**. Fix any wrong transaction in your books and press **Check again**."
+            "text": "Pick **Recorded, but not yet at the bank** (or **Recorded, but not yet on the statement**), press **Prepare this decision**, then **Approve this prepared decision**. If a payment was a mistake or the money never arrived, press **Open invoice** with the invoice number to open it in a new tab. Choose **More**, then **Undo payment**, come back and press **Check again**. The payment and its undo cancel out. Fix any other wrong transaction in your books and press **Check again**."
           },
           {
             "type": "paragraph",
@@ -1241,7 +1279,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Steps, access, limits and every label checked against Coastmark d026c4b."
+        "verdict": "Open invoice, Undo payment and Check again checked against Coastmark 03b7b36 Reconcile views; the rest is unchanged."
       }
     },
     {

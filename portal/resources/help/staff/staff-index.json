@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.24",
+  "version": "0.5.26",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -3291,7 +3291,8 @@
       ],
       "related": [
         "mp-westy-chat",
-        "mp-autonomy"
+        "mp-autonomy",
+        "mp-westy-memory-test"
       ],
       "anchor": "westy-troubleshoot",
       "audience_label": "Technician or Administrator",
@@ -3300,7 +3301,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-28",
-        "commit": "3612565d5713da6b3fbfcdd1cfd8c9f347966695"
+        "commit": "e73af10a2132ab23805fabbcb6a6e5b3f9cfb65e"
       },
       "body": {
         "format": "blocks",
@@ -3320,7 +3321,7 @@
           },
           {
             "type": "paragraph",
-            "text": "**If the computer has blue screens.** Describe blue screens or unexplained restarts under **What's wrong?** so Westy can check recent crash files and the System log. The report can show each crash time, how long Windows had been running, the stop code, and any driver found. A driver shown as only a hint is a lead, not proof. A part of Windows is seldom the cause. If crash files are not saved, the check tells him so and only the System log can help. This check only reads. No crash file leaves the computer."
+            "text": "**If the computer has blue screens.** Describe blue screens or unexplained restarts under **What's wrong?** so Westy can check recent crash files and the System log. The report can show each crash time, how long Windows had been running, the stop code, and any driver found. A driver shown as only a hint is a lead, not proof. A part of Windows is seldom the cause. If crash files are not saved, the check tells him so and only the System log can help. This check only reads. No crash file leaves the computer. When the evidence points to memory, Westy can ask to schedule the Windows memory test. A person must approve it, and it runs at the next restart."
           },
           {
             "type": "paragraph",
@@ -3334,7 +3335,81 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "The paragraph about blue screens checked against the Milepost code of the check. The rest is unchanged."
+        "verdict": "The two new sentences about the memory test checked against the Milepost code. The rest is unchanged."
+      }
+    },
+    {
+      "id": "mp-westy-memory-test",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Approve a memory test that Westy asks to schedule",
+      "summary": "Approve or decline a Windows memory test that Westy asks to schedule, cancel it before a restart, and read what each result means.",
+      "keywords": [
+        "bad RAM",
+        "blue screen",
+        "Windows Memory Diagnostic",
+        "recovery key",
+        "BitLocker",
+        "restart",
+        "cancel",
+        "alert queue",
+        "crash"
+      ],
+      "ui_labels": [
+        "What's wrong?",
+        "Approve and schedule",
+        "Decline",
+        "Memory test scheduled",
+        "Cancel the memory test",
+        "No memory errors found",
+        "Memory errors found"
+      ],
+      "related": [
+        "mp-westy-troubleshoot",
+        "mp-autonomy"
+      ],
+      "anchor": "westy-memory-test",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 255,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-28",
+        "commit": "e73af10a2132ab23805fabbcb6a6e5b3f9cfb65e"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What it's for, and what you need first.** When a case points to bad memory, such as several different blue screens, Westy can ask to schedule the memory test that is built into Windows. Whatever level he works at, a technician or administrator approves the test every time. Tell the person who uses the computer before you approve."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Describe the symptoms under **What's wrong?** in a troubleshooting session. When a case points to bad memory, Westy can ask to schedule the test. The card has the title **Westy wants to schedule a memory test**.",
+              "Before you approve, tell the person who uses the computer. The test runs the next time someone restarts it. The computer cannot be used until the test finishes, from several minutes to over an hour. Do not turn on BitLocker before that restart.",
+              "In a troubleshooting session, choose **Approve and schedule**. On the alert queue, choose **Approve and run** for the same request. Choose **Decline** if the time is not right.",
+              "Wait for someone to restart the computer. Westy and Milepost never restart it. If nobody restarts within 7 days, Milepost cancels the test as soon as the computer is online.",
+              "To cancel earlier, choose **Cancel the memory test** on the **Memory test scheduled** card on the session page. If the computer restarts before the cancel arrives, the test still runs."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**What you should see.** After you approve, the session page shows the **Memory test scheduled** card with the date when the test is canceled if nobody restarts. After the test, Windows records the result when someone signs in. Milepost then reads it by itself, usually within minutes, and puts it on the case. If the case has a ticket, the ticket gets it as well. **No memory errors found** means this one test found none. It does not prove that the memory is good, because a fault that comes and goes can be missed. **Memory errors found** means you should back up the computer soon, then test or replace the memory modules one at a time. The technician who approved the test also gets an email. Other endings mean someone stopped the test on the computer (Esc), Windows could not finish it, or no result was found. None of these is a pass."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If it didn't work.** No card or request appears when another memory test is still open on that computer. On some computers, Westy skips the test, changes nothing, and says why in his answer. He skips servers, virtual computers, and computers where BitLocker is on, paused, or still encrypting or decrypting, or where Milepost can't tell. After the test, Windows can ask for the BitLocker recovery key, and the person might not have it. To test a skipped BitLocker computer by hand, have its recovery key ready first. Westy also skips a computer when Windows' memory test is not set up there, or when something else is already set for the next restart. If Westy is stopped, Milepost waits and continues when he may work again; you can still cancel. Only the person who started the session or an administrator can cancel. Ask an administrator if you can't."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "Every statement checked against the Milepost code of the memory test: who approves, when it runs, what is skipped, the results, the email and canceling."
       }
     },
     {
