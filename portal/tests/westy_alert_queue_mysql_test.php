@@ -488,8 +488,9 @@ foreach (['No events were found that match the specified selection criteria.'=>E
     queue_reset();
     $sid=westy_diag_session_create($p,1,1,3,'Synthetic event query','auto');$sessionLock=diag_lock($p,'session:'.$sid);
     $script=endpoint_shell_compile([['command'=>'Get-WinEvent','parameters'=>[['name'=>'LogName','values'=>['System']],['name'=>'MaxEvents','values'=>['30']]]]]);
-    $p->prepare("INSERT INTO jobs(agent_id,created_by,job_type,payload,status,exit_code,output,finished_at) VALUES(3,1,'powershell',?,'error',1,?,UTC_TIMESTAMP())")->execute([$script,"\n$said\r\n"]);
-    $job=(int)$p->lastInsertId();$probe=westy_diag_probe_add($p,$sid,1,'Synthetic hypothesis','Synthetic rationale',$script,'read_only','auto');
+    $job=mp_job_insert($p,3,1,'powershell',$script,['status'=>'running']);
+    $p->prepare("UPDATE jobs SET status='error',exit_code=1,output=?,finished_at=UTC_TIMESTAMP() WHERE id=?")->execute(["\n$said\r\n",$job]);
+    $probe=westy_diag_probe_add($p,$sid,1,'Synthetic hypothesis','Synthetic rationale',$script,'read_only','auto');
     westy_diag_probe_attach_job($p,(int)$probe['id'],$job);
     try{diag_poll_step($p,1,1,westy_diag_session_get($p,1,$sid));}finally{diag_unlock($p,$sessionLock);}
     $row=westy_diag_public_probes($p,1,$sid,3)[0];
