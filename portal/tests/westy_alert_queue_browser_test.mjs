@@ -321,12 +321,15 @@ try {
   }
   // The Windows memory test in a session: the card a person approves, the wait with its Cancel button, and the result. The server's
   // answers are made up here; the real ones are tested in MySQL.
+  const cardText=[...(await readFile(path.join(portal,'lib','westy_memory_test.php'),'utf8')).match(/const WESTY_MEMORY_CARD = ([\s\S]*?);\r?\n/)[1].matchAll(/'([^']*)'|"([^"]*)"/g)].map(m=>m[1]??m[2]).join('');
+  check(cardText.startsWith('Schedule the Windows memory test')&&cardText.endsWith('before that restart.'),'the card has the words of the server');
   for(const width of [1440,390]) for(const colorScheme of ['light','dark']){
    const context=await browser.newContext({viewport:{width,height:1000},colorScheme});const page=await context.newPage();const name=width+'-'+colorScheme;
    page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+   await page.addInitScript(()=>addEventListener('DOMContentLoaded',()=>{document.documentElement.dataset.theme='system';}));
    const script="$r=[ordered]@{check='memory_test_schedule'}\n<img src=x onerror=alert(1)>";
    const card={id:7,step:'waiting',outcome:'',title:'Memory test scheduled',text:"It runs the next time someone restarts this computer. Milepost won't restart it. <b>x</b>",can_cancel:true,scheduled_at:'2026-12-29T01:00:00Z',cancels_at:'2027-01-05T01:00:00Z',ended_at:null};
-   const probe={id:5,seq:3,hypothesis:'Four different stop codes in ten days point to the memory.',explanation:'Schedule the Windows memory test on this computer.',script,script_sha256:'a'.repeat(64),class:'mutating',decision:'pending',job_id:null,result_excerpt:null,execution:null};
+   const probe={id:5,seq:3,hypothesis:'Four different stop codes in ten days point to the memory.',explanation:cardText,script,script_sha256:'a'.repeat(64),class:'mutating',decision:'pending',job_id:null,result_excerpt:null,execution:null};
    const base0={ok:true,session_id:101,permission:'auto',agent:{id:10,name:'FRONT-DESK'},probes:[probe],pending:null,memory_test:null,report:null,followups:[],followups_left:3,error:null};
    let state={...base0,status:'awaiting_approval',pending:{probe_id:5,...probe,memory_test:true}};const sent=[];
    await page.route('**/api/assistant_diag.php',async route=>{

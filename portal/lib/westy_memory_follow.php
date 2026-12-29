@@ -232,8 +232,13 @@ function westy_memory_answered(array $row, ?array $got, int $now, int $at): arra
         // A person approved this test here, so it is followed like one that was confirmed.
         if ($got['start'] === 'test') return westy_memory_go($now, 'waiting', ['set_at' => $since, 'looked_at' => westy_memory_time($at),
             'cancel_at' => westy_memory_time(strtotime($row['created_at'] . ' UTC') + WESTY_MEMORY_WAIT_SECONDS)]);
-        if ($never && westy_memory_found($got['results'], $since) === null) return westy_memory_end($now, 'not_scheduled', 'no_answer');
-        $row = ['step' => 'reading', 'restarted_at' => westy_memory_time($now), 'looks' => 0, 'set_at' => $since] + $row;
+        if ($never && westy_memory_found($got['results'], $since) === null) {
+            // Fast startup keeps the boot time, and Windows writes a result only when somebody signs in. So it is not over before that.
+            $in = $row['signed_in_at'] ?? ($got['signed_in'] ? westy_memory_time($now) : null);
+            if ($in === null ? strtotime($row['created_at'] . ' UTC') + WESTY_MEMORY_WAIT_SECONDS <= $now : strtotime($in . ' UTC') + 900 <= $now) return westy_memory_end($now, 'not_scheduled', 'no_answer');
+            return ['signed_in_at' => $in] + westy_memory_wait($now, $in === null ? 3600 : 900, $in === null ? 'nobody_signed_in' : '');
+        }
+        $row = ['step' => 'reading', 'signed_in_at' => null, 'restarted_at' => westy_memory_time($now), 'looks' => 0, 'set_at' => $since] + $row;
     }
     if ($row['step'] === 'canceling') {
         $result = $got['result'] ?? null;
@@ -399,7 +404,7 @@ function westy_memory_words(array $row): array
         'no_answer' => ' The computer gave no usable answer. Milepost tries again within the hour.'][$row['reason']] ?? '';
     return match ($row['step']) {
         'sending' => ['Scheduling the memory test', 'The computer has not confirmed it yet.'],
-        'checking' => ['Checking the memory test', 'The computer did not confirm that the test is set, so Milepost looks.' . $wait],
+        'checking' => ['Checking the memory test', 'The computer did not confirm that the test is set, so Milepost looks.' . ($row['reason'] === 'nobody_signed_in' ? ' It may have run already. Windows records the result when someone signs in.' : '') . $wait],
         'waiting' => ['Memory test scheduled', "It runs the next time someone restarts this computer. Milepost won't restart it. The computer can't be used until the test finishes, which can take from several minutes to over an hour." . $wait],
         'canceling' => ['Canceling the memory test', 'If the computer restarts first, the test still runs.' . $wait],
         'reading' => ['Reading the memory test result', ($row['reason'] === 'nobody_signed_in' ? 'The computer has restarted. Windows records the result when someone signs in.' : 'The computer has restarted. Milepost is looking for the result.') . $wait],

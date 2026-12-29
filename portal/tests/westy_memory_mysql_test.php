@@ -135,7 +135,14 @@ $lost = static function (array $said) use ($approved, $reply, $tick, $row, $jobs
     $reply($said + ['signed_in' => true, 'results' => []], 'read');
     $tick(60);
 };
+$again = static function (array $said, int $at) use ($reply, $tick, $row): void {
+    check($row()['step'] === 'checking' && $row()['job_id'] === null, 'it is not over yet');
+    $tick($at);
+    $reply($said + ['start' => 'none', 'signed_in' => true, 'results' => []], 'read');
+    $tick($at + 60);
+};
 $lost(['start' => 'none']);
+$again([], 1000);
 check($row()['outcome'] === 'not_scheduled' && $row()['reason'] === 'no_answer' && $row()['told_at'] !== null, 'it is not set and nobody restarted: the case is told');
 $lost(['start' => 'test']);
 check($row()['step'] === 'waiting' && $row()['set_at'] !== null && strtotime($row()['cancel_at']) - strtotime($row()['created_at']) === 604800, 'it is set after all: it is followed like any other');
@@ -143,8 +150,18 @@ $lost(['start' => 'none', 'booted' => gmdate('Y-m-d H:i:s', time() + 3000), 'res
 check($row()['outcome'] === 'errors' && (int)$row()['event_id'] === 1102, 'it ran before Milepost looked: the errors are not lost');
 $lost(['start' => 'none', 'booted' => gmdate('Y-m-d H:i:s', time() + 3000)]);
 check($row()['step'] === 'reading' && $row()['set_at'] !== null, 'it was restarted and there is no result yet: Milepost looks again');
+// Fast startup: the boot time is the old one, and nobody has signed in yet.
+$lost(['start' => 'none', 'signed_in' => false]);
+check($row()['reason'] === 'nobody_signed_in' && str_contains(westy_memory_words($row())[1], 'signs in'), 'nobody signed in: a result can still come');
+$again(['signed_in' => false], 4000);
+$again(['results' => [['at' => gmdate('Y-m-d H:i:s', time() + 7000), 'id' => 1102]]], 8000);
+check($row()['outcome'] === 'errors', 'somebody signed in: the errors are found');
+$lost(['start' => 'none', 'signed_in' => false]);
+$again(['signed_in' => false], 604800 + 60);
+check($row()['outcome'] === 'not_scheduled', 'nobody signs in for 7 days: it ends');
 // The computer's clock is an hour behind. A result from before the approval stays old.
 $lost(['start' => 'none', 'now_utc' => gmdate('Y-m-d H:i:s', time() - 3600), 'results' => [['at' => gmdate('Y-m-d H:i:s', time() - 3700), 'id' => 1101]]]);
+$again(['now_utc' => gmdate('Y-m-d H:i:s', time() - 3600 + 1000), 'results' => [['at' => gmdate('Y-m-d H:i:s', time() - 3700), 'id' => 1101]]], 1000);
 check($row()['outcome'] === 'not_scheduled', 'a wrong clock turns no old result into a new one');
 // The computer kept its boot time in all three, as it does with fast startup.
 foreach ([['canceled', 'canceled', null], ['gone', 'not_scheduled', []], ['gone', 'errors', [['at' => gmdate('Y-m-d H:i:s', time() + 3100), 'id' => 1102]]]] as [$result, $outcome, $events]) {
@@ -163,6 +180,7 @@ foreach ([['canceled', 'canceled', null], ['gone', 'not_scheduled', []], ['gone'
         $tick(600);
         $reply(['start' => 'none', 'signed_in' => true, 'results' => $events], 'read');
         $tick(660);
+        if ($events === []) $again([], 1600);
     }
     check($row()['outcome'] === $outcome, "the computer says $result: $outcome");
 }
