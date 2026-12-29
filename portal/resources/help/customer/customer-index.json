@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "customer",
-  "version": "0.5.23",
+  "version": "0.5.24",
   "articles": [
     {
       "id": "cm-invoices",
@@ -2807,7 +2807,8 @@
         "face id",
         "fingerprint",
         "phone",
-        "device pin"
+        "device pin",
+        "customer passkey"
       ],
       "ui_labels": [
         "Passkeys",
