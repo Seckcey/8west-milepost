@@ -2,6 +2,7 @@
 /**
  * What follows an approved memory test (table westy_memory_tests; the scripts and words are in westy_memory_test.php).
  *
+ *   sending -> checking                             the computer gave no usable answer, so it is asked whether the test is set
  *   sending -> waiting -> reading -> ended          a person restarted the computer and Windows wrote a result, or none within the time
  *              waiting -> canceling -> ended        nobody restarted it in 7 days, or a technician canceled it
  *
@@ -218,18 +219,29 @@ function westy_memory_answered(array $row, ?array $got, int $now, int $at): arra
 {
     if ($row['step'] === 'sending') {
         $result = $got['result'] ?? null;
+        // Asked, not taken away: the test may be set, may have run already, or may be somebody else's.
+        if ($result === null || $result === 'not_set') return westy_memory_go($now, 'checking');
         if ($result === 'scheduled') return westy_memory_go($now, 'waiting', ['set_at' => $got['now_utc'], 'looked_at' => westy_memory_time($at), 'cancel_at' => westy_memory_time($at + WESTY_MEMORY_WAIT_SECONDS)]);
-        // The setting may be there after all, so it is taken away.
-        if ($result === null || $result === 'not_set') return westy_memory_go($now, 'canceling', ['cancel_for' => 'not_known']);
         return westy_memory_end($now, 'not_scheduled', $result);
+    }
+    // Without a confirmed time, only what came after the approval counts. It is put on the computer's own clock.
+    $since = $row['set_at'] ?? ($got === null ? null : westy_memory_time(strtotime($row['created_at'] . ' UTC') + strtotime($got['now_utc'] . ' UTC') - $at));
+    $never = $row['set_at'] === null && $got !== null && isset($got['booted']) && $got['booted'] <= $since;
+    if ($row['step'] === 'checking') {
+        if ($got === null) return westy_memory_wait($now, 3600, 'no_answer');
+        // A person approved this test here, so it is followed like one that was confirmed.
+        if ($got['start'] === 'test') return westy_memory_go($now, 'waiting', ['set_at' => $since, 'looked_at' => westy_memory_time($at),
+            'cancel_at' => westy_memory_time(strtotime($row['created_at'] . ' UTC') + WESTY_MEMORY_WAIT_SECONDS)]);
+        if ($never && westy_memory_found($got['results'], $since) === null) return westy_memory_end($now, 'not_scheduled', 'no_answer');
+        $row = ['step' => 'reading', 'restarted_at' => westy_memory_time($now), 'looks' => 0, 'set_at' => $since] + $row;
     }
     if ($row['step'] === 'canceling') {
         $result = $got['result'] ?? null;
         if (!in_array($result, ['canceled', 'gone', 'other_start'], true)) return westy_memory_wait($now, 3600, 'no_answer');
-        if ($row['cancel_for'] === 'not_known') return westy_memory_end($now, 'not_scheduled', 'no_answer');
         if ($result === 'canceled') return westy_memory_end($now, $row['cancel_for']);
+        if ($never) return westy_memory_end($now, 'not_scheduled', 'no_answer');
         // It is gone already, so the test has probably run.
-        return westy_memory_go($now, 'reading', ['restarted_at' => westy_memory_time($now), 'looks' => 0]);
+        return westy_memory_go($now, 'reading', ['restarted_at' => westy_memory_time($now), 'looks' => 0, 'set_at' => $since]);
     }
     if ($got !== null && $row['step'] === 'waiting') {
         if ($got['start'] === 'test') return ['looked_at' => westy_memory_time($at)] + westy_memory_wait($now, 120);
@@ -238,7 +250,7 @@ function westy_memory_answered(array $row, ?array $got, int $now, int $at): arra
     // Without an answer the restart is still to be seen, so it is asked again.
     if ($row['step'] === 'waiting') return westy_memory_wait($now, 3600, 'no_answer');
     $found = $got === null ? null : westy_memory_found($got['results'], (string)$row['set_at']);
-    $kept = ['restarted_at' => $row['restarted_at'], 'looks' => (int)$row['looks'] + 1,
+    $kept = ['restarted_at' => $row['restarted_at'], 'set_at' => $row['set_at'], 'looks' => (int)$row['looks'] + 1,
         'signed_in_at' => $row['signed_in_at'] ?? (($got['signed_in'] ?? false) ? westy_memory_time($now) : null)];
     if ($found !== null) return westy_memory_end($now, $found['outcome'], '', ['event_id' => $found['event_id'], 'event_at' => $found['event_at']] + $kept);
     if (($kept['signed_in_at'] !== null && strtotime($kept['signed_in_at'] . ' UTC') + WESTY_MEMORY_SIGNED_IN_SECONDS <= $now)
@@ -363,8 +375,9 @@ function westy_memory_cancel(PDO $pdo, int $id, int $sessionId, int $userId): ?s
         if ($row['step'] === 'sending') return 'The memory test is still being scheduled. Try again in a minute.';
         if ($row['step'] === 'reading' || $row['step'] === 'ended') return 'It is too late to cancel this memory test. Reload the page to see how it stands.';
         if ($row['step'] === 'canceling' && $row['cancel_for'] === 'canceled') return null;
-        // The answer to a look that is on its way no longer matters.
-        westy_memory_save($pdo, $row, westy_memory_go(time(), 'canceling', ['cancel_for' => 'canceled', 'canceled_by' => $userId]));
+        $by = ['cancel_for' => 'canceled', 'canceled_by' => $userId];
+        // A cancellation that is on its way stays the one to wait for. The answer to a look no longer matters.
+        westy_memory_save($pdo, $row, $row['step'] === 'canceling' && $row['job_id'] !== null ? $by : westy_memory_go(time(), 'canceling', $by));
         mp_audit_write($pdo, tenant_require(), $userId, (int)$row['agent_id'], 'westy_memory_test_cancel', 'memory_test=' . (int)$row['id'] . ' session=' . $sessionId, null, true);
         return null;
     });
@@ -385,8 +398,9 @@ function westy_memory_words(array $row): array
         'no_answer' => ' The computer gave no usable answer. Milepost tries again within the hour.'][$row['reason']] ?? '';
     return match ($row['step']) {
         'sending' => ['Scheduling the memory test', 'The computer has not confirmed it yet.'],
+        'checking' => ['Checking the memory test', 'The computer did not confirm that the test is set, so Milepost looks.' . $wait],
         'waiting' => ['Memory test scheduled', "It runs the next time someone restarts this computer. Milepost won't restart it. The computer can't be used until the test finishes, which can take from several minutes to over an hour." . $wait],
-        'canceling' => [$row['cancel_for'] === 'not_known' ? 'Checking the memory test' : 'Canceling the memory test', ($row['cancel_for'] === 'not_known' ? 'The computer did not confirm the test. Milepost takes the setting away if it is there.' : 'If the computer restarts first, the test still runs.') . $wait],
+        'canceling' => ['Canceling the memory test', 'If the computer restarts first, the test still runs.' . $wait],
         'reading' => ['Reading the memory test result', ($row['reason'] === 'nobody_signed_in' ? 'The computer has restarted. Windows records the result when someone signs in.' : 'The computer has restarted. Milepost is looking for the result.') . $wait],
     };
 }
@@ -404,6 +418,6 @@ function westy_memory_public(PDO $pdo, int $sessionId): ?array
     [$title, $text] = westy_memory_words($row);
     $utc = static fn(?string $at): ?string => $at === null ? null : str_replace(' ', 'T', $at) . 'Z';
     return ['id' => (int)$row['id'], 'step' => $row['step'], 'outcome' => $row['outcome'], 'title' => $title, 'text' => $text,
-        'can_cancel' => $row['step'] === 'waiting' || ($row['step'] === 'canceling' && $row['cancel_for'] !== 'canceled'),
-        'scheduled_at' => $row['step'] === 'sending' ? null : $utc($row['created_at']), 'cancels_at' => $row['step'] === 'waiting' ? $utc($row['cancel_at']) : null, 'ended_at' => $utc($row['event_at'] ?? $row['ended_at'])];
+        'can_cancel' => in_array($row['step'], ['checking', 'waiting'], true) || ($row['step'] === 'canceling' && $row['cancel_for'] !== 'canceled'),
+        'scheduled_at' => in_array($row['step'], ['sending', 'checking'], true) ? null : $utc($row['created_at']), 'cancels_at' => $row['step'] === 'waiting' ? $utc($row['cancel_at']) : null, 'ended_at' => $utc($row['event_at'] ?? $row['ended_at'])];
 }

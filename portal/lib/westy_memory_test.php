@@ -17,7 +17,7 @@ require_once __DIR__ . '/westy_threat_checks.php';
 /** What a person approves. Milepost writes it, so it says the same every time. */
 const WESTY_MEMORY_CARD = 'Schedule the Windows memory test on this computer. It runs the next time someone restarts it. '
     . "The computer can't be used until the test finishes, which can take from several minutes to over an hour. "
-    . "Milepost won't restart the computer. If nobody restarts it within 7 days, Milepost cancels the test. "
+    . "Milepost won't restart the computer. If nobody restarts it within 7 days, Milepost cancels the test as soon as the computer is online. "
     . "Tell the person who uses it. Don't turn on BitLocker before that restart.";
 
 const WESTY_MEMORY_SENT = 1500;
@@ -127,6 +127,21 @@ function westy_memory_ran(string $script): bool
     return str_contains($script, "\$r=[ordered]@{check='memory_test_schedule';");
 }
 
+const WESTY_MEMORY_BY_HAND = 'This command sets or starts the Windows memory test without the checks of Milepost. After that test, Windows can ask for the BitLocker recovery key. Westy has a check for this, called memory_test. A person must decide.';
+
+/** Any other script that names the memory test tool or what Windows starts once. No review lets it run without a person. Reading the results in the log is not meant. */
+function westy_memory_by_hand(string $script): bool
+{
+    return preg_match('/memdiag|mdsched|bootsequence|b2721d73-1db4-4c62-bf78|MemoryDiagnostic\\\\/i', str_replace(["'", '"', '`', '^'], '', $script)) === 1 && westy_memory_identity($script) !== 'schedule';
+}
+
+/** A date and time that exists. The form only looks at how it is written, and MySQL refuses 2026-02-31. */
+function westy_memory_real_time(mixed $at): bool
+{
+    $time = is_string($at) ? DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $at) : false;
+    return $time !== false && $time->format('Y-m-d H:i:s') === $at && $at > '1970-01-02';
+}
+
 /** What the computer answered to one of the scripts, or null when it is no answer to it. */
 function westy_memory_read(string $which, string $output): ?array
 {
@@ -138,6 +153,7 @@ function westy_memory_read(string $which, string $output): ?array
     $dropped = 0;
     $got = westy_threat_form($data, $form, $dropped, ['check', 'not_read']);
     if (!isset($got['now_utc']) || $dropped > 0) return null;
+    foreach ([$got['now_utc'], $got['booted'] ?? $got['now_utc'], ...array_column($got['results'] ?? [], 'at')] as $at) if (!westy_memory_real_time($at)) return null;
     // A result that could not be looked for is not "no result".
     if ($which === 'read') return isset($got['start'], $got['signed_in']) && is_array($got['results'] ?? null) && ($data['not_read'] ?? null) === [] ? $got : null;
     return isset($got['result']) ? $got : null;
@@ -160,8 +176,8 @@ function westy_memory_refusals(): array
 }
 
 const WESTY_MEMORY_SCHEDULED = 'The memory test is scheduled. It runs the next time someone restarts this computer. Milepost did not restart it. '
-    . 'After that restart Milepost reads the result by itself and puts it on the case. If nobody restarts it within 7 days, Milepost cancels the test.';
-const WESTY_MEMORY_NO_ANSWER = 'The computer gave no answer that Milepost can read, so it is not known whether the memory test is scheduled. Milepost checks it and takes the setting away if it is there.';
+    . 'After that restart Milepost reads the result by itself and puts it on the case. If nobody restarts it within 7 days, Milepost cancels the test as soon as the computer is online.';
+const WESTY_MEMORY_NO_ANSWER = 'The computer gave no answer that Milepost can read, so it is not known whether the memory test is scheduled. Milepost checks it by itself and puts what it finds on the case.';
 
 /** What the scheduling answered, before it is stored in the case and any AI reads it: only words of ours. */
 function westy_memory_answer(string $output): string

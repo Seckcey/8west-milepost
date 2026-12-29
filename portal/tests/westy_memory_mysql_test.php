@@ -126,16 +126,45 @@ check(westy_memory_open($p, 3) === null, 'never picked up: another one may be as
 $tick();
 check($row()['outcome'] === 'not_scheduled' && $row()['reason'] === 'not_sent', 'and it ends');
 
-/* No answer: the setting may be there, so it is taken away */
+/* No answer: nobody knows whether it is set, so the computer is asked. Nothing is taken away: it may be somebody else's. */
+$lost = static function (array $said) use ($approved, $reply, $tick, $row, $jobs): void {
+    $approved();
+    $reply([], 'schedule');
+    $tick();
+    check($row()['step'] === 'checking' && $jobs('read') === 1 && $jobs('cancel') === 0, 'a lost answer: Milepost looks, and takes nothing away');
+    $reply($said + ['signed_in' => true, 'results' => []], 'read');
+    $tick(60);
+};
+$lost(['start' => 'none']);
+check($row()['outcome'] === 'not_scheduled' && $row()['reason'] === 'no_answer' && $row()['told_at'] !== null, 'it is not set and nobody restarted: the case is told');
+$lost(['start' => 'test']);
+check($row()['step'] === 'waiting' && $row()['set_at'] !== null && strtotime($row()['cancel_at']) - strtotime($row()['created_at']) === 604800, 'it is set after all: it is followed like any other');
+$lost(['start' => 'none', 'booted' => gmdate('Y-m-d H:i:s', time() + 30), 'results' => [['at' => gmdate('Y-m-d H:i:s', time() + 50), 'id' => 1102], ['at' => '2026-01-01 00:00:00', 'id' => 1101]]]);
+check($row()['outcome'] === 'errors' && (int)$row()['event_id'] === 1102, 'it ran before Milepost looked: the errors are not lost');
+$lost(['start' => 'none', 'booted' => gmdate('Y-m-d H:i:s', time() + 30)]);
+check($row()['step'] === 'reading' && $row()['set_at'] !== null, 'it was restarted and there is no result yet: Milepost looks again');
+// The computer's clock is an hour behind. A result from before the approval stays old.
+$lost(['start' => 'none', 'now_utc' => gmdate('Y-m-d H:i:s', time() - 3600), 'results' => [['at' => gmdate('Y-m-d H:i:s', time() - 3700), 'id' => 1101]]]);
+check($row()['outcome'] === 'not_scheduled', 'a wrong clock turns no old result into a new one');
+foreach ([['canceled', 'canceled'], ['gone', 'not_scheduled']] as [$result, $outcome]) {
+    [, $sid] = $approved();
+    $reply([], 'schedule');
+    $GLOBALS['CONFIG']['ai_staff'] = ['enabled' => false];
+    $tick();
+    check($row()['step'] === 'checking' && $row()['reason'] === 'stopped' && $jobs('read') === 0 && westy_memory_public($p, $sid)['can_cancel'] === true, 'while Westy is stopped it waits, and a person can cancel');
+    check(westy_memory_cancel($p, (int)$row()['id'], $sid, 2) === null, 'canceled by a person');
+    $tick(60);
+    $reply(['result' => $result], 'cancel');
+    $tick(120);
+    unset($GLOBALS['CONFIG']['ai_staff']);
+    check($row()['outcome'] === $outcome, "the computer says $result: $outcome");
+}
 $approved();
-$reply([], 'schedule');
-$tick();
-check($row()['step'] === 'canceling' && $row()['cancel_for'] === 'not_known' && $jobs('cancel') === 1, 'an unknown setting is taken away');
-$reply(['result' => 'canceled'], 'cancel');
-$tick(60);
-check($row()['outcome'] === 'not_scheduled' && $row()['reason'] === 'no_answer' && $row()['told_at'] !== null, 'and the case is told');
+$reply(['result' => 'scheduled', 'now_utc' => '2026-02-31 08:00:00'], 'schedule');
+check($tick()['errors'] === 0 && $row()['step'] === 'checking', 'a time that does not exist is no answer, and breaks nothing');
 
 /* The full run */
+$mails = [];
 [, $sid] = $scheduled();
 $tick(3600);
 check($jobs('read') === 0, 'no restart: the computer is left alone');
@@ -175,6 +204,13 @@ check($row()['step'] === 'canceling' && $row()['cancel_for'] === 'expired' && $j
 $reply(['result' => 'canceled'], 'cancel');
 $tick(604800 + 120);
 check($row()['outcome'] === 'expired', 'and it ends');
+[, $sid] = $scheduled();
+$tick(604800 + 60);
+$out = $row()['job_id'];
+check(westy_memory_cancel($p, (int)$row()['id'], $sid, 2) === null && $row()['job_id'] === $out && $row()['cancel_for'] === 'canceled', 'a person cancels while Milepost does: the command that is out stays the one');
+$reply(['result' => 'canceled'], 'cancel');
+$tick(604800 + 120);
+check($row()['outcome'] === 'canceled' && $jobs('cancel') === 1, 'and its answer counts, once');
 $scheduled();
 $tick(604800 + 60);
 $reply(['result' => 'gone'], 'cancel');

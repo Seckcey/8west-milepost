@@ -59,6 +59,18 @@ foreach (["$mine ", "$mine\n", "$mine;calc", str_replace("\n", "\r\n", $mine), s
 }
 wmt_check(westy_memory_ran($mine) && westy_memory_ran(str_replace('no_test', 'no_tool', $mine)) && !westy_memory_ran($scripts['read']) && !westy_memory_ran('Get-Process'), 'the answer to the words of an earlier release is read too');
 
+/* A script of its own that does the same: no level and no review lets it run without a person */
+$fine = ['decision' => 'ordinary', 'review_available' => true, 'rules' => 'auto'];
+foreach (["bcdedit /bootsequence '{memdiag}'", 'mdsched.exe', 'bcdedit /boot`sequence "{mem""diag}"', 'bcdedit.exe /bootsequence "{b2721d73-1db4-4c62-bf78-c548a880142d}" /addfirst', 'Start-ScheduledTask -TaskPath "\\Microsoft\\Windows\\MemoryDiagnostic\\" -TaskName RunFullMemoryDiagnostic',
+    str_replace("return 'bitlocker'", 'return $null', $mine), "$mine\n", $scripts['cancel'], $scripts['read']] as $n => $own) {
+    $review = $fine + ['power' => ['answer' => 'no', 'reason' => 'none', 'what' => 'Reads state', 'script_sha256' => hash('sha256', $own)]];
+    wmt_check(westy_memory_by_hand($own) && westy_autonomy_decision('auto', $own, null, true, $review) === 'prompt' && westy_autonomy_hold_reason($review, $own) === WESTY_MEMORY_BY_HAND, "own words $n: a person decides, and reads why");
+}
+$log = "Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-MemoryDiagnostics-Results'} -MaxEvents 5";
+$review = $fine + ['power' => ['answer' => 'no', 'reason' => 'none', 'what' => 'Reads state', 'script_sha256' => hash('sha256', $log)]];
+wmt_check(!westy_memory_by_hand($log) && !westy_memory_by_hand($mine) && westy_autonomy_decision('auto', $log, null, true, $review) === 'run', 'reading the log is still an ordinary check');
+wmt_check(westy_autonomy_decision('auto', $mine, null, true, $review) === 'prompt', 'and the exact check asks as well');
+
 /* How Westy asks */
 wmt_check(westy_crash_check_compile('[{"check":"memory_test"}]') === $mine && westy_crash_check_compile('[{"check":"crash_dumps"}]') === westy_crash_check_script(), 'both names work');
 foreach (['[{"check":"memory_test","force":true}]', '[{"check":"memory_test"},{"check":"crash_dumps"}]', '[{"check":"memory_test_cancel"}]'] as $ask) {
@@ -69,6 +81,11 @@ foreach (['7 days', "won't restart", 'BitLocker', "can't be used"] as $said) wmt
 
 /* The answers */
 $answer = static fn(string $which, array $more): string => json_encode($more + ['check' => "memory_test_$which", 'now_utc' => '2026-12-29 01:00:00', 'booted' => '2026-12-28 08:00:00', 'not_read' => [], 'left_out' => (object)[]]);
+foreach (['2026-02-31 08:00:00', '2026-12-28 24:00:01', '0000-00-00 00:00:00', '2026-13-01 08:00:00'] as $never) {
+    wmt_check(westy_memory_read('schedule', $answer('schedule', ['result' => 'scheduled', 'now_utc' => $never])) === null && westy_memory_read('schedule', $answer('schedule', ['result' => 'scheduled', 'booted' => $never])) === null
+        && westy_memory_read('read', $answer('read', ['start' => 'none', 'signed_in' => true, 'results' => [['at' => $never, 'id' => 1101]]])) === null, "no such time, so no answer: $never");
+}
+wmt_check(westy_memory_read('read', $answer('read', ['start' => 'none', 'signed_in' => true, 'results' => [['at' => '2028-02-29 23:59:59', 'id' => 1101]]])) !== null, 'a leap day is a day');
 $say = static fn(string $said): array => json_decode(westy_memory_answer($said), true, 8, JSON_THROW_ON_ERROR);
 $yes = $say($answer('schedule', ['result' => 'scheduled']));
 wmt_check($yes['scheduled'] === true && $yes['note'] === WESTY_MEMORY_SCHEDULED, 'scheduled');

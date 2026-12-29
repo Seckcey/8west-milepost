@@ -2,6 +2,7 @@
    the case. No existing row, column, trigger or feature switch changes.
 
    step     sending   the approved script is on its way to the computer
+            checking  the computer gave no usable answer; Milepost asks it whether the test is set
             waiting   the test is set for the next restart
             canceling Milepost is taking that setting away; cancel_for says why
             reading   the computer has restarted; Milepost looks for the result
@@ -56,7 +57,7 @@ CREATE TABLE IF NOT EXISTS westy_memory_tests (
  CONSTRAINT fk_westy_memory_tests_session_id FOREIGN KEY (session_id) REFERENCES westy_diag_sessions(id) ON DELETE SET NULL,
  CONSTRAINT fk_westy_memory_tests_approved_by FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL,
  CONSTRAINT fk_westy_memory_tests_canceled_by FOREIGN KEY (canceled_by) REFERENCES users(id) ON DELETE SET NULL,
- CONSTRAINT ck_westy_memory_step CHECK (step IN ('sending','waiting','canceling','reading','ended')),
+ CONSTRAINT ck_westy_memory_step CHECK (step IN ('sending','checking','waiting','canceling','reading','ended')),
  CONSTRAINT ck_westy_memory_mail CHECK (mail_state IN ('','pending','sending','sent','failed','unknown','no_address')),
  CONSTRAINT ck_westy_memory_open CHECK ((step = 'ended') = (open_key IS NULL)),
  CONSTRAINT ck_westy_memory_outcome CHECK ((step = 'ended') = (outcome <> ''))
