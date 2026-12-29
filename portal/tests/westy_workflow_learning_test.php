@@ -93,6 +93,10 @@ $pdo->prepare('UPDATE westy_diag_probes SET result_excerpt=NULL,script=? WHERE i
 $pdo->prepare("UPDATE westy_diag_sessions SET status='aborted' WHERE id=?")->execute([$stopped]);
 $recalled=array_column(westy_workflow_lessons($pdo,$current),null,'workflow_key')['stopped']['steps'][0]['observed_result']??'';
 learn_check(str_contains($recalled,'DRIVER_IRQL_NOT_LESS_OR_EQUAL')&&!str_contains($recalled,'PRIVATE'),'the answer of a stopped blue screen check is read by its form: '.$recalled);
+// Only three cases are recalled, so this one must go before the checks that follow.
+foreach(['westy_alert_workflows'=>'session_id','westy_diag_sessions'=>'id','westy_diag_probes'=>'id','jobs'=>'id'] as $table=>$column)
+    $pdo->prepare("DELETE FROM $table WHERE $column=?")->execute([$stopped]);
+learn_check(array_column(westy_workflow_lessons($pdo,$current),'workflow_key')===array_column($cases,'workflow_key'),'the first three cases are back');
 $pdo->exec("UPDATE westy_diag_probes SET decision='auto' WHERE session_id=$good");
 $pdo->exec("INSERT INTO westy_hardware_issues VALUES(1,'failed','memory_capacity','component_upgrade','technician_assessment','Measured sustained memory pressure; upgrade RAM, no software workaround.',CURRENT_TIMESTAMP)");
 $hardware=array_column(westy_workflow_lessons($pdo,$current),null,'workflow_key')['failed'];
