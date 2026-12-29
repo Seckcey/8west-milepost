@@ -310,6 +310,22 @@ foreach ([null, '1'] as $exitCode) {
     $p = westy_diag_probe_public(array_replace($row, ['decision'=>'auto','job_id'=>501,'job_status'=>'done','job_exit_code'=>$exitCode]));
     t('done with '.($exitCode ?? 'unknown').' exit remains inconclusive', westy_diag_public_outcome('done', [$p]) === 'inconclusive');
 }
+// Windows answers an event query that matches nothing with an error. The check did its work, and the answer is that there is nothing.
+$events = endpoint_shell_compile([['command'=>'Get-WinEvent','parameters'=>[['name'=>'LogName','values'=>['System']],['name'=>'MaxEvents','values'=>['30']]]]]);
+$none = "\nNo events were found that match the specified selection criteria.\r\n";
+$ran = ['decision'=>'auto','job_id'=>501,'job_status'=>'error','job_exit_code'=>'1','script'=>$events];
+foreach (['as it was stored before'=>"[job status: error, exit code: 1]\n".$none,'as it is stored now'=>ENDPOINT_SHELL_NOTHING] as $how=>$stored) {
+    $p = westy_diag_probe_public(array_replace($row, $ran, ['result_excerpt'=>$stored]));
+    t('an event query that found nothing is a completed check, '.$how, $p['execution'] === ['status'=>'error','exit_code'=>1,'found_nothing'=>true]
+        && $p['result_excerpt'] === ENDPOINT_SHELL_NOTHING
+        && westy_diag_public_outcome('done', [$completed, $p]) === 'completed' && westy_diag_public_outcome('done', [$p, $expired]) === 'inconclusive');
+}
+foreach (['another error'=>['result_excerpt'=>'Access is denied.'],'more than that sentence'=>['result_excerpt'=>$none.'Access is denied.'],'no answer yet'=>['result_excerpt'=>null],
+    'another script'=>['script'=>'Get-WinEvent -LogName System; Restart-Service Spooler'],'another command'=>['script'=>endpoint_shell_compile([['command'=>'Get-HotFix','parameters'=>[]]])],
+    'another exit code'=>['job_exit_code'=>'2'],'no exit code'=>['job_exit_code'=>null],'an expired job'=>['job_status'=>'expired']] as $what=>$change) {
+    $p = westy_diag_probe_public(array_replace($row, $ran, ['result_excerpt'=>$none], $change));
+    t('nothing was found is not said of '.$what, !isset($p['execution']['found_nothing']) && westy_diag_public_outcome('done', [$p]) === 'inconclusive');
+}
 t('one successful check cannot hide an expired check', westy_diag_public_outcome('done', [$completed, $expired]) === 'inconclusive');
 t('a report without a successful device result is inconclusive', westy_diag_public_outcome('done', []) === 'inconclusive');
 t('a denial remains history without inventing a job', westy_diag_public_outcome('done', [$completed, array_replace($pub,['decision'=>'denied'])]) === 'completed');

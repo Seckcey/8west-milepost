@@ -234,7 +234,8 @@ function westy_crash_answer(string $output, ?string $script = null): string
     $out += ['small_crash_files' => $got['small_files'] ?? 0, 'crashes_in_the_log_last_year' => $got['log_crashes'] ?? null,
         'crashes' => array_map(static fn(array $row): array => $time($row) + $words($row) + westy_crash_driver($row, $windows)
                 + (isset($row['changed']) ? ['driver_files_changed_since' => str_replace('|', ', ', $row['changed'])] : []), $got['crashes'] ?? [])];
-    if (isset($got['full_file']['code'])) $out['full_crash_file'] = $time($got['full_file']) + $words($got['full_file']);
+    $full = isset($got['full_file']['code']) ? $time($got['full_file']) + $words($got['full_file']) : null;
+    if ($full !== null) $out['full_crash_file'] = $full;
     $out['only_in_the_log'] = array_map(static fn(array $row): array => ['logged_utc' => $row['logged'] ?? null] + $words($row), $got['only_in_log'] ?? []);
     // Who made a driver is what its file claims, so it is told as a claim.
     $out['drivers_now'] = array_map(static function (array $row): array {
@@ -245,18 +246,30 @@ function westy_crash_answer(string $output, ?string $script = null): string
     $out['not_read'] = array_map(westy_crash_note(...), $notes);
     if ($dropped > 0) $out['dropped_by_milepost'] = $dropped;
     $left = array_filter($got['left_out'] ?? []);
-    // The words made it longer. The oldest rows go first, and how many went is always told.
+    // The words made it longer. What matters least goes first, the oldest of it before the rest, and how many went is always told: Windows'
+    // own files, crashes that only the log knows, other drivers, and a crash file only when nothing else is left.
     for (;;) {
+        // Most often it is the newest crash again, which need not be told twice. Told in full once that one had to go.
+        if ($full !== null) $out['full_crash_file'] = array_filter($out['crashes'], static fn(array $row): bool => array_intersect_key($row, $full) === $full) === []
+            ? $full : ['at_utc' => $full['at_utc'], 'same_crash_as' => 'the one of that time in crashes'];
         if ($left !== []) $out['left_out'] = $left;
         $json = json_encode($out, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
         if (strlen($json) <= WESTY_THREAT_CHECK_ANSWER) return $json;
-        $size = [];
-        foreach (['only_in_the_log' => 'only_in_log', 'crashes' => 'crashes', 'drivers_now' => 'drivers'] as $list => $name) if (count($out[$list]) > 1) $size[$list] = [strlen(json_encode($out[$list], JSON_THROW_ON_ERROR)), $name];
-        if ($size === []) return '{"check":"crash_dumps","not_read":["Everything: the answer was too long"]}';
-        arsort($size);
-        $list = array_key_first($size);
-        array_pop($out[$list]);
-        $left[$size[$list][1]] = ($left[$size[$list][1]] ?? 0) + 1;
+        $own = array_keys(array_filter($out['drivers_now'], static fn(array $row): bool => isset($windows[$row['name'] ?? ''])));
+        if ($own !== []) {
+            array_splice($out['drivers_now'], end($own), 1);
+            $name = 'drivers';
+        } elseif ($out['only_in_the_log'] !== []) {
+            array_pop($out['only_in_the_log']);
+            $name = 'only_in_log';
+        } elseif ($out['drivers_now'] !== []) {
+            array_pop($out['drivers_now']);
+            $name = 'drivers';
+        } elseif (count($out['crashes']) > 1) {
+            array_pop($out['crashes']);
+            $name = 'crashes';
+        } else return '{"check":"crash_dumps","not_read":["Everything: the answer was too long"]}';
+        $left[$name] = ($left[$name] ?? 0) + 1;
     }
 }
 

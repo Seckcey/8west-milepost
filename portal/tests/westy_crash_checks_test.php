@@ -96,5 +96,25 @@ foreach (['', 'Access denied PRIVATE', '[]', '{"check":"file"}', 'null'] as $sai
 $long = $file('139', ['named' => str_repeat('a', 56) . '.sys', 'stack' => implode('|', array_fill(0, 5, str_repeat('b', 56) . '.sys'))]);
 $full = westy_crash_answer($answer(['crashes' => array_fill(0, 10, $long), 'only_in_log' => array_fill(0, 15, ['logged' => '2026-12-20 10:30:00', 'code' => '139', 'p1' => str_repeat('f', 16), 'p2' => '0', 'p3' => '0', 'p4' => '0']), 'drivers' => array_fill(0, 12, $microsoft)]));
 $full = [strlen($full), json_decode($full, true)];
-wcc_check($full[0] <= WESTY_THREAT_CHECK_ANSWER && count($full[1]['crashes']) + $full[1]['left_out']['crashes'] === 10 && count($full[1]['only_in_the_log']) + ($full[1]['left_out']['only_in_log'] ?? 0) === 15, 'a long answer is cut, and what went is counted');
+wcc_check($full[0] <= WESTY_THREAT_CHECK_ANSWER && count($full[1]['crashes']) + ($full[1]['left_out']['crashes'] ?? 0) === 10 && count($full[1]['only_in_the_log']) + ($full[1]['left_out']['only_in_log'] ?? 0) === 15, 'a long answer is cut, and what went is counted');
+// A blue screen may only be left out when nothing less important is left to leave out: a case once called one an unexplained restart.
+$log = static fn(int $n): array => array_map(static fn(int $i): array => ['logged' => sprintf('2026-08-%02d 10:30:00', 28 - $i), 'code' => '3b', 'p1' => 'c0000005', 'p2' => 'fffff80020000123', 'p3' => 'ffffd50029715e80', 'p4' => '0'], range(1, $n));
+$driver = static fn(string $name, string $company): array => ['name' => $name, 'changed' => '2026-12-09 09:10:47', 'company' => $company, 'version' => '10.0.19041.1234'];
+$wide = ['p2' => 'ffffee48a3bc5810', 'p3' => 'ffff9409539ee900'];
+$usual = ['saves' => 7, 'small_files' => 5, 'log_crashes' => 17, 'left_out' => ['only_in_log' => 2], 'crashes' => [
+        $file('50', $wide + ['in3' => 'dxgmms2.sys', 'stack' => 'contoso.sys']), $file('3b', $wide + ['in2' => 'cdd.dll', 'stack' => 'fabrikam.sys', 'at' => '2026-12-11 16:00:00']),
+        $file('7e', $wide + ['in2' => 'dxgmms2.sys', 'stack' => 'contoso.sys', 'at' => '2026-11-16 17:00:00']), $file('3b', $wide + ['in2' => 'ntoskrnl.exe', 'at' => '2026-10-12 14:00:00']), $file('ef', ['at' => '2026-09-18 19:00:00'])],
+    'full_file' => $file('50', $wide), 'only_in_log' => $log(10),
+    'drivers' => [$driver('dxgmms2.sys', 'Microsoft Corporation'), $driver('ntoskrnl.exe', 'Microsoft Corporation'), $driver('contoso.sys', 'Contoso, Inc.'), $driver('cdd.dll', 'Microsoft Corporation'), $driver('fabrikam.sys', 'Fabrikam Corporation')]];
+$got = $read($answer($usual));
+wcc_check(count($got['crashes']) === 5 && str_starts_with($got['crashes'][4]['stop_code'], '0xef ') && !isset($got['left_out']['crashes']), 'an ordinary answer keeps every crash file ' . json_encode($got['left_out'] ?? []));
+wcc_check(count($got['only_in_the_log']) + $got['left_out']['only_in_log'] === 12 && count($got['only_in_the_log']) >= 9, 'and nearly all of the log ' . json_encode($got['left_out']));
+wcc_check($got['full_crash_file'] === ['at_utc' => '2026-12-20 10:30:00', 'same_crash_as' => 'the one of that time in crashes'], 'the same crash is not told twice');
+wcc_check(isset($read($answer(['full_file' => $file('50', $wide), 'crashes' => [$file('d1', $wide)]]))['full_crash_file']['stop_code']), 'another crash at that time is');
+$got = $read($answer(['crashes' => array_fill(0, 9, $file('d1', $wide + ['in4' => 'storport.sys', 'stack' => 'contoso.sys'])), 'full_file' => $file('d1')] + $usual));
+wcc_check(count($got['crashes']) === 9 && !isset($got['left_out']['crashes']) && count($got['only_in_the_log']) + $got['left_out']['only_in_log'] === 12 && $got['left_out']['only_in_log'] > 2, 'the log gives way before a crash file ' . json_encode($got['left_out']));
+wcc_check(array_column($got['drivers_now'], 'name') === ['contoso.sys', 'fabrikam.sys'] && $got['left_out']['drivers'] === 3, "and Windows' own files before the log " . json_encode($got['drivers_now']));
+$old = $file('ef', ['at' => '2026-01-02 10:30:00']);
+$got = westy_crash_answer($answer(['crashes' => [...array_fill(0, 9, $long + ['in4' => str_repeat('c', 56) . '.sys', 'changed' => str_repeat('d', 56) . '.sys']), $old], 'full_file' => $old] + $usual));
+wcc_check(strlen($got) <= WESTY_THREAT_CHECK_ANSWER && ($got = json_decode($got, true))['left_out']['crashes'] > 0 && str_starts_with($got['full_crash_file']['stop_code'] ?? '', '0xef '), 'a crash that had to go is still told by the full file ' . json_encode($got['full_crash_file']));
 echo "westy_crash_checks_test: $checks checks OK\n";

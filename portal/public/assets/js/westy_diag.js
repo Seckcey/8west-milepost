@@ -141,7 +141,8 @@
     if (p.execution) {
       var execution = p.execution;
       var outcome = EXECUTION_LABEL[execution.status] || 'execution outcome unknown';
-      if (typeof execution.exit_code === 'number') outcome += ' · exit ' + execution.exit_code;
+      if (execution.found_nothing) outcome = 'completed · nothing found';
+      else if (typeof execution.exit_code === 'number') outcome += ' · exit ' + execution.exit_code;
       tags.appendChild(el('span', 'tag', outcome));
     }
     turn.appendChild(tags);

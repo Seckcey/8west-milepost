@@ -85,6 +85,28 @@ $pdo->prepare('UPDATE jobs SET finished_at=? WHERE id=?')->execute([gmdate('Y-m-
 $pdo->exec("UPDATE westy_diag_probes SET decision='denied' WHERE session_id=$good");
 $denied=array_column(westy_workflow_lessons($pdo,$current),null,'workflow_key')['good'];
 learn_check($denied['steps'][0]['execution']==='not_executed'&&$denied['steps'][0]['observed_result']===''&&$denied['outcome']!=='recovery_verified','denial is never rewritten into an action or a successful lesson');
+// Windows answers an event query that matches nothing with an error. That is an answer, not a failed command.
+mkdir($s5Root.'/resources');copy(__DIR__.'/../resources/endpoint-shell-policy.json',$s5Root.'/resources/endpoint-shell-policy.json');
+require_once $s5Root.'/lib/endpoint_shell_policy.php';
+$quiet=$add('quiet',[],['status'=>'error','exit'=>1,'output'=>"\nNo events were found that match the specified selection criteria.\r\n"]);
+$events=endpoint_shell_compile([['command'=>'Get-WinEvent','parameters'=>[['name'=>'LogName','values'=>['System']],['name'=>'MaxEvents','values'=>['30']]]]]);
+$lesson=static fn(string $id):array=>array_column(westy_workflow_lessons($pdo,$current),null,'workflow_key')[$id];
+learn_check($lesson('quiet')['outcome']==='execution_failed','the same words from another script stay a failure');
+$pdo->prepare('UPDATE westy_diag_probes SET script=? WHERE id=?')->execute([$events,$quiet]);
+$found=$lesson('quiet');
+learn_check($found['steps'][0]['execution']==='completed_nothing_found'&&$found['steps'][0]['exit_code']===1&&!$found['verification']['failed_command']&&$found['verification']['successful_commands']===1,
+    'an event query that found nothing is remembered as an answer: '.json_encode($found['verification']));
+learn_check(!str_contains($found['steps'][0]['observed_result'],'error')&&str_contains($found['steps'][0]['observed_result'],'found nothing'),'and told as one: '.$found['steps'][0]['observed_result']);
+// Only the first part of a long output is read here. What follows it must not be missed.
+$short=$pdo->query("SELECT output FROM jobs WHERE id=$quiet")->fetchColumn();
+$pdo->prepare('UPDATE jobs SET output=? WHERE id=?')->execute([$short.str_repeat(' ',9000).'Access is denied.',$quiet]);
+learn_check($lesson('quiet')['outcome']==='execution_failed','an error behind a long gap stays a failure');
+$pdo->prepare('UPDATE jobs SET output=? WHERE id=?')->execute([$short,$quiet]);
+$pdo->prepare("INSERT INTO westy_diag_probes SELECT 900,session_id,2,hypothesis,explanation,script_sha256,decision,class,900,'Access is denied.',script FROM westy_diag_probes WHERE id=?")->execute([$quiet]);
+$pdo->exec("INSERT INTO jobs VALUES(900,1,'error',1,CURRENT_TIMESTAMP,'Access is denied.')");
+learn_check($lesson('quiet')['outcome']==='execution_failed','and it hides no failure beside it');
+$pdo->exec("DELETE FROM westy_diag_probes WHERE session_id=$quiet;DELETE FROM westy_diag_sessions WHERE id=$quiet;DELETE FROM westy_alert_workflows WHERE id='quiet'");
+unlink($s5Root.'/resources/endpoint-shell-policy.json');rmdir($s5Root.'/resources');
 // A technician stopped Westy while the blue screen check ran, so its answer was never stored with the case. What is read from the job goes
 // through the form, like an answer that arrived in time.
 require_once $s5Root.'/lib/westy_crash_checks.php';

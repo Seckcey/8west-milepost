@@ -269,30 +269,38 @@ function westy_case_repairs(PDO $pdo,?string $workflow): array
 /** Pure, deterministic case knowledge. Provider prose is labeled separately from execution/recovery facts. */
 function westy_case_project(array $case,array $probes,array $hardware,array $match,array $repairs=[],array $upgrades=[]): array
 {
-    $steps=[];$completed=0;$failed=false;$uncertain=false;
+    $steps=[];$completed=0;$failed=false;$uncertain=false;$nothing=0;
     foreach(array_values($probes) as $index=>$p){
         $decision=(string)$p['decision'];$status=(string)($p['job_status']??'');
         $exit=$p['exit_code']===null?null:(int)$p['exit_code'];
         $ran=in_array($decision,['auto','approved'],true);
         $success=$ran&&$status==='done'&&$exit===0&&$p['finished_at']!==null;
-        $completed+=(int)$success;
-        $failed=$failed||($ran&&($status==='error'||($exit!==null&&$exit!==0)));
+        // An event query that found nothing ends with an error, and is an answer all the same.
+        $none=false;
+        if($ran&&$status==='error'&&$p['finished_at']!==null&&str_contains((string)$p['job_output'],'No events were found')){
+            require_once __DIR__.'/endpoint_shell_policy.php';
+            $none=endpoint_shell_found_nothing($p['script']??null,$status,$exit,$p['job_output']);
+        }
+        $nothing+=(int)$none;
+        $completed+=(int)($success||$none);
+        $failed=$failed||($ran&&!$none&&($status==='error'||($exit!==null&&$exit!==0)));
         $uncertain=$uncertain||($ran&&!$success&&$status!=='error'&&($exit===null||$exit===0));
         if($index<count($probes)-16)continue;
         $steps[]=['probe_id'=>(int)$p['id'],'sequence'=>(int)$p['seq'],'recorded_class'=>$p['class'],
             'hypothesis_not_proven'=>westy_case_text($p['hypothesis'],200),
             'attempted_action_intent'=>westy_case_text($p['explanation'],350),
             'decision'=>$decision,'job_id'=>$p['job_id']===null?null:(int)$p['job_id'],
-            'execution'=>$ran?($success?'completed':($status===''?($p['job_id']===null?'no_job_recorded':'execution_record_unavailable'):$status)):'not_executed',
+            'execution'=>$ran?($success?'completed':($none?'completed_nothing_found':($status===''?($p['job_id']===null?'no_job_recorded':'execution_record_unavailable'):$status))):'not_executed',
             'exit_code'=>$exit,'completed_at'=>$p['finished_at'],
-            'observed_result'=>$ran?westy_case_text(westy_case_step_result($p['result_excerpt'],$p['job_output'],$p['script']??null),800):'',
+            'observed_result'=>$ran?westy_case_text($none?ENDPOINT_SHELL_NOTHING:westy_case_step_result($p['result_excerpt'],$p['job_output'],$p['script']??null),800):'',
             'script_sha256'=>$p['script_sha256']];
     }
     // The bounded display keeps recent repair/verification steps. Aggregate all
     // earlier steps too, so an omitted failed or unknown command cannot become success.
     if(isset($case['probe_summary'])){
-        $completed=(int)$case['probe_summary']['completed'];
-        $failed=$failed||(int)$case['probe_summary']['failed']>0;
+        // The summary counts by exit code alone, so the checks that found nothing are among its failed ones.
+        $completed=(int)$case['probe_summary']['completed']+$nothing;
+        $failed=$failed||(int)$case['probe_summary']['failed']>$nothing;
         $uncertain=$uncertain||(int)$case['probe_summary']['uncertain']>0;
     }
     $repairUnverified=false;

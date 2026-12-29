@@ -388,6 +388,12 @@ function westy_diag_followup_turn(array $session, array $probes, array $followup
 /** The probes[] row of the session-UI API contract (portal/public/westy_diag.php header). PURE. */
 function westy_diag_probe_public(array $row): array
 {
+    // Not a failed check: the event query ran, and there was nothing to find.
+    $nothing = false;
+    if (($row['job_status'] ?? null) === 'error' && str_contains((string)($row['result_excerpt'] ?? ''), 'No events were found')) {
+        require_once __DIR__ . '/endpoint_shell_policy.php';
+        $nothing = endpoint_shell_found_nothing($row['script'] ?? null, $row['job_status'], $row['job_exit_code'] ?? null, $row['result_excerpt']);
+    }
     return [
         'id'             => (int)($row['id'] ?? 0),
         'seq'            => (int)($row['seq'] ?? 0),
@@ -398,13 +404,13 @@ function westy_diag_probe_public(array $row): array
         'class'          => (string)($row['class'] ?? 'unknown'),
         'decision'       => (string)($row['decision'] ?? ''),
         'job_id'         => ($row['job_id'] ?? null) !== null ? (int)$row['job_id'] : null,
-        'result_excerpt' => ($row['result_excerpt'] ?? null) !== null ? (string)$row['result_excerpt'] : null,
+        'result_excerpt' => $nothing ? ENDPOINT_SHELL_NOTHING : (($row['result_excerpt'] ?? null) !== null ? (string)$row['result_excerpt'] : null),
         // Authorization and provider/output prose are never execution evidence.
         'execution'      => ($row['job_id'] ?? null) === null ? null : [
             'status' => in_array($row['job_status'] ?? null, ['queued','running','done','error','expired','unknown'], true)
                 ? $row['job_status'] : 'unavailable',
             'exit_code' => isset($row['job_exit_code']) ? (int)$row['job_exit_code'] : null,
-        ],
+        ] + ($nothing ? ['found_nothing' => true] : []),
     ];
 }
 
@@ -429,7 +435,7 @@ function westy_diag_public_outcome(string $status, array $probes): ?string
     foreach ($probes as $probe) {
         if (!in_array($probe['decision'] ?? '', ['auto','approved'], true)) continue;
         $execution = $probe['execution'] ?? null;
-        if (($execution['status'] ?? '') !== 'done' || ($execution['exit_code'] ?? null) !== 0) return 'inconclusive';
+        if (empty($execution['found_nothing']) && (($execution['status'] ?? '') !== 'done' || ($execution['exit_code'] ?? null) !== 0)) return 'inconclusive';
         $completed++;
     }
     return $completed > 0 ? 'completed' : 'inconclusive';

@@ -152,7 +152,8 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
         // Stored as every AI and person may read it: the planner, the reviewer and the page all take it from there.
         if (westy_threat_for_session($pdo,$sid)!==null) { require_once __DIR__.'/westy_threat_checks.php'; $body=westy_threat_answer($body,substr((string)westy_threat_check_identity((string)$exec['script']),7),(string)$exec['script']); }
         elseif (westy_crash_check_ran((string)$exec['script'])) $body=westy_crash_answer($body,(string)$exec['script']);
-        if ($job['status'] !== 'done' || $job['exit_code'] === null || (int)$job['exit_code'] !== 0) {
+        if (endpoint_shell_found_nothing((string)$exec['script'], (string)$job['status'], $job['exit_code'], $body)) $body = ENDPOINT_SHELL_NOTHING;
+        elseif ($job['status'] !== 'done' || $job['exit_code'] === null || (int)$job['exit_code'] !== 0) {
             $body = '[job status: ' . $job['status'] . ', exit code: ' . ($job['exit_code'] ?? 'unknown') . "]\n" . $body;
         }
         if(westy_diag_probe_store_result($pdo, (int)$exec['id'], westy_diag_excerpt($body))&&$adaptiveOwns){
