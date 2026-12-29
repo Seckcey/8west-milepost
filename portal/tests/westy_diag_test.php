@@ -247,7 +247,7 @@ t('a non-string script refuses', empty(westy_diag_turn_normalize(['hypothesis' =
 t('non-array input refuses', empty(westy_diag_turn_normalize('garbage')['ok']));
 // Westy asks for the blue screen check by its name. A wrong ask gets the reason, so that his corrected try can use it.
 t('a named check gets the script from Milepost', $normalize('[{"check":"crash_dumps"}]')['turn']['probe_script'] === westy_crash_check_script());
-$named = $normalize('[{"check":"crash_dumps","path":"C:\\a.dmp"}]');
+$named = $normalize('[{"check":"crash_dumps","path":"x"}]');
 t('a named check with more in it is refused with the reason', empty($named['ok']) && $named['error'] === 'invalid named check: a named check takes nothing but its name');
 $bigScript = ['hypothesis' => 'h', 'probe_script' => str_repeat('g', 8193), 'explanation' => '', 'done' => false, 'report' => null];
 t('an overlong script REFUSES — never truncated into a different hash', empty(westy_diag_turn_normalize($bigScript)['ok']));
