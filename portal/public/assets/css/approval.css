@@ -26,6 +26,95 @@
 .wd-memory-times{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:0 0 12px;font-size:14px}
 .wd-memory-times dt{margin:0;color:var(--slate)}
 .wd-memory-times dd{margin:0}
+/* line pictures built in westy_diag.js (icon()) */
+.mp-ico{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+/* memory test: the state picture. Soft background and strong ink are the tag pairs, so the contrast is the tags' own. */
+.wd-memory-head{display:flex;align-items:flex-start;gap:14px;margin:0 0 14px}
+.wd-memory-words{flex:1 1 auto;min-width:0}
+.wd-memory-words h3{margin:0 0 4px;font-size:17px;line-height:1.3;letter-spacing:-.01em;overflow-wrap:anywhere}
+.wd-memory-words h3:focus-visible{outline-offset:4px;border-radius:4px}
+.wd-memory-words p:last-child{margin-bottom:0}
+.wd-memory-tile{position:relative;flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--mp-neutral-bg);color:var(--mp-neutral-ink)}
+.wd-memory-card[data-look="work"] .wd-memory-tile{background:var(--mp-info-bg);color:var(--mp-info-ink)}
+.wd-memory-card[data-look="wait"] .wd-memory-tile{background:var(--mp-caution-bg);color:var(--mp-caution-ink)}
+.wd-memory-card[data-look="clear"] .wd-memory-tile{background:var(--mp-good-bg);color:var(--mp-good-ink)}
+.wd-memory-card[data-look="errors"] .wd-memory-tile{background:var(--mp-urgent-bg);color:var(--mp-urgent-ink)}
+/* the rail: blue while Milepost works, amber while it waits for a person, red for errors. "No memory errors found"
+   keeps the grey rail on purpose: one clean test is a finding, not a guarantee. */
+.wd-memory-card[data-look="work"]{border-left-color:var(--mp-accent)}
+.wd-memory-card[data-look="wait"]{border-left-color:var(--amber)}
+.wd-memory-card[data-outcome="errors"]{border-color:var(--alert-border);border-left-color:var(--mp-urgent-ink)}
+.wd-memory-card>:last-child{margin-bottom:0}
+/* working: a turning ring. waiting: a slow ring going out. Both rest on a still, complete picture. */
+.wd-memory-card[data-look="work"] .wd-memory-tile::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--line);border-top-color:currentColor;animation:mpa-spin 1s linear infinite}
+.wd-memory-card[data-look="wait"] .wd-memory-tile::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid currentColor;opacity:0;animation:mpa-breathe 2.4s ease-out infinite}
+@keyframes mpa-spin{to{transform:rotate(360deg)}}
+@keyframes mpa-breathe{from{transform:scale(1);opacity:.55}to{transform:scale(1.45);opacity:0}}
+/* memory test: three steps. Numbers come from a counter; the words are in the list items. */
+.wd-memory-track{list-style:none;display:flex;margin:0 0 14px;padding:0;max-width:30rem;counter-reset:wdstep}
+.wd-memory-track li{counter-increment:wdstep;flex:1 1 0;min-width:0;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink-3)}
+.wd-memory-track li:last-child{flex:0 0 auto}
+.wd-memory-track li::before{content:counter(wdstep);flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1.5px solid var(--line-strong);background:var(--surface);color:var(--ink-3);font-size:12px;font-weight:700;line-height:1}
+.wd-memory-track li::after{content:"";flex:1 1 12px;min-width:12px;height:2px;margin-right:8px;border-radius:2px;background:var(--line);transform-origin:left center}
+.wd-memory-track li:last-child::after{content:none}
+.wd-memory-track li.is-done,.wd-memory-track li.is-now{color:var(--ink)}
+.wd-memory-track li.is-done::before{background:var(--mp-accent);border-color:var(--mp-accent);color:var(--on-accent)}
+.wd-memory-track li.is-done::after{background:var(--mp-accent)}
+.wd-memory-track li.is-now::before{border-color:var(--mp-accent);color:var(--mp-accent-ink);box-shadow:0 0 0 3px var(--mp-ring);animation:mpa-step-now 2s ease-in-out infinite}
+.wd-memory-track li.is-bad::before{background:var(--mp-urgent-bg);border-color:var(--mp-urgent-ink);color:var(--mp-urgent-ink)}
+@keyframes mpa-step-now{50%{box-shadow:0 0 0 6px transparent}}
+/* on a wide screen the track, the times and the button line up under the words, not under the picture */
+@media (min-width:601px){
+  .wd-memory-track,.wd-memory-times,.wd-memory-actions,.wd-memory-card>[role="alert"]{margin-left:58px}
+}
+/* memory test: the times are a footer, the button has its own row, an error sits right under it */
+.wd-memory-times{padding-top:12px;border-top:1px solid var(--line);gap:6px 20px;font-size:13px}
+.wd-memory-times dd{color:var(--ink);font-variant-numeric:tabular-nums}
+.wd-memory-actions{display:flex;flex-wrap:wrap;gap:8px}
+.wd-memory-card .alert{margin:10px 0 0}
+/* approval card, both pages: the one thing that waits for a person stands forward */
+.mp-approval,.card .mp-approval{box-shadow:var(--shadow)}
+/* .card.danger (app.css) repaints all four edges; the rail stays amber: it waits for you */
+.card.danger.mp-approval{border-left-color:var(--mp-caution-ink)}
+.wd-approval-card{margin-top:16px}
+.mp-approval h3{font-size:17px;line-height:1.3;letter-spacing:-.01em}
+.mp-approval-head-pic{flex-wrap:nowrap;align-items:flex-start;justify-content:flex-start;gap:14px;margin-bottom:14px}
+.mp-approval-ico{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:var(--r-md);background:var(--mp-caution-bg);color:var(--mp-caution-ink)}
+.mp-approval-headline{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.mp-approval-headline h3{margin:0}
+.mp-approval dl{padding:14px 0;border-block:1px solid var(--line);gap:10px 20px}
+.mp-approval dt{font-size:12.5px;font-weight:600;line-height:1.7}
+.mp-approval dd{max-width:78ch;line-height:1.55}
+/* the script box: a shadow at the top or bottom edge only while there is more to scroll to */
+.mp-approval pre{scrollbar-width:thin;tab-size:2;color:var(--ink);
+  background:linear-gradient(var(--surface-2) 40%,transparent) top/100% 28px no-repeat local,
+    linear-gradient(transparent,var(--surface-2) 60%) bottom/100% 28px no-repeat local,
+    linear-gradient(var(--line-strong),transparent) top/100% 10px no-repeat scroll,
+    linear-gradient(transparent,var(--line-strong)) bottom/100% 10px no-repeat scroll,
+    var(--surface-2)}
+.mp-approval-actions{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+/* buttons of both cards: press, and a turning ring while a click waits for its answer (aria-busy, westy_diag.js) */
+.mp-approval-actions button,.wd-memory-card button{transition:background-color .14s ease,color .14s ease,border-color .14s ease,box-shadow .14s ease,transform .08s ease}
+.mp-approval-actions button:active:not(:disabled),.wd-memory-card button:active:not(:disabled){transform:translateY(1px)}
+.mp-approval-actions .btn-primary:hover:not(:disabled){box-shadow:0 2px 8px -2px var(--mp-ring)}
+.mp-approval-actions button[aria-busy="true"],.wd-memory-card button[aria-busy="true"]{opacity:1;cursor:progress}
+.mp-approval-actions button[aria-busy="true"]::before,.wd-memory-card button[aria-busy="true"]::before{content:"";flex:none;width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:mpa-spin .7s linear infinite}
+.wd-memory-card button{min-height:36px;padding:7px 14px;font-size:14px;border-radius:var(--r-md)}
+@media (min-width:601px){
+  .mp-approval-actions .btn-primary{min-height:40px;padding-inline:18px}
+}
+/* arriving and changing state. Keyframes only name the start and the resting look is the end, so a card whose
+   animation is cut short (reduced motion, app.css) is simply complete. No delays anywhere. */
+.mp-approval.is-new,.wd-memory-card.is-new{animation:mpa-card-in .24s cubic-bezier(.2,.7,.2,1)}
+.wd-memory-card.is-new[data-outcome="errors"]{animation-name:mpa-card-rise}
+.is-new .wd-memory-tile,.is-new .mp-approval-ico{animation:mpa-pop .32s cubic-bezier(.2,.9,.3,1.2)}
+.wd-memory-card.is-new[data-look="clear"] .mp-ico path,.wd-memory-card.is-new[data-look="errors"] .mp-ico path{stroke-dasharray:1;animation:mpa-draw .45s ease-out}
+.wd-memory-card.is-new .wd-memory-track li.is-done::after{animation:mpa-grow .4s ease-out}
+@keyframes mpa-card-in{from{opacity:0;transform:translateY(8px)}}
+@keyframes mpa-card-rise{from{transform:translateY(8px)}}
+@keyframes mpa-pop{from{transform:scale(.6)}60%{transform:scale(1.08)}}
+@keyframes mpa-draw{from{stroke-dashoffset:1}}
+@keyframes mpa-grow{from{transform:scaleX(0)}}
 @media (max-width:600px){
   .wd-memory-card button{min-height:44px}
   .mp-approval{padding:14px}
@@ -33,4 +122,13 @@
   .mp-approval dt{margin-top:8px}
   .mp-approval-actions button{min-height:44px;flex:1 1 140px}
   .mp-approval-actions .mp-approval-aside{margin-left:0}
+  .wd-memory-head,.mp-approval-head-pic{gap:12px}
+  .wd-memory-tile,.mp-approval-ico{width:36px;height:36px}
+  .wd-memory-tile .mp-ico{width:20px;height:20px}
+  .wd-memory-track li{font-size:12.5px;gap:6px}
+  .wd-memory-track li::after{margin-right:6px}
+  .wd-memory-times{grid-template-columns:minmax(0,1fr);gap:0}
+  .wd-memory-times dt{margin-top:6px}
+  .wd-memory-times dt:first-child{margin-top:0}
+  .wd-memory-actions button{flex:1 1 auto}
 }

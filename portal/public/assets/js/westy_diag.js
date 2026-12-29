@@ -32,6 +32,8 @@
   var memorySlot = document.getElementById('wd-memory');
   var memoryShown = '';   // what the memory test card shows, so a check-in does not draw it again under a click
   var memoryOpen = false;
+  var memoryState = '';   // the state the memory card last showed: the card only "arrives" when it changes
+  var approvalShown = 0;  // the approval last shown: the card is drawn again at every check-in, it arrives once
   var actionErr = document.getElementById('wd-action-err');
   var actionErrProbe = 0;   // the approval the message is about; 0 = Stop
   var abortBtn = document.getElementById('wd-abort');
@@ -81,6 +83,48 @@
     return d;
   }
 
+  /* Small line pictures, drawn here so no file or library is needed. Fixed shapes only: never server text. */
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var ICONS = {
+    ram: ['M3 7.5h18v8.5H3z', 'M6.5 10.25h2.5v3H6.5zM10.75 10.25h2.5v3h-2.5zM15 10.25h2.5v3H15z', 'M6 16v2M9 16v2M12 16v2M15 16v2M18 16v2'],
+    restart: ['M19.5 12a7.5 7.5 0 1 1-2.2-5.3', 'M17.5 3v4h-4'],
+    found: ['M10.5 4.5a6 6 0 1 0 0 12a6 6 0 0 0 0-12z', 'M15 15l4.5 4.5', 'M8 10.6l1.8 1.8l3-3.2'],
+    alert: ['M12 4.5l8.5 15h-17z', 'M12 10v4', 'M12 16.9v.01'],
+    none: ['M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 0 0 0-17z', 'M8 12h8'],
+    script: ['M4.5 5.5h15a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z', 'M7.5 10l2.5 2.2l-2.5 2.3', 'M12.5 14.5h4']
+  };
+  function icon(name) {
+    var s = document.createElementNS(SVG_NS, 'svg');
+    s.setAttribute('class', 'mp-ico');
+    s.setAttribute('viewBox', '0 0 24 24');
+    s.setAttribute('aria-hidden', 'true');
+    s.setAttribute('focusable', 'false');
+    ICONS[name].forEach(function (d) {
+      var p = document.createElementNS(SVG_NS, 'path');
+      p.setAttribute('d', d);
+      p.setAttribute('pathLength', '1');   // lets the result picture be drawn in (approval.css)
+      s.appendChild(p);
+    });
+    return s;
+  }
+
+  /* How each state of the memory test looks. done = steps finished, now = the next one is in progress.
+   * There is no "done" where Milepost can not know how far it got. */
+  var MEMORY_STEPS = ['Schedule', 'Restart', 'Result'];
+  var MEMORY_LOOK = {
+    sending: { kind: 'work', icon: 'ram', done: 0, now: true },
+    checking: { kind: 'work', icon: 'ram', done: 0, now: true },
+    waiting: { kind: 'wait', icon: 'restart', done: 1, now: true },
+    reading: { kind: 'work', icon: 'ram', done: 2, now: true },
+    canceling: { kind: 'work', icon: 'ram' },
+    passed: { kind: 'clear', icon: 'found', done: 3 },
+    errors: { kind: 'errors', icon: 'alert', done: 3, bad: true },
+    stopped: { kind: 'none', icon: 'none', done: 2 },
+    incomplete: { kind: 'none', icon: 'none', done: 2 },
+    not_found: { kind: 'none', icon: 'none', done: 2 }
+  };
+  var MEMORY_OVER = { kind: 'none', icon: 'none' };   // expired, canceled, not scheduled, no longer followed
+
   /* One POST helper. A deliberate error answer is JSON; an edge/proxy error page is not — a
    * non-JSON reply means "answered but unavailable", NEVER "you are offline" (field lesson
    * 2026-07-29, same contract as westy.js). */
@@ -111,8 +155,9 @@
     var was = button.textContent;
     acting++;
     button.disabled = true;
+    button.setAttribute('aria-busy', 'true');   // approval.css draws the turning ring from this
     button.textContent = label;
-    return function () { acting--; button.disabled = false; button.textContent = was; };
+    return function () { acting--; button.disabled = false; button.removeAttribute('aria-busy'); button.textContent = was; };
   }
 
   /* An answer to Approve, Decline or Stop. It never replaces the approval card: the person still needs it. */
@@ -162,13 +207,20 @@
     approvalSlot.innerHTML = '';
     // The one approval card (assets/css/approval.css), the same as on the alert queue page.
     var card = el('div', 'card danger wd-approval-card mp-approval');
-    var head = el('div', 'mp-approval-head');
-    head.appendChild(el('span', 'tag tag-queued', 'Needs your approval'));
-    card.appendChild(head);
-    card.appendChild(el('h3', null,
+    // The card is drawn again at every check-in. It only arrives once for each approval.
+    if (approvalShown !== pend.probe_id) { card.classList.add('is-new'); approvalShown = pend.probe_id; }
+    var head = el('div', 'mp-approval-head mp-approval-head-pic');
+    var pic = el('span', 'mp-approval-ico');
+    pic.appendChild(icon('script'));
+    head.appendChild(pic);
+    var headline = el('div', 'mp-approval-headline');
+    headline.appendChild(el('span', 'tag tag-queued', 'Needs your approval'));
+    headline.appendChild(el('h3', null,
       pend.memory_test ? 'Westy wants to schedule a memory test' : pend.class === 'read_only' ? 'Westy wants your approval for this check' : pend.class === 'unknown'
         ? 'Westy wants to run a script it could not prove is read-only'
         : 'Westy wants to run a script that changes this computer'));
+    head.appendChild(headline);
+    card.appendChild(head);
     if (pend.hypothesis || pend.explanation) {
       var facts = el('dl');
       if (pend.hypothesis) { facts.appendChild(el('dt', null, 'Why')); facts.appendChild(el('dd', null, pend.hypothesis)); }
@@ -179,6 +231,8 @@
       'The exact script is below. Approving runs exactly this script, once, as you, and the run appears in the computer’s job history.'));
     var pre = el('pre', 'mp-code');
     pre.appendChild(el('code', null, pend.script || ''));
+    pre.tabIndex = 0;   // a long script scrolls in its own box: the keyboard must reach it
+    pre.setAttribute('aria-label', 'The exact script');
     card.appendChild(pre);
 
     var row = el('div', 'westy-card-actions mp-approval-actions');
@@ -226,12 +280,37 @@
     memoryOpen = !!m && m.step !== 'ended';
     if (now === memoryShown) return;
     memoryShown = now;
+    var hadFocus = memorySlot.contains(document.activeElement);
     memorySlot.innerHTML = '';
-    if (!m) return;
+    if (!m) { memoryState = ''; return; }
     var card = el('div', 'card wd-memory-card');
     card.dataset.outcome = m.outcome || m.step;
-    card.appendChild(el('h3', null, m.title));
-    card.appendChild(el('p', null, m.text));
+    var look = MEMORY_LOOK[card.dataset.outcome] || MEMORY_OVER;
+    card.dataset.look = look.kind;
+    if (card.dataset.outcome !== memoryState) card.classList.add('is-new');
+    memoryState = card.dataset.outcome;
+    var head = el('div', 'wd-memory-head');
+    var tile = el('span', 'wd-memory-tile');
+    tile.appendChild(icon(look.icon));
+    head.appendChild(tile);
+    var words = el('div', 'wd-memory-words');
+    var title = el('h3', null, m.title);
+    words.appendChild(title);
+    words.appendChild(el('p', null, m.text));
+    head.appendChild(words);
+    card.appendChild(head);
+    // The three steps, only where it is known how far the test got.
+    if (typeof look.done === 'number') {
+      var track = el('ol', 'wd-memory-track');
+      track.setAttribute('aria-label', 'Steps of the memory test');
+      MEMORY_STEPS.forEach(function (name, i) {
+        var state = i < look.done ? 'done' : (i === look.done && look.now) ? 'now' : 'off';
+        var step = el('li', 'is-' + state + (look.bad && i === 2 ? ' is-bad' : ''), name);
+        step.appendChild(el('span', 'sr-only', state === 'done' ? ', done' : state === 'now' ? ', in progress' : ', not reached'));
+        track.appendChild(step);
+      });
+      card.appendChild(track);
+    }
     var facts = el('dl', 'wd-memory-times');
     [['Approved', m.scheduled_at], ['Canceled if not restarted by', m.cancels_at], ['Ended', m.ended_at]].forEach(function (pair) {
       if (!pair[1]) return;
@@ -241,6 +320,7 @@
     if (facts.childNodes.length) card.appendChild(facts);
     if (m.can_cancel) {
       var err = el('div'); err.setAttribute('role', 'alert');
+      var actions = el('div', 'wd-memory-actions');
       var cancel = el('button', 'btn-sm btn-ghost', 'Cancel the memory test');
       cancel.type = 'button';
       cancel.addEventListener('click', function () {
@@ -255,10 +335,13 @@
           showError('Westy could not reach Milepost — check your connection and try again.', err);
         });
       });
-      card.appendChild(cancel);
+      actions.appendChild(cancel);
+      card.appendChild(actions);
       card.appendChild(err);
     }
     memorySlot.appendChild(card);
+    // The button that had the focus is gone with the old card, so the new title takes it, without a jump.
+    if (hadFocus) { title.tabIndex = -1; title.focus({ preventScroll: true }); }
   }
 
   /* The case can be over long before somebody restarts the computer. Then only this card is kept up to date. */

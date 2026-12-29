@@ -342,20 +342,31 @@ try {
    await page.goto(base+'/westy_diag.php?session=101');
    await page.getByRole('heading',{name:'Westy wants to schedule a memory test',exact:true}).waitFor();
    check((await page.locator('#wd-approval pre').textContent())===script&&await page.locator('#wd-approval img').count()===0,'the exact script is shown as text '+name);
+   // Each card arrives with a short animation and is then complete. Nothing in it may stay half drawn.
+   const settled=()=>page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect.getComputedTiming().iterations!==Infinity).map(a=>a.finished)).then(()=>true));
+   const track=()=>page.locator('.wd-memory-track li').evaluateAll(all=>all.map(li=>li.className+':'+li.textContent).join('|'));
+   await settled();
+   check(await page.locator('.mp-approval-ico svg[aria-hidden="true"] path').count()===3,'the approval has its picture '+name);
+   check(await page.locator('#wd-approval pre').getAttribute('tabindex')==='0','the keyboard reaches the script '+name);
    await page.screenshot({path:path.join(shots,'memory-approval-'+name+'.png'),fullPage:true});
    await page.getByRole('button',{name:'Approve and schedule',exact:true}).click();
    await page.getByRole('heading',{name:'Memory test scheduled',exact:true}).waitFor();
    check(sent[0].get('action')==='approve'&&sent[0].get('script_sha256')==='a'.repeat(64)&&sent[0].get('probe_id')==='5','the approval names the script that was shown '+name);
    check(await page.locator('#wd-memory b').count()===0&&(await page.locator('#wd-memory').textContent()).includes('<b>x</b>'),'the words of the server are text '+name);
    check(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'the memory test card fits '+name);
+   await settled();
+   check(await page.locator('.wd-memory-card').getAttribute('data-look')==='wait'&&await track()==='is-done:Schedule, done|is-now:Restart, in progress|is-off:Result, not reached','it waits for the restart '+name);
    await page.screenshot({path:path.join(shots,'memory-waiting-'+name+'.png'),fullPage:true});
    await page.getByRole('button',{name:'Cancel the memory test',exact:true}).click();
    await page.getByRole('heading',{name:'Canceling the memory test',exact:true}).waitFor();
    check(sent.length===2&&sent[1].get('action')==='memory_test_cancel'&&sent[1].get('memory_test_id')==='7'&&sent[1].get('session_id')==='101','one click cancels this test '+name);
    check(await page.getByRole('button',{name:'Cancel the memory test',exact:true}).count()===0,'it can not be canceled twice '+name);
+   check(await track()==='','no step is claimed while it is canceled '+name);
    for(const [outcome,title,text] of [['errors','Memory errors found','The Windows memory test found errors. The memory, its slot or its settings are likely faulty. Back up this computer soon, then test or replace the memory modules one at a time.'],['passed','No memory errors found','This Windows memory test found none. One test does not prove that the memory is good: a fault that comes and goes can be missed.']]){
     state={...state,memory_test:{...card,step:'ended',outcome,title,text,can_cancel:false,cancels_at:null,ended_at:'2026-12-30T09:12:00Z'}};
     await page.reload();await page.getByRole('heading',{name:title,exact:true}).waitFor();
+    await settled();
+    check(await page.locator('.wd-memory-card').getAttribute('data-look')===(outcome==='errors'?'errors':'clear')&&(await track()).endsWith(outcome==='errors'?'is-done is-bad:Result, done':'is-done:Result, done'),'the picture and the steps follow the result '+outcome+' '+name);
     await page.screenshot({path:path.join(shots,'memory-'+outcome+'-'+name+'.png'),fullPage:true});
    }
    check(await page.locator('.wd-memory-card').getAttribute('data-outcome')==='passed','the card carries its outcome '+name);
