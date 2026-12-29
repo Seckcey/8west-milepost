@@ -196,13 +196,15 @@ try {
         . ' held=' . $heldSessions . ' intake_refused=' . $intakeRefused . ' intake_blocked=' . $intakeBlocked."\n");
     // Memory tests that a person approved: read the result after the restart, or cancel after 7 days. Its errors change nothing above.
     $memory=['moved'=>0,'errors'=>0];
-    try {
-        mp_run_active_tenants($pdo,static function()use($pdo,&$memory):void {
-            foreach (westy_memory_tick($pdo) as $key=>$count) $memory[$key]+=$count;
-        });
-    } catch (Throwable $e) {
-        ++$memory['errors'];
-        error_log('[milepost] Memory tests unavailable ('.get_class($e).')');
+    if (is_file(__DIR__ . '/../lib/westy_memory_follow.php')) {
+        try {
+            mp_run_active_tenants($pdo,static function()use($pdo,&$memory):void {
+                foreach (westy_memory_tick($pdo) as $key=>$count) $memory[$key]+=$count;
+            });
+        } catch (Throwable $e) {
+            ++$memory['errors'];
+            error_log('[milepost] Memory tests unavailable ('.get_class($e).')');
+        }
     }
     if ($memory['errors']>0) fwrite(STDOUT,'Westy memory tests: moved='.$memory['moved'].' errors='.$memory['errors']."\n");
     // Investigations of Bitdefender threats come after all alert work and share this minute's last seconds, so that their

@@ -28,15 +28,6 @@ final class WestyMemoryRefused extends RuntimeException {}
 /** Another command has the computer. Everything done in this transaction is undone. */
 final class WestyMemoryBusy extends RuntimeException {}
 
-/** Agents and jobs have no place in tenant_query(). Every statement here names the tenant of the agent. */
-function westy_memory_query(PDO $pdo, string $sql, array $args): PDOStatement
-{
-    if (!str_contains($sql, 'a.tenant_id=?')) throw new LogicException('The tenant is missing.');
-    $q = $pdo->prepare($sql);
-    $q->execute($args);
-    return $q;
-}
-
 function westy_memory_time(int $at): string { return gmdate('Y-m-d H:i:s', $at); }
 
 function westy_memory_row(PDO $pdo, int $id, bool $lock = false): ?array
@@ -48,8 +39,9 @@ function westy_memory_row(PDO $pdo, int $id, bool $lock = false): ?array
 function westy_memory_job(PDO $pdo, array $row): ?array
 {
     if ($row['job_id'] === null) return null;
-    return westy_memory_query($pdo, 'SELECT j.status, j.picked_at, j.finished_at, j.output, j.payload FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND j.agent_id=? AND j.id=?',
-        [tenant_require(), $row['agent_id'], $row['job_id']])->fetch(PDO::FETCH_ASSOC) ?: null;
+    $q = $pdo->prepare('SELECT j.status, j.picked_at, j.finished_at, j.output, j.payload FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND j.agent_id=? AND j.id=?');
+    $q->execute([tenant_require(), $row['agent_id'], $row['job_id']]);
+    return $q->fetch(PDO::FETCH_ASSOC) ?: null;
 }
 
 /** Its script was never picked up, so nothing ran. */
@@ -114,7 +106,8 @@ function westy_memory_begin(PDO $pdo, int $agentId, int $jobId, ?int $userId, ar
     $case = null;
     try { $case = tenant_query($pdo, 'SELECT id FROM westy_alert_workflows WHERE tenant_id=? AND session_id=?', [$tid, $sid])->fetchColumn() ?: null; }
     catch (PDOException $e) { if (!westy_stop_missing_table($pdo, $e)) throw $e; }
-    $client = westy_memory_query($pdo, 'SELECT a.client_id FROM agents a WHERE a.tenant_id=? AND a.id=?', [$tid, $agentId]);
+    $client = $pdo->prepare('SELECT client_id FROM agents WHERE tenant_id=? AND id=?');
+    $client->execute([$tid, $agentId]);
     $now = westy_memory_time(time());
     tenant_query($pdo, "INSERT INTO westy_memory_tests (tenant_id, client_id, agent_id, session_id, case_id, approved_by, step, job_id, open_key, created_at, next_at) VALUES (?,?,?,?,?,?,'sending',?,?,?,?)",
         [$tid, $client->fetchColumn() ?: null, $agentId, $sid, $case, $by ?: $userId, $jobId, (string)$agentId, $now, $now]);
@@ -158,7 +151,9 @@ function westy_memory_stopped(PDO $pdo, ?int $client): bool
 /** When this computer last started, by our clock, as its newest report says, or null. */
 function westy_memory_started(PDO $pdo, int $agentId): ?int
 {
-    $row = westy_memory_query($pdo, 'SELECT m.uptime_secs, m.sampled_at FROM agent_metrics_latest m JOIN agents a ON a.id=m.agent_id WHERE a.tenant_id=? AND m.agent_id=?', [tenant_require(), $agentId])->fetch(PDO::FETCH_ASSOC);
+    $q = $pdo->prepare('SELECT m.uptime_secs, m.sampled_at FROM agent_metrics_latest m JOIN agents a ON a.id=m.agent_id WHERE a.tenant_id=? AND m.agent_id=?');
+    $q->execute([tenant_require(), $agentId]);
+    $row = $q->fetch(PDO::FETCH_ASSOC);
     return $row && $row['uptime_secs'] !== null && $row['sampled_at'] !== null ? strtotime($row['sampled_at'] . ' UTC') - (int)$row['uptime_secs'] : null;
 }
 
@@ -176,7 +171,8 @@ function westy_memory_send(PDO $pdo, array $row, string $which): int
     } catch (RuntimeException) {
         throw new WestyMemoryBusy('The computer takes no command at the moment.');
     }
-    $stored = westy_memory_query($pdo, 'SELECT j.payload FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND j.id=?', [tenant_require(), $id]);
+    $stored = $pdo->prepare('SELECT j.payload FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND j.id=?');
+    $stored->execute([tenant_require(), $id]);
     if (!hash_equals($script, (string)$stored->fetchColumn())) throw new LogicException('A memory test script was not stored as it is.');
     mp_audit_write($pdo, tenant_require(), $userId, (int)$row['agent_id'], 'queue_job', "type=powershell via=poll job=$id memory_test=" . (int)$row['id'] . " script=$which", null, true);
     return $id;
@@ -186,7 +182,9 @@ function westy_memory_send(PDO $pdo, array $row, string $which): int
 function westy_memory_decide(PDO $pdo, array $row, int $now): array
 {
     require_once __DIR__ . '/remote_readiness.php';
-    $agent = westy_memory_query($pdo, 'SELECT a.id, a.client_id, a.last_seen_at, a.heartbeat_secs FROM agents a WHERE a.tenant_id=? AND a.id=? AND a.is_archived=0' . westy_stop_lock($pdo), [tenant_require(), $row['agent_id']])->fetch(PDO::FETCH_ASSOC);
+    $q = $pdo->prepare('SELECT id, client_id, last_seen_at, heartbeat_secs FROM agents WHERE tenant_id=? AND id=? AND is_archived=0' . westy_stop_lock($pdo));
+    $q->execute([tenant_require(), $row['agent_id']]);
+    $agent = $q->fetch(PDO::FETCH_ASSOC);
     // Another MSP or client has it now, or it was removed. What it answers is not this client's to see.
     if (!$agent || (int)$agent['client_id'] !== (int)$row['client_id']) return westy_memory_end($now, 'left');
     $job = westy_memory_job($pdo, $row);

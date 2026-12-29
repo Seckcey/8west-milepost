@@ -113,6 +113,7 @@ function westy_diag_probes_for(PDO $pdo,int $sid):array{return [];}
 function westy_diag_public_probes(PDO $pdo,int $tid,int $sid,int $aid):array{return [];}
 function westy_diag_public_outcome(string $status,array $probes):?string{return $status==='done'?'inconclusive':null;}
 function westy_diag_probe_pending(PDO $pdo,int $sid):?array{return null;}
+function westy_memory_public(PDO $pdo,int $sid):?array{return null;}
 function westy_diag_followups_available(PDO $pdo):bool{return false;}
 function westy_diag_fresh_level(PDO $pdo,int $uid):string{return 'auto';}
 function westy_autonomy_level(PDO $pdo,array $session,?array $queue=null):string{return 'auto';}
@@ -316,6 +317,45 @@ try {
    check(/^Expires in 1[45] minutes$/.test(said),'a browser clock '+name+' still reads the real time left: '+said);
    check((await page.locator('#westy-approval-state').textContent())==='Needs your approval'&&!(await page.locator('#westy-approval-expiry').getAttribute('class')).includes('is-expired'),'a browser clock '+name+' does not call a live approval expired');
    check(await page.getByRole('button',{name:'Approve and run'}).isEnabled(),'and Approve is available, as the card says, with a clock '+name);
+   await context.close();
+  }
+  // The Windows memory test in a session: the card a person approves, the wait with its Cancel button, and the result. The server's
+  // answers are made up here; the real ones are tested in MySQL.
+  for(const width of [1440,390]) for(const colorScheme of ['light','dark']){
+   const context=await browser.newContext({viewport:{width,height:1000},colorScheme});const page=await context.newPage();const name=width+'-'+colorScheme;
+   page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+   const script="$r=[ordered]@{check='memory_test_schedule'}\n<img src=x onerror=alert(1)>";
+   const card={id:7,step:'waiting',outcome:'',title:'Memory test scheduled',text:"It runs the next time someone restarts this computer. Milepost won't restart it. <b>x</b>",can_cancel:true,scheduled_at:'2026-12-29T01:00:00Z',cancels_at:'2027-01-05T01:00:00Z',ended_at:null};
+   const probe={id:5,seq:3,hypothesis:'Four different stop codes in ten days point to the memory.',explanation:'Schedule the Windows memory test on this computer.',script,script_sha256:'a'.repeat(64),class:'mutating',decision:'pending',job_id:null,result_excerpt:null,execution:null};
+   const base0={ok:true,session_id:101,permission:'auto',agent:{id:10,name:'FRONT-DESK'},probes:[probe],pending:null,memory_test:null,report:null,followups:[],followups_left:3,error:null};
+   let state={...base0,status:'awaiting_approval',pending:{probe_id:5,...probe,memory_test:true}};const sent=[];
+   await page.route('**/api/assistant_diag.php',async route=>{
+    const post=new URLSearchParams(route.request().postData()||''),action=post.get('action');
+    if(action!=='snapshot'&&action!=='poll')sent.push(post);
+    if(action==='approve')state={...base0,status:'done',report:'Synthetic report.',memory_test:card};
+    if(action==='memory_test_cancel')state={...state,memory_test:{...card,step:'canceling',title:'Canceling the memory test',text:'If the computer restarts first, the test still runs.',can_cancel:false,cancels_at:null}};
+    await route.fulfill({contentType:'application/json',body:JSON.stringify(state)});
+   });
+   await page.goto(base+'/westy_diag.php?session=101');
+   await page.getByRole('heading',{name:'Westy wants to schedule a memory test',exact:true}).waitFor();
+   check((await page.locator('#wd-approval pre').textContent())===script&&await page.locator('#wd-approval img').count()===0,'the exact script is shown as text '+name);
+   await page.screenshot({path:path.join(shots,'memory-approval-'+name+'.png'),fullPage:true});
+   await page.getByRole('button',{name:'Approve and schedule',exact:true}).click();
+   await page.getByRole('heading',{name:'Memory test scheduled',exact:true}).waitFor();
+   check(sent[0].get('action')==='approve'&&sent[0].get('script_sha256')==='a'.repeat(64)&&sent[0].get('probe_id')==='5','the approval names the script that was shown '+name);
+   check(await page.locator('#wd-memory b').count()===0&&(await page.locator('#wd-memory').textContent()).includes('<b>x</b>'),'the words of the server are text '+name);
+   check(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth),'the memory test card fits '+name);
+   await page.screenshot({path:path.join(shots,'memory-waiting-'+name+'.png'),fullPage:true});
+   await page.getByRole('button',{name:'Cancel the memory test',exact:true}).click();
+   await page.getByRole('heading',{name:'Canceling the memory test',exact:true}).waitFor();
+   check(sent.length===2&&sent[1].get('action')==='memory_test_cancel'&&sent[1].get('memory_test_id')==='7'&&sent[1].get('session_id')==='101','one click cancels this test '+name);
+   check(await page.getByRole('button',{name:'Cancel the memory test',exact:true}).count()===0,'it can not be canceled twice '+name);
+   for(const [outcome,title,text] of [['errors','Memory errors found','The Windows memory test found errors. The memory, its slot or its settings are likely faulty. Back up this computer soon, then test or replace the memory modules one at a time.'],['passed','No memory errors found','This Windows memory test found none. One test does not prove that the memory is good: a fault that comes and goes can be missed.']]){
+    state={...state,memory_test:{...card,step:'ended',outcome,title,text,can_cancel:false,cancels_at:null,ended_at:'2026-12-30T09:12:00Z'}};
+    await page.reload();await page.getByRole('heading',{name:title,exact:true}).waitFor();
+    await page.screenshot({path:path.join(shots,'memory-'+outcome+'-'+name+'.png'),fullPage:true});
+   }
+   check(await page.locator('.wd-memory-card').getAttribute('data-outcome')==='passed','the card carries its outcome '+name);
    await context.close();
   }
   check(errors.length===0,'no unexpected browser errors: '+JSON.stringify(errors));check(!/PHP (Warning|Fatal|Parse)/.test(stderr),'no PHP errors: '+stderr.slice(-400));
