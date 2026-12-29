@@ -144,6 +144,20 @@ function endpoint_shell_script_plan(string $script): ?array
     try{return hash_equals(endpoint_shell_compile($plan),$script)?$plan:null;}catch(InvalidArgumentException){return null;}
 }
 
+/** What is kept above the answer of an event query that found nothing, in place of its error. */
+const ENDPOINT_SHELL_NOTHING = "[the check ran and found nothing]\n";
+
+/**
+ * Windows ends an event query that matches nothing with an error and exit code 1. For our own compiled query, and that one sentence
+ * alone, it is an answer: there are no such events. $result is the output, or what was stored of it.
+ */
+function endpoint_shell_found_nothing(?string $script,?string $status,mixed $exit,?string $result): bool
+{
+    return $status==='error'&&(string)$exit==='1'
+        &&preg_match('/\A(?:\[(?:job status: error, exit code: 1|the check ran and found nothing)\])?\s*No events were found that match the specified selection criteria\.\s*\z/',(string)$result)===1
+        &&(endpoint_shell_script_plan((string)$script)[0]['command']??null)==='Get-WinEvent';
+}
+
 function endpoint_shell_scrub(string $text): string
 {
     $text=mb_convert_encoding($text,'UTF-8','UTF-8');

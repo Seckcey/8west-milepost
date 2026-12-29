@@ -552,6 +552,13 @@ try {
     await resolved.context.close();
   }
 
+  const nothing = await newFixture({query:'session=101',initial:snapshot({status:'done',diagnostic_outcome:'completed',pending:null,
+    probes:[{...probe(),decision:'auto',execution:{status:'error',exit_code:1,found_nothing:true}}],report:'Saved report.'})});
+  await nothing.page.getByText('completed · nothing found',{exact:true}).waitFor();
+  check('a check that found nothing is no failed check',!/reported error|exit 1/.test(await nothing.page.locator('#wd-feed').textContent())
+    && !(await nothing.page.locator('#wd-report').innerText()).includes('did not all return a successful result'));
+  await nothing.context.close();
+
   const done = await newFixture({query:'session=101',initial:snapshot({status:'done',diagnostic_outcome:'completed',pending:null,
     probes:[{...probe(),decision:'approved',execution:{status:'done',exit_code:0}}],report:'The approved repair finished. Fresh monitoring is still required.'})});
   await done.page.getByText('Report ready. Waiting for fresh monitoring to verify recovery.',{exact:true}).waitFor();
