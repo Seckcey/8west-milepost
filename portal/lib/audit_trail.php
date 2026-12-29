@@ -533,6 +533,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'westy_start_retry'     => 'Requested a retry after the computer did not start a command',
     'westy_recipe_first'    => 'Recorded a reviewed repair decision after assessment',
     'westy_infra_retry'     => 'Scheduled a retry after a diagnostic provider failure',
+    'westy_answer_correction' => 'Asked Westy to correct an answer that could not be used',
     'westy_runbook_action'  => 'Changed a runbook’s availability',
     'westy_workflow_start'  => 'Started a repair from an approved policy',
     'westy_workflow_retire' => 'Retired a repair',

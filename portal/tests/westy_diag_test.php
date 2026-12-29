@@ -225,8 +225,10 @@ $value = 'Sample'.chr(0xC4).chr(0x80);
 $pipeline[0]['parameters'][0]['values'][0] = $value;
 foreach ([0, JSON_UNESCAPED_UNICODE] as $flags) {
     $result = $normalize(json_encode($pipeline, JSON_THROW_ON_ERROR | $flags));
-    t('values outside plain printable text are refused', !$result['ok'] && $result['error'] === 'invalid diagnostic command pipeline' && $result['turn'] === null);
+    t('values outside plain printable text are refused', !$result['ok'] && $result['error'] === 'invalid diagnostic command pipeline: command 1 (Get-Service -Name): each value must be at most 200 plain printable ASCII characters' && $result['turn'] === null);
 }
+t('a script that only looks like a pipeline is refused with that reason',
+    str_contains((string)$normalize('[datetime]::Now')['error'], 'not valid JSON'));
 $ready = str_replace('Sample', $value, $plain);
 $result = $normalize($ready);
 t('ordinary script keeps its bytes without a built-in identity', $result['ok'] && $result['turn']['probe_script'] === $ready

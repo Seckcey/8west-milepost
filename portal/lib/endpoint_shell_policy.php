@@ -14,28 +14,62 @@ function endpoint_shell_keys(array $value,array $expected): bool
 function endpoint_shell_literal(string $value): string
 { return "'".str_replace("'","''",$value)."'"; }
 
+/** A refused plan. The message is the rule's code; the rest says where, in names that only come from the catalog. */
+final class EndpointShellRefused extends InvalidArgumentException
+{
+    public function __construct(string $code,public readonly int $command=0,public readonly string $place='',public readonly string $needs='')
+    { parent::__construct($code); }
+}
+
+/** The rule a plan broke, for the case record and the planner's next turn. It never repeats text from the plan. */
+function endpoint_shell_rule(Throwable $e): string
+{
+    if($e instanceof JsonException)return 'it starts with [ but is not valid JSON; ordinary PowerShell must not start with [';
+    if(!$e instanceof EndpointShellRefused)return 'it could not be read';
+    $rule=match($e->getMessage()){
+        'invalid_pipeline'=>'send one to six commands, each with only command and parameters, and at most 12 parameters',
+        'unsupported_command'=>$e->place===''?'it is not in the catalog':'only the first command can be a source, and it must be one',
+        'invalid_parameter'=>'each parameter has only name and values, appears once, and takes one value unless the catalog allows a list',
+        'unsupported_parameter'=>$e->needs===''?'a parameter is not in the catalog for this command':'it takes '.$e->needs,
+        'invalid_value'=>'each value must be at most 200 plain printable ASCII characters',
+        'unsupported_value'=>'the value must be '.match($e->needs){
+            'property','properties'=>'a plain property name, no expressions',
+            'ids'=>'a number','count'=>'a whole number from 1 to 100','drive'=>'one letter',
+            'event_xpath'=>'an XPath that starts with * or Event, without XML tags',
+            'names','literal'=>'filled in',default=>'listed in the catalog'},
+        'missing_parameter'=>'it needs '.$e->needs,
+        'invalid_comparison'=>'it needs exactly one comparison switch',
+        default=>'it is not allowed',
+    };
+    return $e->command===0?$rule:'command '.$e->command.($e->place===''?'':' ('.$e->place.')').': '.$rule;
+}
+
 /** Validate types, parameter sets, command position and local-only arguments before compilation. */
 function endpoint_shell_plan(mixed $plan): array
 {
     $catalog=endpoint_shell_catalog();
-    if(!is_array($plan)||!array_is_list($plan)||count($plan)<1||count($plan)>6)throw new InvalidArgumentException('invalid_pipeline');
+    if(!is_array($plan)||!array_is_list($plan)||count($plan)<1||count($plan)>6)throw new EndpointShellRefused('invalid_pipeline');
     foreach($plan as $index=>$stage){
         if(!is_array($stage)||!endpoint_shell_keys($stage,['command','parameters'])||!is_string($stage['command'])
             ||!is_array($stage['parameters'])||!array_is_list($stage['parameters'])||count($stage['parameters'])>12)
-            throw new InvalidArgumentException('invalid_pipeline');
+            throw new EndpointShellRefused('invalid_pipeline',$index+1);
         $definition=$catalog['commands'][$stage['command']]??null;
-        if(!$definition||$definition['source']!==($index===0))throw new InvalidArgumentException('unsupported_command');
+        $at=$definition?$stage['command']:'';
+        if(!$definition||$definition['source']!==($index===0))throw new EndpointShellRefused('unsupported_command',$index+1,$at);
         $seen=[];
         foreach($stage['parameters'] as $parameter){
             if(!is_array($parameter)||!endpoint_shell_keys($parameter,['name','values'])||!is_string($parameter['name'])
                 ||isset($seen[$parameter['name']])||!is_array($parameter['values'])||!array_is_list($parameter['values']))
-                throw new InvalidArgumentException('invalid_parameter');
+                throw new EndpointShellRefused('invalid_parameter',$index+1,$at);
             $name=$parameter['name'];$type=$definition['parameters'][$name]??null;$values=$parameter['values'];$seen[$name]=true;
-            if(!$type||($type==='switch'?count($values)!==0:count($values)<1||count($values)>20))throw new InvalidArgumentException('unsupported_parameter');
-            if(!in_array($type,['names','ids','properties','switch'],true)&&count($values)!==1)throw new InvalidArgumentException('invalid_parameter');
+            if(!$type)throw new EndpointShellRefused('unsupported_parameter',$index+1,$at);
+            $where=$at.' -'.$name;
+            if($type==='switch'?count($values)!==0:count($values)<1||count($values)>20)
+                throw new EndpointShellRefused('unsupported_parameter',$index+1,$where,$type==='switch'?'no values':'1 to 20 values');
+            if(!in_array($type,['names','ids','properties','switch'],true)&&count($values)!==1)throw new EndpointShellRefused('invalid_parameter',$index+1,$where);
             foreach($values as $value){
                 // Built-in checks accept plain values only.
-                if(!is_string($value)||strlen($value)>200||preg_match('/\A[\x20-\x7E]*\z/',$value)!==1)throw new InvalidArgumentException('invalid_value');
+                if(!is_string($value)||strlen($value)>200||preg_match('/\A[\x20-\x7E]*\z/',$value)!==1)throw new EndpointShellRefused('invalid_value',$index+1,$where);
                 $valid=match($type){
                     'names','literal'=>trim($value)!=='',
                     'property','properties'=>preg_match('/\A[A-Za-z][A-Za-z0-9_]{0,63}\z/D',$value)===1,
@@ -48,12 +82,12 @@ function endpoint_shell_plan(mixed $plan): array
                     'tcp_state'=>in_array($value,$catalog['tcp_states'],true),
                     default=>false,
                 };
-                if(!$valid)throw new InvalidArgumentException('unsupported_value');
+                if(!$valid)throw new EndpointShellRefused('unsupported_value',$index+1,$where,$type);
             }
         }
-        if(array_diff($definition['required']??[],array_keys($seen)))throw new InvalidArgumentException('missing_parameter');
+        if(array_diff($definition['required']??[],array_keys($seen)))throw new EndpointShellRefused('missing_parameter',$index+1,$at,implode(', ',$definition['required']));
         if($stage['command']==='Where-Object'&&count(array_intersect(array_keys($seen),['EQ','NE','GT','GE','LT','LE','Like','NotLike']))!==1)
-            throw new InvalidArgumentException('invalid_comparison');
+            throw new EndpointShellRefused('invalid_comparison',$index+1,$at);
     }
     return $plan;
 }
