@@ -323,6 +323,9 @@ function westy_diag_provider_failure(PDO $pdo,array $s,int $uid,bool $automatic,
     });
 }
 
+/** The last turn of a case that has used its checks. */
+const WESTY_DIAG_FINAL_NOTE = 'ADAPTIVE DIAGNOSIS BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.';
+
 /** Why the answer at this step of the case could not be used, or null. The number of checks so far names the step. */
 function westy_diag_correction(PDO $pdo,int $sid,int $aid,int $step):?string
 {
@@ -494,6 +497,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     if($booked!==null)[$corrected,$note]=[$booked['corrected'],$booked['note']];
     // Only calls of an AI are counted for the budget. In a threat investigation the steps between them have their own name.
     $step=$threat===null?'assistant_diag':'assistant_diag_note';
+    $checksSpent=static fn():bool=>!isset($adaptive['turn'])&&westy_diag_cap_reached($adaptive['reasoning_count']??westy_diag_probe_count($pdo,$sid,true));
     for ($attempt = $booked['attempt'] ?? 0; $attempt < 2; $attempt++) {
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
             return 'This diagnostic session stopped or changed. No new command was sent.';
@@ -535,6 +539,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             if($threat===null){
                 $answerStep=westy_diag_probe_count($pdo,$sid);
                 $correction=westy_diag_correction($pdo,$sid,$agentId,$answerStep);
+                // With no checks left, the corrected try is the final report.
+                if($correction!==null&&$attempt===0&&$checksSpent()){$attempt=1;$note=WESTY_DIAG_FINAL_NOTE;}
                 if($correction!==null)$told=trim(($note??'')."\nYour last answer could not be used, so nothing ran: ".$correction.'. Send a corrected answer.');
             }
             $turn = westy_autonomy_actor_turn($session, westy_diag_probes_for($pdo,$sid), $device, $told,
@@ -617,14 +623,14 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:start_unacknowledged');
             return 'The command did not start and the case has reached its diagnostic limit.';
         }
-        if (!isset($adaptive['turn'])&&westy_diag_cap_reached($adaptive['reasoning_count']??westy_diag_probe_count($pdo,$sid,true))) {
+        if ($checksSpent()) {
             if ($attempt === 1) {
                 // The forced final turn ALSO proposed a probe — the loop is over, honestly.
                 westy_diag_session_close($pdo, $tid, $sid, 'error', null);
                 audit($uid, $agentId, $step, 'session=' . $sid . ' error: probe budget exhausted without a final report');
                 return 'Westy did not settle on a root cause within the 8-probe limit. The transcript stays above; a human can take it from here.';
             }
-            $note = 'ADAPTIVE DIAGNOSIS BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.';
+            $note = WESTY_DIAG_FINAL_NOTE;
             continue;
         }
 

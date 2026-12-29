@@ -292,6 +292,11 @@ $fixed=driver_run($staff+['done'=>true]);
 driver_check($told($fixed) && $fixed['state']==='done','a corrected answer goes on as usual');
 $later=driver_run($unusable+['probe_count'=>1]);
 driver_check(!$told($later) && $later['state']==='active' && $marks()[1]==='session=10 step=1 reason=missing turn','a later step has its own corrected try');
+$limit=driver_run($unusable+['probe_count'=>8]);
+$last=driver_run($staff+['probe_count'=>8]);
+driver_check($limit['state']==='active' && $last['provider_calls']===1 && $last['state']==='error' && !$last['proposals'] && !$last['dispatches']
+    && $told($last) && str_contains($last['wire'],'DIAGNOSIS BUDGET EXHAUSTED'),'at the check limit the corrected try is the final report and nothing else');
+$s1SponsorPdo->exec("DELETE FROM audit_log WHERE detail LIKE 'session=10 step=8 %'");
 $gone=driver_run($unusable+['probe_count'=>2,'on_provider_response'=>static function():void{$GLOBALS['fixture']['state']='aborted';}]);
 driver_check($gone['state']==='aborted' && count($marks())===2,'a stopped case saves no correction');
 $s1SponsorPdo->exec("DELETE FROM audit_log");
