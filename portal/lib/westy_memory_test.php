@@ -127,7 +127,7 @@ function westy_memory_ran(string $script): bool
     return str_contains($script, "\$r=[ordered]@{check='memory_test_schedule';");
 }
 
-const WESTY_MEMORY_BY_HAND = 'This command sets or starts the Windows memory test without the checks of Milepost. After that test, Windows can ask for the BitLocker recovery key. Westy has a check for this, called memory_test. A person must decide.';
+const WESTY_MEMORY_BY_HAND = 'This command refers to the Windows memory test, and Milepost cannot confirm that its usual safety checks apply. After that test, Windows can ask for the BitLocker recovery key. Westy has a check for this, called memory_test. A person must decide.';
 
 /** Any other script that names the memory test tool or what Windows starts once. No review lets it run without a person. Reading the results in the log is not meant. */
 function westy_memory_by_hand(string $script): bool
@@ -170,20 +170,21 @@ function westy_memory_refusals(): array
         'other_start' => 'The memory test was not scheduled because something else is already set to start once at the next restart. Nothing was changed.',
         'bitlocker' => 'The memory test was not scheduled because BitLocker is on. After the test, Windows can ask for the recovery key. Nothing was changed. To test this computer by hand, have its recovery key ready first.',
         'bitlocker_unread' => 'The memory test was not scheduled because Milepost could not tell whether BitLocker is on. After the test, Windows can ask for the recovery key. Nothing was changed. To test this computer by hand, check BitLocker first.',
-        'not_set' => 'The memory test was not scheduled because Windows did not accept the setting.',
         'not_read' => 'The memory test was not scheduled because Milepost could not check this computer first. Nothing was changed.',
     ];
 }
 
 const WESTY_MEMORY_SCHEDULED = 'The memory test is scheduled. It runs the next time someone restarts this computer. Milepost did not restart it. '
     . 'After that restart Milepost reads the result by itself and puts it on the case. If nobody restarts it within 7 days, Milepost cancels the test as soon as the computer is online.';
-const WESTY_MEMORY_NO_ANSWER = 'The computer gave no answer that Milepost can read, so it is not known whether the memory test is scheduled. Milepost checks it by itself and puts what it finds on the case.';
+const WESTY_MEMORY_NO_ANSWER = 'The computer did not confirm the setting, so it is not known whether the memory test is scheduled. Milepost checks it by itself and puts what it finds on the case.';
 
 /** What the scheduling answered, before it is stored in the case and any AI reads it: only words of ours. */
 function westy_memory_answer(string $output): string
 {
     $got = westy_memory_read('schedule', $output);
     $result = $got['result'] ?? null;
+    // Windows may have taken the setting although it could not be read back. The follow-up finds out.
+    if ($result === 'not_set') $result = null;
     return json_encode(['check' => 'memory_test', 'scheduled' => $result === null ? 'not known' : $result === 'scheduled',
         'note' => $result === null ? WESTY_MEMORY_NO_ANSWER : ($result === 'scheduled' ? WESTY_MEMORY_SCHEDULED : westy_memory_refusals()[$result])], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
 }

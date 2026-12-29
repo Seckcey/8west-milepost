@@ -89,6 +89,7 @@ wmt_check(westy_memory_read('read', $answer('read', ['start' => 'none', 'signed_
 $say = static fn(string $said): array => json_decode(westy_memory_answer($said), true, 8, JSON_THROW_ON_ERROR);
 $yes = $say($answer('schedule', ['result' => 'scheduled']));
 wmt_check($yes['scheduled'] === true && $yes['note'] === WESTY_MEMORY_SCHEDULED, 'scheduled');
+foreach ([$answer('schedule', ['result' => 'not_set']), 'no answer'] as $said) wmt_check($say($said)['scheduled'] === 'not known' && $say($said)['note'] === WESTY_MEMORY_NO_ANSWER, 'not confirmed is not "not scheduled"');
 foreach (westy_memory_refusals() as $result => $words) {
     $no = $say($answer('schedule', ['result' => $result]));
     wmt_check($no['scheduled'] === false && $no['note'] === $words && str_contains($words, 'not scheduled'), "$result: in our words");

@@ -239,9 +239,10 @@ function westy_memory_answered(array $row, ?array $got, int $now, int $at): arra
         $result = $got['result'] ?? null;
         if (!in_array($result, ['canceled', 'gone', 'other_start'], true)) return westy_memory_wait($now, 3600, 'no_answer');
         if ($result === 'canceled') return westy_memory_end($now, $row['cancel_for']);
-        if ($never) return westy_memory_end($now, 'not_scheduled', 'no_answer');
+        // It was canceled before Milepost knew whether it was set. It may have run, so the results are looked at before it ends.
+        if ($row['set_at'] === null) return westy_memory_go($now, 'checking');
         // It is gone already, so the test has probably run.
-        return westy_memory_go($now, 'reading', ['restarted_at' => westy_memory_time($now), 'looks' => 0, 'set_at' => $since]);
+        return westy_memory_go($now, 'reading', ['restarted_at' => westy_memory_time($now), 'looks' => 0]);
     }
     if ($got !== null && $row['step'] === 'waiting') {
         if ($got['start'] === 'test') return ['looked_at' => westy_memory_time($at)] + westy_memory_wait($now, 120);
