@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "customer",
-  "version": "0.5.20",
+  "version": "0.5.24",
   "articles": [
     {
       "id": "cm-invoices",
@@ -738,7 +738,11 @@
         "manual account",
         "pending transactions",
         "repair connection",
-        "transaction history"
+        "transaction history",
+        "match payment",
+        "kept out",
+        "put back",
+        "owner contribution"
       ],
       "ui_labels": [
         "Link bank",
@@ -746,8 +750,14 @@
         "Institution",
         "Account name",
         "Save",
+        "Accounts",
         "Business",
         "Personal",
+        "Close the books",
+        "Paid personally",
+        "Business purchase paid personally",
+        "Owner-funded purchases",
+        "Bookkeeping account",
         "Set up this account with Westy",
         "Confirm starting point",
         "Starting balance not independently confirmed",
@@ -757,7 +767,22 @@
         "Open",
         "Review",
         "Review bank line",
+        "Match to books",
+        "A payment already recorded",
+        "An open invoice, and record its payment",
+        "A bill payment already recorded",
+        "An open bill, and record its payment",
+        "Recorded entry",
+        "Match",
+        "Accept",
+        "Unmatch",
+        "Open Reconcile",
+        "See it in Reconcile",
+        "Review with Westy",
+        "Record it in To review",
         "Added by hand",
+        "Kept out of your books",
+        "Put back",
         "Needs repair",
         "Repair connection"
       ],
@@ -768,36 +793,42 @@
       "order": 510,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-30",
-        "commit": "31ea746d78d8efd061121a92fa693c0af08aeeb2"
+        "date": "2026-12-28",
+        "commit": "27888d4d8fd299fcb80182108a80a0a7f18af315"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**Purpose and prerequisites.** View access to **Banking** lets you read bank activity. An owner or someone who can manage Banking can add, link, sync or repair an account and choose how it is used."
+            "text": "**Purpose and prerequisites.** View access to **Banking** lets you read accounts and bank activity. An owner or someone who can manage **Banking** can add, link, sync, or repair an account and choose how it is used. They can also match or unmatch lines, record an invoice payment on a line, or put a kept-out line back. Recording a payment on an open bill also needs permission to manage **Spending**."
           },
           {
             "type": "steps",
             "items": [
               "In **Banking**, choose **Link bank** and follow your bank's prompts. Or choose **Add an account by hand**, enter the **Institution** and **Account name**, then choose **Save**.",
-              "Under **Accounts**, choose **Business** or **Personal**. Personal accounts stay out of the business check. For business purchases you paid for yourself, go to **To review**.",
-              "For a business bank account or card, choose **Set up this account with Westy**. You need to manage **Reconcile**, **Banking** and **Accounting** to save setup. Each gets its own book account so its balance stays separate. The feed may fill in the start date and balance. Check both against your bank's website or statement for that day. Say where you checked, tick the box if shown, then choose **Confirm starting point**. An unchecked feed balance shows as **Starting balance not independently confirmed** on the report.",
-              "Choose **Show its activity** to select an account. For a linked account, choose **Sync transactions**. Under **Bank activity**, choose **Open** or **Review** on a line. **Review bank line** shows its date, description and amount."
+              "Under **Accounts**, choose **Business** or **Personal**. A personal account's lines stay out of **To review**, **Reconcile**, **Close the books**, and your books. Disconnected accounts without a **Business** or **Personal** choice also stay out. Business lines dated before an account's confirmed starting point stay out too, unless they are already recorded in your books. If a line already recorded in your books later changes or is removed at the bank, it is still counted. For a business purchase you paid for yourself, stay in **Banking**, choose **Open** on its line under **Bank activity**, choose **Paid personally**, and complete the **Business purchase paid personally** form. You need to manage **Banking**, **Spending**, and **Accounting** to post it. **Owner-funded purchases** lists the ones you posted.",
+              "For a business bank account or card, open **Bookkeeping account** on its card and choose **Set up this account with Westy**. You need to manage **Reconcile**, **Banking**, and **Accounting** to save setup. Each account gets its own book account so its balance stays separate. The feed may fill in the start date and balance. Check both against your bank's website or statement for that day. Say where you checked, tick the box if shown, then choose **Confirm starting point**. An unchecked feed balance shows as **Starting balance not independently confirmed** on the report.",
+              "Choose **Show its activity** to select an account. For a linked account, choose **Sync transactions**. Under **Bank activity**, choose **Open** on a line (or **Review** if your bank changed or removed it). **Review bank line** shows its date, description, and amount.",
+              "In **Review bank line**, use **Match to books** to pick what the line is, choose the **Recorded entry**, and choose **Match**. Choosing **A payment already recorded** or **A bill payment already recorded** only links an existing book entry. Choosing **An open invoice, and record its payment** or **An open bill, and record its payment** records a new payment and links it. You can also choose **Accept** on a suggested match in the table: it links a suggested recorded payment, or records a payment on a suggested open invoice or bill. Matching does not verify the period; verify balances later in **Reconcile**. Choose **Unmatch** on a matched line to unlink it, unless it is tied to saved reconciliation work or a posted owner contribution.",
+              "Answer new spending and other unrecorded lines in **Reconcile**. There is no category to pick or save in **Banking**, and no saved bank rules here. Choose **Open Reconcile** above **Bank activity** when non-personal lines still need a decision, or choose **See it in Reconcile** inside **Review bank line**. If you have access to **To review** without **Reconcile**, you see **Review with Westy** and **Record it in To review** instead."
             ]
           },
           {
             "type": "paragraph",
-            "text": "**Expected result.** A manual account shows **Added by hand** and uses statements. After a linked account syncs, **Bank activity** shows any lines your bank sent for that account."
+            "text": "**Expected result.** A manual account shows **Added by hand** and uses statements. After a linked account syncs, **Bank activity** shows any lines your bank sent for that account. Matched lines link to your books, and kept-out lines show **Kept out of your books**."
           },
           {
             "type": "paragraph",
-            "text": "**If you need help.** A new link normally asks for a year of activity. Older lines can arrive later, and some banks send less history. Use a statement for dates before the feed starts."
+            "text": "**If you need help.** If a line shows **Kept out of your books** by mistake, someone who can manage **Banking** can choose **Put back** on that row. That returns the line to the list so you can match it in **Banking** or answer it in **Reconcile**. Confirmed duplicates from **Reconcile** stay out of your books and do not show **Put back**, and lines tied to saved reconciliation work cannot be put back here."
           },
           {
             "type": "paragraph",
-            "text": "A feed check usually opens three days after the period ends because the bank can still change a line. Only posted lines count. If a line in that period is pending, wait for it to post and sync again. Then you can match it or pick a category."
+            "text": "A new link normally asks for a year of activity. Older lines can arrive later, and some banks send less history. Use a statement for dates before the feed starts."
+          },
+          {
+            "type": "paragraph",
+            "text": "A feed check usually opens three days after the period ends because the bank can still change a line. Only posted lines count. If a line in that period is pending, wait for it to post and sync again. Then you can match it in **Banking** or answer it in **Reconcile**."
           },
           {
             "type": "paragraph",
@@ -806,8 +837,8 @@
         ]
       },
       "approval": {
-        "approved_by": "fable-5.2",
-        "verdict": "Steps, access and limits checked against Coastmark 31ea746 (bank feed, Approve all, merchant groups, December rule); all ui_labels verbatim."
+        "approved_by": "opus-5.6",
+        "verdict": "Steps, access, limits and every label checked against Coastmark 27888d4."
       }
     },
     {
@@ -885,61 +916,197 @@
         "employee"
       ],
       "title": "Check the books and close a month",
-      "summary": "Work through the month-end checklist and bank statements before closing the period to new entries.",
+      "summary": "Clear open items, confirm each business bank account, and lock a finished month in Coastmark.",
       "keywords": [
         "month end",
+        "close month",
         "close books",
         "open item",
         "statement balance",
-        "closed period"
+        "closed period",
+        "december statement",
+        "reopen month",
+        "starting point"
       ],
       "ui_labels": [
-        "Close the month",
+        "Books",
+        "Close the books",
+        "Before your starting point",
         "Before you close",
-        "Open Banking",
-        "Statement opening balance",
+        "Reconcile",
+        "Reconcile by entering balances yourself",
         "Compare balances",
-        "Save statement reconciliation"
+        "Save statement reconciliation",
+        "Everything is done",
+        "Close",
+        "Accounting",
+        "Reopen it in Accounting."
       ],
-      "related": [],
+      "related": [
+        "cm-close-year",
+        "cm-reconcile"
+      ],
       "anchor": "close-month",
       "audience_label": "For owners and their team",
       "application": "area:monthly-review",
       "order": 530,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "afa7cd5707a25afe8b889a09e76b9e9592f881ff"
+        "date": "2026-12-27",
+        "commit": "d026c4b9590c8109d6fb8c0edb1bcea87f5e5076"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**Purpose and prerequisites.** Have the statements for a month that has ended. You need to view **Close the month**, **Banking**, **Accounting**, **Invoices** and **Spending**. To close the month, an owner or someone who can manage **Close the month**, **Banking** and **Accounting** must finish the checks."
+            "text": "Closing a month locks it after it ends so no one changes old books by mistake. Owners and people who can manage Close the books, Banking, and Accounting (and view Invoices and Spending) can close a month or save a manual balance check, while anyone who can view all five can see the checklist."
           },
           {
             "type": "steps",
             "items": [
-              "Open **Close the month** and choose the **Month**. Under **Before you close**, read each open item. Follow its link, such as **Open Banking**, or ask the person who can fix that item.",
-              "For the manual statement check, open **Reconcile by entering balances yourself**. Pick the **Business account**, enter **Statement opening balance** and **Statement closing balance** from the statement, and choose **Compare balances**.",
-              "When the amounts agree, check the statement confirmation and choose **Save statement reconciliation** if you manage the month, banking and accounting. Repeat for each business account that needs a statement.",
-              "When the checklist reads **Everything is done**, choose **Close** with the month and year. Read the confirmation and choose **Close** with the month name."
+              "Under **Books**, open **Close the books** and pick a month to open its checklist. Skip months marked **Before your starting point** because they lock automatically when you close the year.",
+              "Under **Before you close**, press the button next to each unfinished item to open and finish it. Reconcile leftover bank lines, finish draft invoices, send ready invoices, and finish draft purchases or expenses; each row clears as you finish.",
+              "Press **Reconcile** next to any unchecked business bank account that has a starting balance to verify it against your bank feed or statement. Press the button on any account not marked Business or Personal yet so you can label it first.",
+              "Open **Reconcile by entering balances yourself** to verify January through November by hand instead. Pick the account, enter its starting and closing balances (use your starting date's balance for a partial first month), and press **Compare balances**. Tick the confirmation box when they match, then press **Save statement reconciliation**.",
+              "Open **Reconcile** for December on every business account that has a starting balance. Upload and verify the bank's official statement covering December 31. Reconciling with a bank feed or typing balances yourself does not count for December.",
+              "Press **Close** once the month has ended and the page shows **Everything is done**, then press **Close** again to confirm. Coastmark locks the month and blocks new entries dated in it. To close several ready months together, see \"Close ready months and close a year\"."
             ]
           },
           {
             "type": "paragraph",
-            "text": "**Expected result.** The page says the month is closed. Coastmark blocks new entries dated in that month."
+            "text": "Personal accounts, disconnected accounts not marked Business or Personal, and bank lines dated before an account's starting point are left out of this checklist unless they are already in your books. Transactions already in your books stay included even if your bank later changes or removes them."
           },
           {
             "type": "paragraph",
-            "text": "**If you need help.** If you cannot close, check the first open item and make sure the month has ended. Ask the owner or 8 West IT about a balance that does not match the statement."
+            "text": "**Why can't I close the month yet?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "A month can close only after it ends and every item under **Before you close** is clear. If a bank account changed after you verified it, verify it again in **Reconcile**. Ask an owner, administrator, or 8 West IT if balances still do not match."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Why does December ask for a bank statement?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Year end requires your bank's official statement as proof of your December 31 balances, so a bank feed reconciliation or typed balances will not clear December. Upload and verify each business account's December statement in **Reconcile**."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What if I need to change a closed month later?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Someone who can manage **Accounting** can open that month under **Close the books** and press **Reopen it in Accounting.** If the whole year is already closed, reopen the year first on **Close the books** before reopening any month in **Accounting**."
           }
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, Area and job-pack limit checked against Coastmark afa7cd5; all ui_labels verbatim; switched features point to the administrator or 8 West IT."
+        "approved_by": "opus-5.6",
+        "verdict": "Steps, access, limits and every label checked against Coastmark d026c4b."
+      }
+    },
+    {
+      "id": "cm-close-year",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Close ready months and close a year",
+      "summary": "See all twelve months of a year, close ready months together, verify December bank statements, and lock or reopen the finished year.",
+      "keywords": [
+        "close the books",
+        "close ready months",
+        "close the year",
+        "year end",
+        "December statement",
+        "reopen the year",
+        "locked period",
+        "starting point",
+        "before your starting point",
+        "not counted in",
+        "personal account",
+        "disconnected account"
+      ],
+      "ui_labels": [
+        "Close the books",
+        "Books",
+        "Before your starting point",
+        "Close the month",
+        "Open Reconcile",
+        "Ready",
+        "Close the ready months",
+        "Reconcile",
+        "Accounting",
+        "Closed",
+        "Close the year",
+        "Reopen the year",
+        "Not counted in",
+        "View in Banking"
+      ],
+      "related": [
+        "cm-close-month",
+        "cm-reconcile"
+      ],
+      "anchor": "close-year",
+      "audience_label": "For owners and their team",
+      "application": "area:monthly-review",
+      "order": 532,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-27",
+        "commit": "d026c4b9590c8109d6fb8c0edb1bcea87f5e5076"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Close the books** shows all twelve months of a year so you can close ready months together and lock the finished year. Owners and people who can manage Close the books, Banking, and Accounting (and view Invoices and Spending) can close months or lock and reopen a year, while anyone who can view all five can see this page."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Under **Books**, open **Close the books** and use the arrows beside the year to pick the year you want. Coastmark lists all twelve months and shows what each one still needs.",
+              "Skip months marked **Before your starting point** because you do not need to close them one by one. Press any other month to open **Close the month** and finish its checklist, or press **Open Reconcile** to answer leftover bank lines holding up your months.",
+              "Press **Close the ready months** once one or more months show **Ready**, then confirm when asked. Coastmark checks and closes each ready month in order and shows what is still left.",
+              "Open **Reconcile** after December 31 and upload and verify the bank's official December 31 statement for every business account with a starting balance. The bank's official statement gives stronger proof for year end than a bank feed or typed balances. Locking December inside **Accounting** does not let you skip uploading the December statement.",
+              "Press **Close the year** and confirm after December 31, once every month is **Closed** or **Before your starting point** and every December statement is verified. Coastmark locks January 1 through December 31, including dates before your starting point, without adding any new entries to your books.",
+              "Press **Reopen the year** on **Close the books** and confirm if you need to change a month in a closed year. Coastmark unlocks the year, while each closed month stays locked until you reopen the one you need in **Accounting**. You cannot reopen a month while the year is closed."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**What if something changes while closing ready months?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "If something changed in one month during **Close the ready months**, Coastmark stops at that month and tells you why. Earlier months that already finished stay closed. Fix the item it points to, then press **Close the ready months** again for the rest."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What is left out when closing the year?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Check **Not counted in** at the bottom of the page to see how many lines were skipped from personal accounts or disconnected accounts not marked Business or Personal, and press **View in Banking** to review them. Business lines dated before an account's confirmed starting point are also left out unless already in your books. Transactions already in your books stay included even if your bank later changes or removes them."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Why can't I see this page or close the year?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "If **Close the books** is missing, or you cannot close or reopen months and years, ask an owner or administrator to check your access, or contact 8 West IT."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "Steps, access, limits and every label checked against Coastmark d026c4b."
       }
     },
     {
@@ -949,105 +1116,406 @@
         "owner_admin"
       ],
       "title": "Reconcile your books with a bank feed or statement",
-      "summary": "Check a business bank account or card, approve matches, answer questions and verify the balances.",
+      "summary": "Check business bank accounts and credit cards against a bank feed or statement, approve matches, answer what is left, and verify the balances.",
       "keywords": [
         "opening balance",
+        "starting balance",
+        "bank feed",
+        "bank statement",
         "exact matches",
-        "merchant",
-        "missing transaction",
         "CSV export",
+        "PDF statement",
         "balance difference",
+        "uncashed check",
+        "December statement",
         "year-end",
         "reconciliation report"
       ],
       "ui_labels": [
         "Reconcile",
-        "Continue",
+        "Books",
+        "Business",
+        "Personal",
         "Confirm starting point",
         "Record the starting balance",
-        "Check this account against",
-        "Its bank feed",
-        "Statements",
-        "Repair in Banking",
-        "Check again",
+        "Fix the balance",
+        "Use a bank statement instead",
         "Upload statement",
         "Read CSV with these settings",
+        "Ask Westy to read this PDF",
         "Open original",
         "Save reviewed details",
         "Confirm statement and let Westy investigate",
-        "Show the list",
         "Approve all",
-        "Approve these",
-        "Show the lines",
-        "What is it?",
-        "Last time",
-        "Ask Westy to suggest",
+        "Show the list",
         "Look at them one by one",
-        "Record these",
-        "Record the first",
-        "Recorded, but not yet at the bank",
-        "Prepare this decision",
+        "Answer what's left",
+        "Show the numbers",
+        "Adjustment for money still waiting to clear",
+        "Difference",
+        "Verify",
+        "Download report",
+        "Upload December's statement",
+        "Close the books",
+        "Repair in Banking",
+        "Use a statement instead",
+        "Check again",
         "Refresh from bank",
         "Use the balance I typed",
         "Upload the statement instead",
-        "Show the proof",
-        "Verify",
-        "Verify all",
-        "Review completed reconciliation",
-        "Verify and save reconciliation",
-        "Period reconciled against the bank feed",
-        "Statement reconciled",
-        "Download report",
-        "Close the month",
-        "Upload December's statement",
-        "Later",
+        "Recorded, but not yet at the bank",
+        "Recorded, but not yet on the statement",
+        "Prepare this decision",
+        "Approve this prepared decision",
         "Try again"
       ],
-      "related": [],
+      "related": [
+        "cm-reconcile-answers",
+        "cm-close-year",
+        "cm-close-month"
+      ],
       "anchor": "reconcile",
       "audience_label": "For owners and people given access to Reconcile",
       "application": "area:reconcile",
       "order": 540,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-30",
-        "commit": "31ea746d78d8efd061121a92fa693c0af08aeeb2"
+        "date": "2026-12-27",
+        "commit": "d026c4b9590c8109d6fb8c0edb1bcea87f5e5076"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**Purpose and prerequisites.** Check your books against a linked bank or card feed. Use a statement for a manual account, older dates or the bank's own record. You must be an owner or manage **Reconcile**, **Banking** and **Accounting**."
+            "text": "Open **Reconcile** under **Books** to match business bank accounts and credit cards against a bank feed or statement. Owners and people who can manage Reconcile, Banking, and Accounting can reconcile, while anyone who can view all three can follow progress."
           },
           {
             "type": "steps",
             "items": [
-              "On **Home**, click **Reconcile** to start or resume. Westy checks each active account. Click **Continue** when asked.",
-              "Choose **Business** or **Personal**. Westy skips personal accounts. Check the start date and balance against that day's bank record. Say where you checked, tick the box if shown, then click **Confirm starting point**. If offered, **Record the starting balance** adds it once, dated the day before the start.",
-              "For a linked account, **Check this account against** offers **Its bank feed** or **Statements**. For a broken link, use **Repair in Banking**. Once pending lines post, click **Check again**. Finish any open upload if asked.",
-              "Pick a PDF or CSV, then **Upload statement**. For CSV, check the settings and click **Read CSV with these settings**. Use **Open original** to check the account, dates, balances and each line. Click **Save reviewed details**, tick the box, then **Confirm statement and let Westy investigate**.",
-              "In **Show the list**, each exact match has one book entry for the full amount. To link them, you must click **Approve all** or **Approve these**.",
-              "Westy groups unknown feed lines by merchant and by money in or out. Click **Show the lines** and answer **What is it?** once per group. For money out, pick a purchase or personal use. For money in, pick a refund, interest or personal use. You need to manage **Spending** for purchases or refunds and **To review** for personal answers.",
-              "For a purchase, check the seller, category and account. **Last time** can reuse the category and account last approved for that seller. With AI on, try **Ask Westy to suggest**. Edit as needed. If answers differ, use **Look at them one by one**. Otherwise check the total and click **Record these** or **Record the first** to record every listed line, usually up to 50.",
-              "Pick the entries for an unclear match. On a feed check, mark an uncashed check **Recorded, but not yet at the bank**. Click **Prepare this decision**, review and approve. If a bank line changes, use **Refresh from bank**.",
-              "If the feed lacks a closing balance or does not add up, refresh it. Or type the bank's balance for the period's last day and click **Use the balance I typed**. It must equal the opening balance plus the lines. **Upload the statement instead** can replace a verified feed check if the dates match exactly. Nothing is recorded twice. Fix missing or doubled entries, then **Check again**.",
-              "When all lines are explained and balances agree, click **Show the proof**, then **Verify**. Use **Verify all** for several accounts. Outside Home, choose **Review completed reconciliation**, then **Verify and save reconciliation**."
+              "Set every account's starting balance first so transfers between them can pair up. On a new account, pick **Business** or **Personal**, check the start date and balance at your bank (enter card debt as positive), and press **Confirm starting point**.",
+              "Press **Record the starting balance** if shown. This adds your starting balance to your books once, dated the day before your start date.",
+              "Press **Fix the balance** if an account asks to fix its starting balance. Check that date at your bank and pick the right balance, or press **Use a bank statement instead**; this adds no new transaction.",
+              "Press **Upload statement** if an account has no bank link, and pick a PDF or CSV of up to 93 days at a time (bank-feed users skip Steps 4 and 5). Press **Read CSV with these settings** for a CSV, or **Ask Westy to read this PDF** to pull in PDF lines.",
+              "Press **Open original** on an uploaded statement to check dates, balances, and lines against your bank statement. Press **Save reviewed details**, tick the confirmation box, and press **Confirm statement and let Westy investigate**.",
+              "Press **Approve all** to link exact matches already in your books without creating duplicates. Press **Show the list** first to check them side by side, or **Look at them one by one** to review each match.",
+              "Open **Answer what's left** to label and record leftover lines. On a bank feed, follow the \"Answer unknown bank lines in Reconcile\" guide to record groups together; on a statement, answer lines one by one.",
+              "Press **Show the numbers** once every line is answered. Check your bank balance, money in and out, book balance, and any **Adjustment for money still waiting to clear**; make sure **Difference** is zero.",
+              "Press **Verify** to finish reconciling that period. Coastmark saves it and offers **Download report** for a PDF copy.",
+              "Press **Upload December's statement** in **Reconcile** to upload and verify each business account's December 31 statement (a verified bank feed covers January through November). Press **Close the books** once all business accounts are reconciled to lock your finished months."
             ]
           },
           {
             "type": "paragraph",
-            "text": "**Expected result.** The period shows **Period reconciled against the bank feed** or **Statement reconciled**. Choose **Download report**. On it, **bank feed** means your books agree with posted bank lines. A statement gives stronger proof from the bank's own lines and balances. A verified feed counts toward **Close the month**. For December, verify each business account's statement covering December 31. Choose **Upload December's statement** or **Later**."
+            "text": "**What if my bank link is broken or charges are pending?**"
           },
           {
             "type": "paragraph",
-            "text": "**If you need help.** If a group changes or a line fails, Westy records no lines from that click, shows the list again and gives any failed line its own question. With AI off, you can match, use **Last time**, pick categories, record groups, check balances and verify. You can read CSVs or type lines. If you don't see **Ask Westy to suggest**, ask your administrator or 8 West IT to turn it on. If paused, use **Try again** if shown."
+            "text": "Press **Repair in Banking** to fix the link, or **Use a statement instead**. Wait for pending charges to go through or drop off, then press **Check again**."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What if the balance is missing or numbers do not add up?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Press **Refresh from bank**, type your bank's closing balance and press **Use the balance I typed**, or press **Upload the statement instead** (up to 93 days; nothing is counted twice). Fix missing or duplicate transactions in your books, then press **Check again**."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What about uncashed checks waiting to clear?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Pick **Recorded, but not yet at the bank** (or **Recorded, but not yet on the statement**), press **Prepare this decision**, then **Approve this prepared decision**. Fix any wrong transaction in your books and press **Check again**."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What if AI is off or Westy pauses?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Feeds, exact matches, answers remembered from before, CSVs, and verifying all work with AI off; ask your administrator or 8 West IT to turn AI on for suggestions or PDF reading. If Westy pauses, your work is saved; press **Try again** if shown."
           }
         ]
       },
       "approval": {
-        "approved_by": "fable-5.2",
-        "verdict": "Steps, access and limits checked against Coastmark 31ea746 (bank feed, Approve all, merchant groups, December rule); all ui_labels verbatim."
+        "approved_by": "opus-5.6",
+        "verdict": "Steps, access, limits and every label checked against Coastmark d026c4b."
+      }
+    },
+    {
+      "id": "cm-reconcile-answers",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin"
+      ],
+      "title": "Answer unknown bank lines in Reconcile",
+      "summary": "Review grouped bank lines under Answer what's left, answer merchants one by one or several at once, and record up to 250 lines at a time.",
+      "keywords": [
+        "grouped bank lines",
+        "answer several at once",
+        "bulk",
+        "business expense",
+        "expense account",
+        "transfer",
+        "Stripe payout",
+        "Stripe Clearing",
+        "refund",
+        "interest",
+        "Owner Equity",
+        "personal",
+        "Ready",
+        "AI suggestions",
+        "remembered answers"
+      ],
+      "ui_labels": [
+        "Answer what's left",
+        "Needs your answer",
+        "Answer several at once",
+        "Select all",
+        "What are they?",
+        "Where it goes in your books",
+        "Apply",
+        "Clear",
+        "Back to the list",
+        "You answered these",
+        "Westy matched these",
+        "Westy filled these in",
+        "You chose this last time",
+        "Check this one",
+        "Ready",
+        "Change",
+        "Review",
+        "Record",
+        "A business expense",
+        "+ Add an expense account",
+        "A refund of a business expense",
+        "Transfer to my other business account",
+        "Transfer from my other business account",
+        "Personal, or money I took out",
+        "My own money I put in",
+        "Personal, or my own money",
+        "Owner Equity (your own money)",
+        "Stripe payout",
+        "Stripe Clearing",
+        "Sale or other income",
+        "Interest from the bank",
+        "Ask Westy again using my answers",
+        "Westy's AI is off.",
+        "Look at them one by one"
+      ],
+      "related": [
+        "cm-reconcile",
+        "cm-expense-accounts"
+      ],
+      "anchor": "reconcile-answers",
+      "audience_label": "For owners and people given access to Reconcile",
+      "application": "area:reconcile",
+      "order": 542,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-28",
+        "commit": "27888d4d8fd299fcb80182108a80a0a7f18af315"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "When you reconcile a bank feed, Westy groups leftover bank lines under **Answer what's left** so you can label and record many lines at once. Owners and people who can manage Reconcile, Banking, and Accounting can answer lines, with Spending needed for purchases and refunds and To review needed for personal items."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Start under **Needs your answer**, pick what each group is for, and choose an expense or income account if asked. Once answered, the group is ready for you to tick and review.",
+              "Press **Answer several at once** if you want to label several merchants together. Tick the ones that share an answer, or press **Select all** with the count beside a heading. The bottom bar shows the merchant count, lines, and total, and says why if no answer fits all of them. Pick **What are they?** and **Where it goes in your books** if asked, then press **Apply**. Press **Clear** to untick your choices, or **Back to the list** to leave. **Apply** only fills the answers in and moves those merchants to **You answered these**, ready to check. Transfers and Stripe payouts cannot be answered this way, and nothing is recorded until you press **Review** and then **Record**.",
+              "Look over **You answered these** for groups filled in together, **Westy matched these** for transfers, owner money, and Stripe payouts, and **Westy filled these in** for AI suggestions and remembered answers marked **You chose this last time**. Rows marked **Check this one** do not have **Ready** ticked yet.",
+              "Press the payments or deposits count on a row to open its individual lines. Untick any personal line or line that does not belong; the total updates right away and unticked lines stay behind to answer on their own.",
+              "Press **Change** on any row when an answer is wrong. The group opens so you can pick a different answer or another expense or income account.",
+              "Tick **Ready** on each group you want to record, then press **Review** at the bottom. The review screen opens with up to 250 lines at a time; if you have more, record these first and repeat for the rest.",
+              "Check the totals on the review screen, then press **Record** (nothing is saved until you press **Record**). Coastmark saves those transactions, links them to your bank lines, and clears them from the list so you can verify your numbers."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "Personal money, transfers, and Stripe payouts are never counted as business income or spending. Here is what each answer means:"
+          },
+          {
+            "type": "paragraph",
+            "text": "**A business expense** records money out as a paid purchase in your chosen expense account; press **+ Add an expense account** to add one on the spot (see \"Add, edit or turn off an expense account\")."
+          },
+          {
+            "type": "paragraph",
+            "text": "**A refund of a business expense** lowers spending in your chosen expense account, including refunded Stripe platform fees."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Transfer to my other business account** and **Transfer from my other business account** link money moving between two business accounts that already have starting balances, without adding income or spending."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Personal, or money I took out**, **My own money I put in**, and **Personal, or my own money** (when answering several at once) record owner money under **Owner Equity (your own money)** so your bank balances without changing profit; separate personal bank accounts stay out of your books."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Stripe payout** (bank accounts only) moves matched Stripe payments from **Stripe Clearing** into your bank and records processing fees without counting income twice."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Sale or other income** records money in to an income account and warns if an open invoice, another account's transfer, or a Stripe payout could count it twice."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Interest from the bank** records bank interest in an income account."
+          },
+          {
+            "type": "paragraph",
+            "text": "**How does Westy learn from my answers?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "When the same merchant shows up again, Coastmark fills in your last recorded answer on its own and marks it **You chose this last time**. With AI on, Westy looks again after you record answers for 3 more merchants (excluding transfers and Stripe payouts). It rechecks merchants it was unsure of or marked **Check this one**, up to 5 times per period. Press **Ask Westy again using my answers** when shown to recheck them right away. If a new suggestion changes a row's answer or account, Coastmark unticks **Ready** so you can check it first."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What if one group changes or fails while recording?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Coastmark records each group separately. If one group updates or fails, Coastmark still saves the other ready groups and leaves that one in your list to fix."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What if AI suggestions are off?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Coastmark shows **Westy's AI is off.** Transfers, Stripe matches, and answers remembered from before still fill in on their own; pick categories yourself for the rest, or ask your administrator or 8 West IT to turn AI on."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What if a line is tricky or a Stripe payout did not match?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Press **Look at them one by one** to switch from grouped rows to single lines. Use it to split a purchase, match bills or customer payments, or pick the payments for an unmatched Stripe payout."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "Steps, access, limits and every label checked against Coastmark 27888d4."
+      }
+    },
+    {
+      "id": "cm-expense-accounts",
+      "app": "coastmark",
+      "audience": [
+        "owner_admin",
+        "employee"
+      ],
+      "title": "Add, edit or turn off an expense account",
+      "summary": "Add, edit, or turn off expense accounts and their numbers in Accounting or Reconcile while keeping past entries in your reports.",
+      "keywords": [
+        "chart of accounts",
+        "account number",
+        "renumber",
+        "rename",
+        "categories",
+        "starter accounts",
+        "deactivate",
+        "reactivate",
+        "hide account",
+        "reconcile",
+        "ledger"
+      ],
+      "ui_labels": [
+        "Books",
+        "Accounting",
+        "Chart of accounts",
+        "Add an expense account",
+        "Account name",
+        "Number (optional)",
+        "Add account",
+        "Edit",
+        "Name",
+        "Number",
+        "Save",
+        "Cancel",
+        "Turn off",
+        "Off",
+        "Reports",
+        "Turn on",
+        "+ Add an expense account",
+        "Where it goes in your books",
+        "Reconcile",
+        "Add and select",
+        "To review",
+        "Prepared work"
+      ],
+      "related": [
+        "cm-reconcile-answers"
+      ],
+      "anchor": "expense-accounts",
+      "audience_label": "For owners and their team",
+      "application": "area:accounting",
+      "order": 545,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-28",
+        "commit": "27888d4d8fd299fcb80182108a80a0a7f18af315"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "Expense accounts organize business spending in your books and reports. Owners and people who can manage Accounting can add, edit, turn off, or turn on expense accounts, while anyone who can view Accounting can see the list. Coastmark comes with built-in standard accounts you cannot change, plus starter expense accounts for new businesses that you can edit or turn off."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Under **Books**, open **Accounting**, then go to **Chart of accounts**. Your list of accounts opens.",
+              "Under **Add an expense account**, type a new **Account name** (2 to 80 characters) you have not used yet. Type a 4-digit number from 5000 to 9999 in **Number (optional)**, or leave it blank for the next free number from 6000 to 6999. Press **Add account**, and it appears in your list and spending choices right away.",
+              "Press **Edit** on an account's row in **Chart of accounts**. Change its **Name** or **Number** (4 digits from 5000 to 9999), then press **Save** (or **Cancel** to keep it as it was). Past entries stay in the same account, **Reports** show the new number, and changing the number moves the row to its new spot in the list.",
+              "Press **Turn off** on an account's row to hide it from new spending choices. It shows **Off**, while past transactions stay in **Reports** and your books; press **Turn on** if you need it again.",
+              "Press **+ Add an expense account** next to **Where it goes in your books** while answering a business expense or refund in **Reconcile**. Type the name, add a **Number (optional)** if you want one, and press **Add and select** (or **Cancel** to close). Coastmark adds the account, or selects an existing active starter or custom account with that name instead of making a second one. Adding one there also needs permission to manage Reconcile, Banking, and Spending."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "When you change an account's number, its old number stays reserved for that account. No other account can take that old number, and the same account can switch back to it later."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What if Coastmark says the name or number is already in use?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Pick a different name or number, or check **Chart of accounts** for an **Off** account you meant to reuse and press **Turn on**. Built-in accounts and **Off** accounts keep their numbers, and an account's old number stays reserved for that same account."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Why will Coastmark not let me change an account's number?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "If prepared work still uses that number, approve or dismiss it in **To review** under **Prepared work** or in **Reconcile** first, then try again. If answers using that number are being recorded in **Reconcile**, wait for them to finish and try again. If an owner-funded purchase or a saved Westy statement instruction uses that number, its number cannot change. Add another expense account instead, or change only its **Name**. If someone else changed the account while you had the page open, check the updated details and press **Save** again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Why are the add, edit, or turn off buttons missing?**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Check that you can manage Accounting, and that the row is a starter or custom expense account rather than a built-in standard account or a non-expense account. In **Reconcile**, you also need permission to manage Reconcile, Banking, and Spending. Ask an owner, administrator, or 8 West IT for help."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "opus-5.6",
+        "verdict": "Steps, access, limits and every label checked against Coastmark 27888d4."
       }
     },
     {
@@ -2339,7 +2807,8 @@
         "face id",
         "fingerprint",
         "phone",
-        "device pin"
+        "device pin",
+        "customer passkey"
       ],
       "ui_labels": [
         "Passkeys",

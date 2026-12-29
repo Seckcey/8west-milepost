@@ -35,6 +35,12 @@ s0b_check(!endpoint_terminal_fence_bytes_hold($stale,$ready),'stale plan refused
 foreach([$general,$catalog.' ',$catalog.';calc',"# x\n".$catalog,substr($compiled,0,-1),$compiled.' ',$compiled."\r\n"] as $bad)
     s0b_check(endpoint_terminal_fence_identity($bad)===null,'identity: not exact '.substr($bad,0,30));
 
+// The blue screen check reads crash files as SYSTEM. It is for staff, so it has no place in the fence for people at a customer.
+require_once __DIR__.'/../lib/westy_crash_checks.php';
+$crash=westy_crash_check_script();
+s0b_check(endpoint_terminal_fence_recorded($meta($crash),hash('sha256',$crash))===null&&!endpoint_terminal_fence_bytes_hold($meta($crash),$crash),'the blue screen check is no customer identity');
+s0b_check($decide($crash,'user',$ordinary)==='prompt'&&$decide($crash,'system',$ordinary)==='refuse','and never runs by itself there');
+
 // Reviewer says ordinary: a general model-written command still prompts, in every preference state.
 foreach([[true,true],[true,false],[false,true],[false,false]] as [$tenant,$personal])
     s0b_check($decide($general,'user',$ordinary,$tenant,$personal)==='prompt','RV: ordinary general command still prompts');

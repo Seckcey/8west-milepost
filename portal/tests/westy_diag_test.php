@@ -63,7 +63,7 @@ $portalDir = dirname(__DIR__);
 if (!mkdir($root.'/portal/resources', 0700) ||
     !copy($portalDir.'/resources/endpoint-shell-policy.json', $root.'/portal/resources/endpoint-shell-policy.json')) exit(2);
 foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'westy_probe_policy.php', 'westy_diag.php','westy_capability_policy.php','computer_clock.php','ai_staff.php','westy_stop.php',
-    'execution_review.php','westy_autonomy.php','westy_threat.php','westy_threat_checks.php','westy_threat_describe.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_sponsor.php','westy_recipe_allow.php',
+    'execution_review.php','westy_autonomy.php','westy_threat.php','westy_threat_checks.php','westy_crash_checks.php','westy_threat_describe.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_sponsor.php','westy_recipe_allow.php',
     'repair_execution.php','repair_settlement.php','script_runs.php','westy_alert_queue.php','westy_queue_policy.php','westy_workflow_policy.php','endpoint_shell_policy.php',
     'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php','script_catalog_pins.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
@@ -245,6 +245,10 @@ t('a probe without a stated hypothesis refuses (spec §1)', empty(westy_diag_tur
 t('a non-boolean done refuses', empty(westy_diag_turn_normalize(['hypothesis' => 'h', 'probe_script' => 'Get-Date', 'explanation' => '', 'done' => 'yes', 'report' => null])['ok']));
 t('a non-string script refuses', empty(westy_diag_turn_normalize(['hypothesis' => 'h', 'probe_script' => 42, 'explanation' => '', 'done' => false, 'report' => null])['ok']));
 t('non-array input refuses', empty(westy_diag_turn_normalize('garbage')['ok']));
+// Westy asks for the blue screen check by its name. A wrong ask gets the reason, so that his corrected try can use it.
+t('a named check gets the script from Milepost', $normalize('[{"check":"crash_dumps"}]')['turn']['probe_script'] === westy_crash_check_script());
+$named = $normalize('[{"check":"crash_dumps","path":"x"}]');
+t('a named check with more in it is refused with the reason', empty($named['ok']) && $named['error'] === 'invalid named check: a named check takes nothing but its name');
 $bigScript = ['hypothesis' => 'h', 'probe_script' => str_repeat('g', 8193), 'explanation' => '', 'done' => false, 'report' => null];
 t('an overlong script REFUSES — never truncated into a different hash', empty(westy_diag_turn_normalize($bigScript)['ok']));
 $bigReport = westy_diag_turn_normalize(['hypothesis' => '', 'probe_script' => null, 'explanation' => '', 'done' => true, 'report' => str_repeat('r', 9000)]);

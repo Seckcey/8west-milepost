@@ -286,6 +286,9 @@ function westy_autonomy_identity(string $script,?array $stage=null):?array
     require_once __DIR__.'/westy_threat_checks.php';
     $threat=westy_threat_check_identity($script);
     if($threat!==null)return ['key'=>$threat,'script'=>$script,'class'=>'read_only'];
+    require_once __DIR__.'/westy_crash_checks.php';
+    $crash=westy_crash_check_identity($script);
+    if($crash!==null)return ['key'=>$crash,'script'=>$script,'class'=>'read_only'];
     return null;
 }
 
