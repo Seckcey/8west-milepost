@@ -201,7 +201,9 @@ function westy_memory_decide(PDO $pdo, array $row, int $now): array
         $at = min($now, strtotime(($job['finished_at'] ?? null ?: westy_memory_time($now)) . ' UTC'));
         return ['job_id' => null] + westy_memory_answered($row, $got, $now, $at);
     }
-    if (strtotime($row['created_at'] . ' UTC') + WESTY_MEMORY_GIVE_UP_SECONDS <= $now) return westy_memory_end($now, 'unreachable');
+    // Only for a computer that is gone or gives no usable answer. A long Stop is no reason to forget a test.
+    $old = westy_memory_time($now - WESTY_MEMORY_GIVE_UP_SECONDS);
+    if ($row['created_at'] <= $old && (($agent['last_seen_at'] ?? $old) <= $old || $row['reason'] === 'no_answer')) return westy_memory_end($now, 'unreachable');
     if ($row['step'] === 'waiting') {
         if ($row['cancel_at'] <= westy_memory_time($now)) return westy_memory_go($now, 'canceling', ['cancel_for' => 'expired']);
         $looked = strtotime($row['looked_at'] . ' UTC');
@@ -235,8 +237,10 @@ function westy_memory_answered(array $row, ?array $got, int $now, int $at): arra
         if ($never && westy_memory_found($got['results'], $since) === null) {
             // Fast startup keeps the boot time, and Windows writes a result only when somebody signs in. So it is not over before that.
             $in = $row['signed_in_at'] ?? ($got['signed_in'] ? westy_memory_time($now) : null);
-            if ($in === null ? strtotime($row['created_at'] . ' UTC') + WESTY_MEMORY_WAIT_SECONDS <= $now : strtotime($in . ' UTC') + 900 <= $now) return westy_memory_end($now, 'not_scheduled', 'no_answer');
-            return ['signed_in_at' => $in] + westy_memory_wait($now, $in === null ? 3600 : 900, $in === null ? 'nobody_signed_in' : '');
+            // Counted from the first look: the computer may have been off for longer than that.
+            $first = $row['looked_at'] ?? westy_memory_time($now);
+            if ($in === null ? strtotime($first . ' UTC') + WESTY_MEMORY_READ_SECONDS <= $now : strtotime($in . ' UTC') + 900 <= $now) return westy_memory_end($now, 'not_scheduled', 'no_answer');
+            return ['signed_in_at' => $in, 'looked_at' => $first] + westy_memory_wait($now, $in === null ? 3600 : 900, $in === null ? 'nobody_signed_in' : '');
         }
         $row = ['step' => 'reading', 'signed_in_at' => null, 'restarted_at' => westy_memory_time($now), 'looks' => 0, 'set_at' => $since] + $row;
     }
@@ -393,9 +397,9 @@ function westy_memory_cancel(PDO $pdo, int $id, int $sessionId, int $userId): ?s
 function westy_memory_words(array $row): array
 {
     if ($row['step'] === 'ended') {
+        if ($row['reason'] === 'no_answer') return ['Memory test not confirmed', 'The computer did not confirm that the test was set. It is not set for the next restart, and Windows recorded no result. This is not a pass.'];
         if ($row['outcome'] === 'not_scheduled') return ['The memory test was not scheduled', match ($row['reason']) {
             'not_sent' => 'The computer did not pick up the command, so nothing was changed.',
-            'no_answer' => 'The computer did not confirm it. Milepost checked that the test is not set for the next restart.',
             default => str_replace('The memory test was not scheduled because', 'Because', westy_memory_refusals()[$row['reason']] ?? ''),
         }];
         return westy_memory_outcomes()[$row['outcome']];

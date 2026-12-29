@@ -158,7 +158,16 @@ $again(['results' => [['at' => gmdate('Y-m-d H:i:s', time() + 7000), 'id' => 110
 check($row()['outcome'] === 'errors', 'somebody signed in: the errors are found');
 $lost(['start' => 'none', 'signed_in' => false]);
 $again(['signed_in' => false], 604800 + 60);
-check($row()['outcome'] === 'not_scheduled', 'nobody signs in for 7 days: it ends');
+check($row()['outcome'] === 'not_scheduled' && westy_memory_words($row())[0] === 'Memory test not confirmed', 'nobody signs in for 7 days: it ends, and nobody says that it never ran');
+$approved();
+$reply([], 'schedule');
+westy_memory_tick($p, $now + 700000, $mail);
+check($row()['step'] === 'checking' && $row()['reason'] === 'offline', 'the computer is off for longer than 7 days');
+$tick(700100);
+$reply(['start' => 'none', 'signed_in' => false, 'results' => []], 'read');
+$tick(700200);
+$again(['results' => [['at' => gmdate('Y-m-d H:i:s', time() + 704000), 'id' => 1102]]], 704000);
+check($row()['outcome'] === 'errors', 'it comes back, somebody signs in later, and the errors are found');
 // The computer's clock is an hour behind. A result from before the approval stays old.
 $lost(['start' => 'none', 'now_utc' => gmdate('Y-m-d H:i:s', time() - 3600), 'results' => [['at' => gmdate('Y-m-d H:i:s', time() - 3700), 'id' => 1101]]]);
 $again(['now_utc' => gmdate('Y-m-d H:i:s', time() - 3600 + 1000), 'results' => [['at' => gmdate('Y-m-d H:i:s', time() - 3700), 'id' => 1101]]], 1000);
@@ -275,6 +284,9 @@ unset($GLOBALS['CONFIG']['ai_staff']);
 check($p->exec('UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1') === 1, 'a policy to stop');
 $tick(7600);
 check($jobs('read') === 0 && $row()['reason'] === 'stopped', 'the same when Westy is stopped for this client');
+$tick(WESTY_MEMORY_GIVE_UP_SECONDS + 100);
+check($row()['step'] !== 'ended' && $row()['reason'] === 'stopped', 'a Stop of 90 days forgets nothing');
+$p->exec('UPDATE westy_memory_tests SET next_at=NOW() - INTERVAL 1 DAY, step=\'waiting\', cancel_for=\'\'');
 $p->exec('UPDATE client_autonomy_policies SET stopped_at=NULL');
 westy_memory_tick($p, $now + 8000, $mail);
 check($jobs('read') === 0 && $row()['reason'] === 'offline', 'a computer that is off is no failure');
@@ -285,6 +297,10 @@ $reply(['start' => 'none', 'signed_in' => true, 'results' => [['at' => westy_mem
 $tick(8200);
 check($row()['outcome'] === 'left' && $row()['event_id'] === null && $row()['mail_state'] === '', 'a computer that went to another client: its answer is not read');
 $p->exec('UPDATE agents SET client_id=1 WHERE id=3');
+
+$scheduled();
+westy_memory_tick($p, $now + WESTY_MEMORY_GIVE_UP_SECONDS + 100, $mail);
+check($row()['outcome'] === 'unreachable', 'a computer that was not seen for 90 days is no longer followed');
 
 /* One at a time */
 [$queue, $sid] = $scheduled();

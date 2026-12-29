@@ -220,6 +220,6 @@ function westy_memory_outcomes(): array
         'canceled' => ['The memory test was canceled', 'A technician canceled it before the computer was restarted. The test did not run.'],
         'not_scheduled' => ['The memory test was not scheduled', ''],
         'left' => ['Milepost stopped following the memory test', 'This computer was removed or moved to another client. If the test is still set, it runs at the next restart.'],
-        'unreachable' => ['Milepost stopped following the memory test', 'Milepost could not reach the computer for 90 days. If the test is still set, it runs at the next restart.'],
+        'unreachable' => ['Milepost stopped following the memory test', 'Milepost got no usable answer from the computer for 90 days. If the test is still set, it runs at the next restart.'],
     ];
 }
