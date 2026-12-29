@@ -2,7 +2,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $s5ExtraFiles = ['westy_lessons.php','westy_runbook_read.php','automation_approval.php','automation_standing.php','self_healing.php',
-    'westy_crash_checks.php','westy_threat_checks.php','westy_threat_describe.php'];
+    'westy_crash_checks.php','westy_memory_test.php','westy_memory_follow.php','westy_threat_checks.php','westy_threat_describe.php'];
 require __DIR__.'/westy_case_log_fixture.php';
 require_once __DIR__.'/../lib/westy_untrusted.php';
 tenant_bind(1);

@@ -424,6 +424,11 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
                 endpoint_shell_alert_reserve($pdo,$agentId,$jobId,$payload,$execution);
             }
         }
+        if ($jobType==='powershell' && ($execution['kind']??null)==='westy' && str_contains($payload,"check='memory_test_schedule'")) {
+            require_once __DIR__.'/westy_memory_follow.php';
+            // Only a person's approval lets it out, and the follow-up of the test is saved together with its job.
+            if (westy_memory_identity($payload)==='schedule') westy_memory_begin($pdo,$agentId,$jobId,$createdBy,$execution);
+        }
         ai_staff_reservation_fence($pdo,isset($opts['execution']['session_id'])?(int)$opts['execution']['session_id']:null);
         if ($ownTransaction && !$pdo->commit()) {
             throw new RuntimeException('mp_job_insert: commit failed');

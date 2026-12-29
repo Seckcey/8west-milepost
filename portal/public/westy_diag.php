@@ -31,6 +31,7 @@
  *   action=approve  {session_id, probe_id, script_sha256}
  *   action=deny     {session_id, probe_id}
  *   action=abort    {session_id}
+ *   action=memory_test_cancel {session_id, memory_test_id}   (a test that waits for the restart; works without an AI)
  *   action=followup {session_id, question}   (done sessions only; answers from the session's own
  *                                            evidence — the follow-up schema has no probe_script)
  * Response: {ok, session_id, status: active|awaiting_approval|done|aborted|error, permission,
@@ -39,7 +40,8 @@
  *            class:read_only|mutating|unknown, decision:auto|approved|denied|pending, job_id,
  *            result_excerpt|null, execution:null|{status:queued|running|done|error|expired|unknown|unavailable,
  *            exit_code:null|int}}], pending:null|{probe_id,seq,hypothesis,explanation,script,
- *            script_sha256,class}, report:null|string, followups:[{id,seq,question,answer,
+ *            script_sha256,class,memory_test:bool}, memory_test:null|{id,step,outcome,title,text,can_cancel,
+ *            scheduled_at,cancels_at,ended_at}, report:null|string, followups:[{id,seq,question,answer,
  *            created_at}], followups_left:int, error:null|string}
  */
 declare(strict_types=1);
@@ -282,6 +284,7 @@ layout_header('Westy Troubleshooting', $user);
     <div class="wd-feed" id="wd-feed" aria-live="polite"></div>
     <div id="wd-action-err" role="alert"></div>
     <div id="wd-approval"></div>
+    <div id="wd-memory" aria-live="polite"></div>
     <div id="wd-report"></div>
 
     <?php /* Follow-up Q&A (spec §10): answers from the session's OWN evidence once it closes

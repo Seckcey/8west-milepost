@@ -6,6 +6,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/westy_threat_checks.php';
+require_once __DIR__ . '/westy_memory_test.php';
 
 /** The names Westy can ask for, and what each shows. */
 function westy_crash_checks(): array
@@ -26,16 +27,16 @@ function westy_crash_instruction(): string
 /** What the computer may send. The server adds words to it, and Westy is shown 4,000 bytes. */
 const WESTY_CRASH_SENT = 2900;
 
-/** The script for [{"check":"crash_dumps"}], or null when it is something else. Throws when it is that form but not allowed. */
+/** The script for [{"check":"crash_dumps"}] or [{"check":"memory_test"}], or null when it is something else. Throws when it is that form but not allowed. */
 function westy_crash_check_compile(mixed $probeScript): ?string
 {
     if (!is_string($probeScript) || !str_starts_with($probeScript = trim($probeScript), '[')) return null;
     $list = json_decode($probeScript, true, 8);
     if (!is_array($list) || array_filter($list, static fn(mixed $one): bool => is_array($one) && array_key_exists('check', $one)) === []) return null;
     if (!array_is_list($list) || count($list) !== 1) throw new InvalidArgumentException('ask for one named check at a time, as a list with one entry');
-    if (!is_string($list[0]['check']) || !isset(westy_crash_checks()[$list[0]['check']])) throw new InvalidArgumentException('there is no named check like this');
+    if (!is_string($list[0]['check']) || !isset((westy_crash_checks() + westy_memory_checks())[$list[0]['check']])) throw new InvalidArgumentException('there is no named check like this');
     if (count($list[0]) !== 1) throw new InvalidArgumentException('a named check takes nothing but its name');
-    return westy_crash_check_script();
+    return $list[0]['check'] === 'memory_test' ? westy_memory_script('schedule') : westy_crash_check_script();
 }
 
 function westy_crash_check_script(): string

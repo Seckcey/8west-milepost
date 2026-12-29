@@ -90,7 +90,7 @@ test('one approval card: both pages use it, and nothing about what is approved c
   assert.match(sheet, /@media \(max-width:600px\)\{[\s\S]*\.mp-approval-actions button\{min-height:44px;/);
   // one name for the approving click, on both pages, and one filled button on each card
   assert.ok(queuePage.includes('<button class="btn-primary" data-command="approve">Approve and run</button><button class="btn-ghost" data-command="deny">Decline</button>'));
-  assert.ok(sessionJs.includes("var approve = el('button', 'btn-primary', 'Approve and run');") && sessionJs.includes("var deny = el('button', 'btn-ghost', 'Decline');"));
+  assert.ok(sessionJs.includes("var approve = el('button', 'btn-primary', pend.memory_test ? 'Approve and schedule' : 'Approve and run');") && sessionJs.includes("var deny = el('button', 'btn-ghost', 'Decline');"));
   assert.doesNotMatch(queuePage + sessionJs, /Approve this action once|CHANGES this|covers these exact bytes|'Deny'/);
   assert.ok(sessionJs.includes("'Westy wants to run a script that changes this computer'"));
   // every id and command the scripts use is still there
@@ -205,9 +205,9 @@ test('the driver JS speaks only to the diag endpoint, with the closed action voc
   const fetches = [...JS.matchAll(/fetch\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]);
   assert.deepEqual([...new Set(fetches)], ['api/assistant_diag.php'],
     'the session JS calls only the diagnostics endpoint');
-  const actions = [...JS.matchAll(/post\('([a-z]+)'/g)].map((m) => m[1]).sort();
-  assert.deepEqual(actions, ['abort', 'approve', 'deny', 'followup', 'poll', 'snapshot', 'start'],
-    'actions stay inside start/poll/snapshot/approve/deny/abort/followup');
+  const actions = [...new Set([...JS.matchAll(/post\('([a-z_]+)'/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(actions, ['abort', 'approve', 'deny', 'followup', 'memory_test_cancel', 'poll', 'snapshot', 'start'],
+    'actions stay inside start/poll/snapshot/approve/deny/abort/followup/memory_test_cancel');
   assert.match(JS, /readOnly \? post\('snapshot', params\) : post\('poll', params\)/,
     'saved queue evidence selects the read-only snapshot action');
 });
@@ -291,4 +291,18 @@ test('follow-up Q&A (spec §10): server-flagged composer, evidence-only copy, te
   for (const a of qAssignments) {
     assert.equal(a, "''", `the Q&A feed may only ever be cleared, never assigned payload: ${a}`);
   }
+});
+
+test('the memory test card shows the words of the server, cancels only by a click, and is followed after the case ended', () => {
+  const card = JS.slice(JS.indexOf('function renderMemory(m)'), JS.indexOf('function renderReport('));
+  assert.ok(card.length > 500);
+  assert.match(PAGE, /<div id="wd-memory" aria-live="polite"><\/div>/);
+  assert.match(card, /el\('h3', null, m\.title\)/);
+  assert.match(card, /el\('p', null, m\.text\)/);
+  assert.doesNotMatch(card, /innerHTML = (?!'';)/, 'nothing of the server is markup');
+  assert.equal(card.split("post('memory_test_cancel'").length, 2);
+  assert.match(card, /cancel\.addEventListener\('click'[\s\S]*post\('memory_test_cancel', \{ session_id: sessionId, memory_test_id: m\.id \}\)/);
+  assert.match(card, /if \(!stopped \|\| !memoryOpen \|\| !sessionId\) return;[\s\S]*post\('snapshot'/, 'a finished case is only looked at');
+  assert.match(JS, /pend\.memory_test \? 'Approve and schedule' : 'Approve and run'/);
+  assert.match(read('portal/public/api/assistant_diag.php'), /\$takesBack = in_array\(\$_POST\['action'\] \?\? '', \['abort', 'memory_test_cancel'\], true\);/);
 });

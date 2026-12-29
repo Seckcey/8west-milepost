@@ -688,7 +688,7 @@ function westy_queue_propose(PDO $pdo, array $item, string $kind, int $subject, 
     if ($old && $old['status']==='consumed') return $old; // Never propose a second execution for a consumed subject.
     return mp_active_tenant_write($pdo,tenant_require(),static function () use($pdo,$item,$kind,$subject,$script,$reason,$fingerprint,$hash,$policy,$old): array {
         if ($old && in_array($old['status'],['pending','approved'],true)) tenant_query($pdo,"UPDATE westy_queue_approvals SET status='expired' WHERE tenant_id=? AND id=?",[tenant_require(),$old['id']]);
-        $impact = westy_queue_impact($kind,(string)$item['rule_key']);
+        $impact = westy_queue_impact($kind,(string)$item['rule_key'],$script);
         tenant_query($pdo,'INSERT INTO westy_queue_approvals (tenant_id,item_id,session_id,kind,subject_id,script,script_sha256,policy_sha256,approval_fingerprint,reason,impact,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
             [tenant_require(),$item['id'],$item['session_id'],$kind,$subject,$script,$hash,$policy,$fingerprint,mb_substr($reason,0,2000),$impact,gmdate('Y-m-d H:i:s',time()+WESTY_QUEUE_APPROVAL_SECONDS)]);
         $id=(int)$pdo->lastInsertId();
@@ -835,6 +835,8 @@ function westy_queue_decide(PDO $pdo, string $id, int $uid, string $role, int $a
         if ($a['kind']==='probe') {
             $p=westy_diag_probe_pending($pdo,(int)$a['session_id']);
             if (!$p || (int)$p['id']!==(int)$a['subject_id'] || !hash_equals($a['script_sha256'],hash('sha256',$p['script']))) throw new WestyQueueRefused('approval_expired');
+            require_once __DIR__.'/westy_memory_follow.php';
+            if (westy_memory_identity($p['script'])==='schedule' && westy_memory_open($pdo,(int)$i['agent_id'])!==null) throw new WestyQueueRefused('memory_test_open');
         } else {
             $automation=mp_lock_row($pdo,'automations',(int)$a['subject_id']);
             $script=$automation?mp_lock_row($pdo,'scripts',(int)$automation['script_id']):null;

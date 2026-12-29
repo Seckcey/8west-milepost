@@ -41,6 +41,7 @@ function westy_queue_reason(string $code): string
         'approved' => 'Approved. Westy will recheck the current conditions before sending this action.',
         'working' => 'Westy is working on the current alert and checking for verified recovery.',
         'awaiting_approval' => 'This computer is waiting for approval. Westy can continue on other computers.',
+        'memory_test_open' => 'This computer already has a memory test that has not ended. Decline this one, or cancel the other one in its case first.',
         'approval_expired' => 'This approval expired or its conditions changed. Review a fresh proposal before continuing.',
         'approval_denied' => 'You declined this action. A technician can review the saved evidence and take over the ticket.',
         'paused' => 'Paused. No new commands will start; already delivered work remains tracked.',
@@ -90,12 +91,6 @@ function westy_workflow_readiness(array $alert, array $config, bool $storage = t
     return $reasons;
 }
 
-/** No queue setting or YOLO mode can add an automatically executable command. */
-function westy_queue_script_automatic(string $script): bool
-{
-    return in_array($script, westy_workflow_checks(), true)||endpoint_shell_script_plan($script)!==null;
-}
-
 /** A v2 action needs its bound independent review; it cannot fall through to a v1 allowlist. */
 function westy_queue_probe_automatic(PDO $pdo,int $sid,int $probeId,string $script):bool
 {
@@ -104,8 +99,12 @@ function westy_queue_probe_automatic(PDO $pdo,int $sid,int $probeId,string $scri
 }
 
 /** Reviewed copy is tied to the existing recipe, never supplied by the model. */
-function westy_queue_impact(string $kind, string $rule): string
+function westy_queue_impact(string $kind, string $rule, string $script = ''): string
 {
+    if ($kind === 'probe' && str_contains($script, "check='memory_test_schedule'")) {
+        require_once __DIR__.'/westy_memory_test.php';
+        if (westy_memory_identity($script) === 'schedule') return WESTY_MEMORY_CARD;
+    }
     if ($kind === 'recipe') {
         require_once __DIR__.'/script_catalog.php';
         foreach (MP_DATA_DRIVE_LETTERS as $letter) {
