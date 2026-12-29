@@ -404,7 +404,7 @@ function westy_diag_probe_public(array $row): array
         'class'          => (string)($row['class'] ?? 'unknown'),
         'decision'       => (string)($row['decision'] ?? ''),
         'job_id'         => ($row['job_id'] ?? null) !== null ? (int)$row['job_id'] : null,
-        'result_excerpt' => ($row['result_excerpt'] ?? null) !== null ? (string)$row['result_excerpt'] : null,
+        'result_excerpt' => $nothing ? ENDPOINT_SHELL_NOTHING : (($row['result_excerpt'] ?? null) !== null ? (string)$row['result_excerpt'] : null),
         // Authorization and provider/output prose are never execution evidence.
         'execution'      => ($row['job_id'] ?? null) === null ? null : [
             'status' => in_array($row['job_status'] ?? null, ['queued','running','done','error','expired','unknown'], true)

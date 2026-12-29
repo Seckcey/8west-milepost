@@ -114,4 +114,7 @@ wcc_check(isset($read($answer(['full_file' => $file('50', $wide), 'crashes' => [
 $got = $read($answer(['crashes' => array_fill(0, 9, $file('d1', $wide + ['in4' => 'storport.sys', 'stack' => 'contoso.sys'])), 'full_file' => $file('d1')] + $usual));
 wcc_check(count($got['crashes']) === 9 && !isset($got['left_out']['crashes']) && count($got['only_in_the_log']) + $got['left_out']['only_in_log'] === 12 && $got['left_out']['only_in_log'] > 2, 'the log gives way before a crash file ' . json_encode($got['left_out']));
 wcc_check(array_column($got['drivers_now'], 'name') === ['contoso.sys', 'fabrikam.sys'] && $got['left_out']['drivers'] === 3, "and Windows' own files before the log " . json_encode($got['drivers_now']));
+$old = $file('ef', ['at' => '2026-01-02 10:30:00']);
+$got = westy_crash_answer($answer(['crashes' => [...array_fill(0, 9, $long + ['in4' => str_repeat('c', 56) . '.sys', 'changed' => str_repeat('d', 56) . '.sys']), $old], 'full_file' => $old] + $usual));
+wcc_check(strlen($got) <= WESTY_THREAT_CHECK_ANSWER && ($got = json_decode($got, true))['left_out']['crashes'] > 0 && str_starts_with($got['full_crash_file']['stop_code'] ?? '', '0xef '), 'a crash that had to go is still told by the full file ' . json_encode($got['full_crash_file']));
 echo "westy_crash_checks_test: $checks checks OK\n";

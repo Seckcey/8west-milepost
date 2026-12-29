@@ -484,7 +484,7 @@ foreach (['start','poll','snapshot'] as $path) {
 }
 
 // Windows answers an event query that matches nothing with an error. The case keeps it as an answer, and every other error as an error.
-foreach (['No events were found that match the specified selection criteria.'=>"[the check ran and found nothing]\n",'Access is denied.'=>"[job status: error, exit code: 1]\n\n"] as $said=>$kept) {
+foreach (['No events were found that match the specified selection criteria.'=>ENDPOINT_SHELL_NOTHING,'Access is denied.'=>"[job status: error, exit code: 1]\n\nAccess is denied.\r\n"] as $said=>$kept) {
     queue_reset();
     $sid=westy_diag_session_create($p,1,1,3,'Synthetic event query','auto');$sessionLock=diag_lock($p,'session:'.$sid);
     $script=endpoint_shell_compile([['command'=>'Get-WinEvent','parameters'=>[['name'=>'LogName','values'=>['System']],['name'=>'MaxEvents','values'=>['30']]]]]);
@@ -493,7 +493,7 @@ foreach (['No events were found that match the specified selection criteria.'=>"
     westy_diag_probe_attach_job($p,(int)$probe['id'],$job);
     try{diag_poll_step($p,1,1,westy_diag_session_get($p,1,$sid));}finally{diag_unlock($p,$sessionLock);}
     $row=westy_diag_public_probes($p,1,$sid,3)[0];
-    check($row['result_excerpt']===$kept."$said\r\n"&&isset($row['execution']['found_nothing'])===str_starts_with($kept,'[the check'),'the case keeps what an event query answered: '.json_encode([$row['result_excerpt'],$row['execution']]));
+    check(westy_diag_probes_for($p,$sid)[0]['result_excerpt']===$kept&&$row['result_excerpt']===$kept&&isset($row['execution']['found_nothing'])===($kept===ENDPOINT_SHELL_NOTHING),'the case keeps what an event query answered: '.json_encode([$row['result_excerpt'],$row['execution']]));
 }
 
 queue_reset();

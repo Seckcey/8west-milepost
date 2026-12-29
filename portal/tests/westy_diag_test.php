@@ -314,9 +314,10 @@ foreach ([null, '1'] as $exitCode) {
 $events = endpoint_shell_compile([['command'=>'Get-WinEvent','parameters'=>[['name'=>'LogName','values'=>['System']],['name'=>'MaxEvents','values'=>['30']]]]]);
 $none = "\nNo events were found that match the specified selection criteria.\r\n";
 $ran = ['decision'=>'auto','job_id'=>501,'job_status'=>'error','job_exit_code'=>'1','script'=>$events];
-foreach (['as it was stored before'=>"[job status: error, exit code: 1]\n".$none,'as it is stored now'=>ENDPOINT_SHELL_NOTHING.$none] as $how=>$stored) {
+foreach (['as it was stored before'=>"[job status: error, exit code: 1]\n".$none,'as it is stored now'=>ENDPOINT_SHELL_NOTHING] as $how=>$stored) {
     $p = westy_diag_probe_public(array_replace($row, $ran, ['result_excerpt'=>$stored]));
     t('an event query that found nothing is a completed check, '.$how, $p['execution'] === ['status'=>'error','exit_code'=>1,'found_nothing'=>true]
+        && $p['result_excerpt'] === ENDPOINT_SHELL_NOTHING
         && westy_diag_public_outcome('done', [$completed, $p]) === 'completed' && westy_diag_public_outcome('done', [$p, $expired]) === 'inconclusive');
 }
 foreach (['another error'=>['result_excerpt'=>'Access is denied.'],'more than that sentence'=>['result_excerpt'=>$none.'Access is denied.'],'no answer yet'=>['result_excerpt'=>null],

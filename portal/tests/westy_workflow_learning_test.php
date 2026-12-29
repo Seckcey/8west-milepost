@@ -96,6 +96,12 @@ $pdo->prepare('UPDATE westy_diag_probes SET script=? WHERE id=?')->execute([$eve
 $found=$lesson('quiet');
 learn_check($found['steps'][0]['execution']==='completed_nothing_found'&&$found['steps'][0]['exit_code']===1&&!$found['verification']['failed_command']&&$found['verification']['successful_commands']===1,
     'an event query that found nothing is remembered as an answer: '.json_encode($found['verification']));
+learn_check(!str_contains($found['steps'][0]['observed_result'],'error')&&str_contains($found['steps'][0]['observed_result'],'found nothing'),'and told as one: '.$found['steps'][0]['observed_result']);
+// Only the first part of a long output is read here. What follows it must not be missed.
+$short=$pdo->query("SELECT output FROM jobs WHERE id=$quiet")->fetchColumn();
+$pdo->prepare('UPDATE jobs SET output=? WHERE id=?')->execute([$short.str_repeat(' ',9000).'Access is denied.',$quiet]);
+learn_check($lesson('quiet')['outcome']==='execution_failed','an error behind a long gap stays a failure');
+$pdo->prepare('UPDATE jobs SET output=? WHERE id=?')->execute([$short,$quiet]);
 $pdo->prepare("INSERT INTO westy_diag_probes SELECT 900,session_id,2,hypothesis,explanation,script_sha256,decision,class,900,'Access is denied.',script FROM westy_diag_probes WHERE id=?")->execute([$quiet]);
 $pdo->exec("INSERT INTO jobs VALUES(900,1,'error',1,CURRENT_TIMESTAMP,'Access is denied.')");
 learn_check($lesson('quiet')['outcome']==='execution_failed','and it hides no failure beside it');

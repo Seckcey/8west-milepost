@@ -292,7 +292,7 @@ function westy_case_project(array $case,array $probes,array $hardware,array $mat
             'decision'=>$decision,'job_id'=>$p['job_id']===null?null:(int)$p['job_id'],
             'execution'=>$ran?($success?'completed':($none?'completed_nothing_found':($status===''?($p['job_id']===null?'no_job_recorded':'execution_record_unavailable'):$status))):'not_executed',
             'exit_code'=>$exit,'completed_at'=>$p['finished_at'],
-            'observed_result'=>$ran?westy_case_text(westy_case_step_result($p['result_excerpt'],$p['job_output'],$p['script']??null),800):'',
+            'observed_result'=>$ran?westy_case_text($none?ENDPOINT_SHELL_NOTHING:westy_case_step_result($p['result_excerpt'],$p['job_output'],$p['script']??null),800):'',
             'script_sha256'=>$p['script_sha256']];
     }
     // The bounded display keeps recent repair/verification steps. Aggregate all
