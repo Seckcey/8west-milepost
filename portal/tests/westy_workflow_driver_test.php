@@ -185,7 +185,6 @@ function westy_workflow_can_work(PDO $pdo, int $sid): bool {
     }
     return $fixture['ownership_before'];
 }
-function westy_diag_user_turn(array $session, array $probes, string $context, ?string $note): string { return 'Synthetic context'; }
 function westy_diag_device_context(array $agent, array $alerts): string { return 'Synthetic device'; }
 function westy_diag_probes_for(PDO $pdo, int $sid): array { return $GLOBALS['fixture']['evidence']??[]; }
 function westy_diag_probe_count(PDO $pdo, int $sid): int { return $GLOBALS['fixture']['probe_count']??0; }

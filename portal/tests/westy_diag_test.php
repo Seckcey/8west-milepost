@@ -274,13 +274,6 @@ $probes = [
     ['seq' => 2, 'hypothesis' => 'restart sql', 'decision' => 'denied',  'result_excerpt' => null],
     ['seq' => 3, 'hypothesis' => 'memory',      'decision' => 'pending', 'result_excerpt' => null],
 ];
-$turn = westy_diag_user_turn($session, $probes, $ctx, 'The technician DENIED that probe script.');
-t('the transcript carries the problem verbatim', str_contains($turn, 'SQL feels stuck'));
-t('a run probe narrates its stored excerpt', str_contains($turn, 'RESULT-ONE'));
-t('a denied probe is narrated as denied, never dropped', str_contains($turn, 'DENIED by the technician'));
-t('a pending probe is narrated as not yet run', str_contains($turn, "awaiting the technician's approval"));
-t('the driver note rides the turn', str_contains($turn, 'NOTE: The technician DENIED that probe script.'));
-t('the turn closes with the next-step instruction', str_contains($turn, 'done=true'));
 
 /* ── Response mappers (the session-UI contract) ──────────────────────────────────────────────── */
 $row = ['id' => 9, 'seq' => 2, 'hypothesis' => 'h', 'explanation' => 'e', 'script' => 'Get-Date',
@@ -511,8 +504,6 @@ $fold = westy_diag_transcript_fold($probes);
 t('the shared fold narrates run/denied/pending honestly',
     str_contains($fold, 'RESULT-ONE') && str_contains($fold, 'DENIED by the technician') && str_contains($fold, "awaiting the technician's approval"));
 t('an empty transcript folds to nothing', westy_diag_transcript_fold([]) === '');
-t('the loop turn still embeds the byte-identical fold',
-    str_contains(westy_diag_user_turn($session, $probes, $ctx, null), $fold));
 
 $closedSession = ['id' => 5, 'agent_id' => 7, 'problem' => 'SQL feels stuck', 'report' => 'Root cause: mechanical disk.'];
 $followupRows = [['seq' => 1, 'question' => 'Which fix first?', 'answer' => 'The disk.']];
@@ -548,10 +539,6 @@ t('the follow-up ledger reads chronological, session-bound',
 $fpub = westy_diag_followup_public($fs[0]);
 t('followups[] carries the contract keys',
     $fpub['id'] === 3 && $fpub['seq'] === 1 && $fpub['question'] === 'q' && $fpub['answer'] === 'a' && $fpub['created_at'] === '2026-09-04 20:00:00');
-$pdo = new WdStubPdo(); $pdo->column = '20';
-t('the follow-up count feeds the cap',
-    westy_diag_followup_count($pdo, 5) === 20 && str_contains($pdo->norm(), 'SELECT COUNT(*) FROM westy_diag_followups WHERE session_id = ?'));
-
 $pdo = new WdStubPdo();
 t('the availability probe reads true when the table answers',
     westy_diag_followups_available($pdo) === true && str_contains($pdo->norm(), 'SELECT 1 FROM westy_diag_followups LIMIT 0'));

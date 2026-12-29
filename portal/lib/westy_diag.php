@@ -317,8 +317,7 @@ function westy_diag_device_context(array $agentRow, ?array $alertRows): string
 
 /**
  * The chronological probe fold — hypotheses, honest dispositions (denied/pending narrated, never
- * silently dropped), and the stored 8 KB result excerpts. Shared by the loop turn and the
- * follow-up turn, so both reason over byte-identical evidence. PURE.
+ * silently dropped), and the stored 8 KB result excerpts, for the follow-up turn. PURE.
  */
 function westy_diag_transcript_fold(array $probes): string
 {
@@ -340,23 +339,6 @@ function westy_diag_transcript_fold(array $probes): string
         $t .= 'Probe ' . $n . " ran. Result excerpt:\n" . ($excerpt !== '' ? $excerpt : '(no output)') . "\n";
     }
     return $t . "\n";
-}
-
-/**
- * Fold the session into the ONE user turn (the provider call is stateless — the same fold
- * discipline as assistant_chat history). The transcript is the probes table itself via
- * westy_diag_transcript_fold(). $note carries the driver's one-line steer (denial, budget
- * exhaustion, resume).
- */
-function westy_diag_user_turn(array $session, array $probes, string $deviceContext, ?string $note): string
-{
-    $t = "PROBLEM FROM THE TECHNICIAN:\n" . trim((string)($session['problem'] ?? '')) . "\n\n"
-       . $deviceContext . "\n\n";
-    $t .= westy_diag_transcript_fold($probes);
-    if ($note !== null && trim($note) !== '') $t .= 'NOTE: ' . trim($note) . "\n\n";
-    $t .= 'Take the next step: a new hypothesis with one probe_script (read-only PowerShell '
-        . 'preferred), or done=true with the final plain-English report.';
-    return $t;
 }
 
 /**
@@ -812,14 +794,6 @@ function westy_diag_followups_for(PDO $pdo, int $sessionId): array
     );
     $st->execute([$sessionId]);
     return $st->fetchAll();
-}
-
-/** Follow-ups so far — the WESTY_DIAG_MAX_FOLLOWUPS cap input. */
-function westy_diag_followup_count(PDO $pdo, int $sessionId): int
-{
-    $st = $pdo->prepare('SELECT COUNT(*) FROM westy_diag_followups WHERE session_id = ?');
-    $st->execute([$sessionId]);
-    return (int)$st->fetchColumn();
 }
 
 /**

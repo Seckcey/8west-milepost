@@ -91,12 +91,6 @@ function westy_workflow_readiness(array $alert, array $config, bool $storage = t
     return $reasons;
 }
 
-/** No queue setting or YOLO mode can add an automatically executable command. */
-function westy_queue_script_automatic(string $script): bool
-{
-    return in_array($script, westy_workflow_checks(), true)||endpoint_shell_script_plan($script)!==null;
-}
-
 /** A v2 action needs its bound independent review; it cannot fall through to a v1 allowlist. */
 function westy_queue_probe_automatic(PDO $pdo,int $sid,int $probeId,string $script):bool
 {
