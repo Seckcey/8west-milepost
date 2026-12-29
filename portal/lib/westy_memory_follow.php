@@ -22,6 +22,8 @@ const WESTY_MEMORY_WAIT_SECONDS = 604800;
 const WESTY_MEMORY_SIGNED_IN_SECONDS = 86400;
 const WESTY_MEMORY_READ_SECONDS = 604800;
 const WESTY_MEMORY_GIVE_UP_SECONDS = 7776000;
+/** Replies in a row that could not be used, one an hour. While Westy is stopped or the computer is off there are none. */
+const WESTY_MEMORY_FAILED_REPLIES = 2160;
 const WESTY_MEMORY_MAIL_TRIES = 3;
 
 /** This computer has a test already, or the approval is not a person's. Nothing was sent. */
@@ -130,7 +132,14 @@ function westy_memory_wait(int $now, int $seconds, string $reason = ''): array
 
 function westy_memory_go(int $now, string $step, array $more = []): array
 {
-    return $more + ['step' => $step, 'reason' => '', 'job_id' => null, 'next_at' => westy_memory_time($now)];
+    return $more + ['step' => $step, 'reason' => '', 'job_id' => null, 'looks' => 0, 'next_at' => westy_memory_time($now)];
+}
+
+/** The reply could not be used. $row['looks'] counts them until one can; a row that reads the result has a limit of its own. */
+function westy_memory_failed(array $row, int $now): array
+{
+    $failed = (int)$row['looks'] + 1;
+    return $failed >= WESTY_MEMORY_FAILED_REPLIES ? westy_memory_end($now, 'unreachable') : ['looks' => $failed] + westy_memory_wait($now, 3600, 'no_answer');
 }
 
 /** An ended row stays due until the case has the result (westy_memory_tell). A refusal is in the answer that the case already has. */
@@ -201,9 +210,9 @@ function westy_memory_decide(PDO $pdo, array $row, int $now): array
         $at = min($now, strtotime(($job['finished_at'] ?? null ?: westy_memory_time($now)) . ' UTC'));
         return ['job_id' => null] + westy_memory_answered($row, $got, $now, $at);
     }
-    // Only for a computer that is gone or gives no usable answer. A long Stop is no reason to forget a test.
+    // Only for a computer that was not seen for that long. A long Stop is no reason to forget a test.
     $old = westy_memory_time($now - WESTY_MEMORY_GIVE_UP_SECONDS);
-    if ($row['created_at'] <= $old && (($agent['last_seen_at'] ?? $old) <= $old || $row['reason'] === 'no_answer')) return westy_memory_end($now, 'unreachable');
+    if ($row['created_at'] <= $old && ($agent['last_seen_at'] ?? $old) <= $old) return westy_memory_end($now, 'unreachable');
     if ($row['step'] === 'waiting') {
         if ($row['cancel_at'] <= westy_memory_time($now)) return westy_memory_go($now, 'canceling', ['cancel_for' => 'expired']);
         $looked = strtotime($row['looked_at'] . ' UTC');
@@ -230,7 +239,7 @@ function westy_memory_answered(array $row, ?array $got, int $now, int $at): arra
     $since = $row['set_at'] ?? ($got === null ? null : westy_memory_time(strtotime($row['created_at'] . ' UTC') + strtotime($got['now_utc'] . ' UTC') - $at));
     $never = $row['set_at'] === null && $got !== null && isset($got['booted']) && $got['booted'] <= $since;
     if ($row['step'] === 'checking') {
-        if ($got === null) return westy_memory_wait($now, 3600, 'no_answer');
+        if ($got === null) return westy_memory_failed($row, $now);
         // A person approved this test here, so it is followed like one that was confirmed.
         if ($got['start'] === 'test') return westy_memory_go($now, 'waiting', ['set_at' => $since, 'looked_at' => westy_memory_time($at),
             'cancel_at' => westy_memory_time(strtotime($row['created_at'] . ' UTC') + WESTY_MEMORY_WAIT_SECONDS)]);
@@ -240,25 +249,25 @@ function westy_memory_answered(array $row, ?array $got, int $now, int $at): arra
             // Counted from the first look: the computer may have been off for longer than that.
             $first = $row['looked_at'] ?? westy_memory_time($now);
             if ($in === null ? strtotime($first . ' UTC') + WESTY_MEMORY_READ_SECONDS <= $now : strtotime($in . ' UTC') + 900 <= $now) return westy_memory_end($now, 'not_scheduled', 'no_answer');
-            return ['signed_in_at' => $in, 'looked_at' => $first] + westy_memory_wait($now, $in === null ? 3600 : 900, $in === null ? 'nobody_signed_in' : '');
+            return ['signed_in_at' => $in, 'looked_at' => $first, 'looks' => 0] + westy_memory_wait($now, $in === null ? 3600 : 900, $in === null ? 'nobody_signed_in' : '');
         }
         $row = ['step' => 'reading', 'signed_in_at' => null, 'restarted_at' => westy_memory_time($now), 'looks' => 0, 'set_at' => $since] + $row;
     }
     if ($row['step'] === 'canceling') {
         $result = $got['result'] ?? null;
-        if (!in_array($result, ['canceled', 'gone', 'other_start'], true)) return westy_memory_wait($now, 3600, 'no_answer');
+        if (!in_array($result, ['canceled', 'gone', 'other_start'], true)) return westy_memory_failed($row, $now);
         if ($result === 'canceled') return westy_memory_end($now, $row['cancel_for']);
         // It was canceled before Milepost knew whether it was set. It may have run, so the results are looked at before it ends.
         if ($row['set_at'] === null) return westy_memory_go($now, 'checking');
         // It is gone already, so the test has probably run.
-        return westy_memory_go($now, 'reading', ['restarted_at' => westy_memory_time($now), 'looks' => 0]);
+        return westy_memory_go($now, 'reading', ['restarted_at' => westy_memory_time($now)]);
     }
     if ($got !== null && $row['step'] === 'waiting') {
-        if ($got['start'] === 'test') return ['looked_at' => westy_memory_time($at)] + westy_memory_wait($now, 120);
+        if ($got['start'] === 'test') return ['looked_at' => westy_memory_time($at), 'looks' => 0] + westy_memory_wait($now, 120);
         $row = ['step' => 'reading', 'restarted_at' => westy_memory_time($now), 'looks' => 0] + $row;
     }
     // Without an answer the restart is still to be seen, so it is asked again.
-    if ($row['step'] === 'waiting') return westy_memory_wait($now, 3600, 'no_answer');
+    if ($row['step'] === 'waiting') return westy_memory_failed($row, $now);
     $found = $got === null ? null : westy_memory_found($got['results'], (string)$row['set_at']);
     $kept = ['restarted_at' => $row['restarted_at'], 'set_at' => $row['set_at'], 'looks' => (int)$row['looks'] + 1,
         'signed_in_at' => $row['signed_in_at'] ?? (($got['signed_in'] ?? false) ? westy_memory_time($now) : null)];

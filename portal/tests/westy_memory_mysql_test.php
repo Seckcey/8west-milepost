@@ -302,6 +302,28 @@ $scheduled();
 westy_memory_tick($p, $now + WESTY_MEMORY_GIVE_UP_SECONDS + 100, $mail);
 check($row()['outcome'] === 'unreachable', 'a computer that was not seen for 90 days is no longer followed');
 
+/* A computer that answers, but not in a way that can be used */
+$scheduled();
+$GLOBALS['CONFIG']['ai_staff'] = ['enabled' => false];
+$long = WESTY_MEMORY_GIVE_UP_SECONDS + 100;
+$tick($long);
+check($row()['step'] === 'canceling' && $row()['reason'] === 'stopped', 'stopped for 90 days');
+unset($GLOBALS['CONFIG']['ai_staff']);
+$tick($long + 400);
+$reply([], 'cancel');
+$tick($long + 460);
+check($row()['step'] === 'canceling' && $row()['reason'] === 'no_answer' && (int)$row()['looks'] === 1, 'one failed reply after a long Stop: it is tried again');
+$tick($long + 4100);
+$reply(['result' => 'canceled'], 'cancel');
+$tick($long + 4160);
+check($row()['outcome'] === 'expired', 'and the next one cancels the test');
+$scheduled();
+$tick(604800 + 60);
+$p->exec("UPDATE westy_memory_tests SET looks=" . (WESTY_MEMORY_FAILED_REPLIES - 1) . " WHERE step='canceling'");
+$reply([], 'cancel');
+$tick(604800 + 120);
+check($row()['outcome'] === 'unreachable', 'after 90 days of failed replies it ends');
+
 /* One at a time */
 [$queue, $sid] = $scheduled();
 $p->exec("UPDATE westy_diag_sessions SET status='active' WHERE id=$sid");
