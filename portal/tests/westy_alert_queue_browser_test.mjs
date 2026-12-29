@@ -343,7 +343,8 @@ try {
    await page.getByRole('heading',{name:'Westy wants to schedule a memory test',exact:true}).waitFor();
    check((await page.locator('#wd-approval pre').textContent())===script&&await page.locator('#wd-approval img').count()===0,'the exact script is shown as text '+name);
    // Each card arrives with a short animation and is then complete. Nothing in it may stay half drawn.
-   const settled=()=>page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect.getComputedTiming().iterations!==Infinity).map(a=>a.finished)).then(()=>true));
+   // A check-in may redraw a card while it arrives, so wait until nothing is moving instead of for one animation to finish.
+   const settled=()=>page.waitForFunction(()=>document.getAnimations().every(a=>a.effect.getComputedTiming().iterations===Infinity));
    const track=()=>page.locator('.wd-memory-track li').evaluateAll(all=>all.map(li=>li.className+':'+li.textContent).join('|'));
    await settled();
    check(await page.locator('.mp-approval-ico svg[aria-hidden="true"] path').count()===3,'the approval has its picture '+name);
