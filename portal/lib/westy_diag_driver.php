@@ -323,6 +323,30 @@ function westy_diag_provider_failure(PDO $pdo,array $s,int $uid,bool $automatic,
     });
 }
 
+/** The last turn of a case that has used its checks. */
+const WESTY_DIAG_FINAL_NOTE = 'ADAPTIVE DIAGNOSIS BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.';
+
+/** Why the answer at this step of the case could not be used, or null. The number of checks so far names the step. */
+function westy_diag_correction(PDO $pdo,int $sid,int $aid,int $step):?string
+{
+    $mark='session='.$sid.' step='.$step.' reason=';
+    $detail=tenant_query($pdo,"SELECT l.detail FROM westy_diag_sessions s JOIN audit_log l ON l.tenant_id=s.tenant_id AND l.agent_id=s.agent_id
+        WHERE s.tenant_id=? AND s.agent_id=? AND s.id=? AND l.action='westy_answer_correction' AND l.detail LIKE ? LIMIT 1",
+        [tenant_require(),$aid,$sid,$mark.'%'])->fetchColumn();
+    return $detail===false?null:substr((string)$detail,strlen($mark));
+}
+
+/** Saves the reason before another turn is asked for, so one step never gets more than one corrected try. */
+function westy_diag_correction_save(PDO $pdo,int $sid,int $aid,int $uid,int $step,string $reason):bool
+{
+    $tid=tenant_require();
+    return mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$sid,$aid,$uid,$step,$reason):bool{
+        if(!diag_session_still_active($pdo,$tid,$sid,$aid))return false;
+        mp_audit_write($pdo,$tid,$uid,$aid,'westy_answer_correction','session='.$sid.' step='.$step.' reason='.$reason,'',true);
+        return true;
+    });
+}
+
 function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agentRow, ?string $note): ?string
 {
     require_once __DIR__.'/ai_staff.php';
@@ -455,7 +479,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     // An investigation of a threat has its own checks and no others (westy_autonomy_effective).
     if ($threat===null&&($terminal||$workflow||westy_policy_read($pdo)!==null)) {
         $instructions[]='Reviewed diagnostic scripts (use exact bytes for automatic checks): '.json_encode(westy_workflow_checks(),JSON_UNESCAPED_SLASHES);
-        $instructions[]='You may put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (literal string array; switches use []). One source followed by up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates it. Values must be plain printable ASCII. For a name with other characters, send an ordinary script instead; a technician approves it. Catalog: '.json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
+        $instructions[]='You may put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (literal string array; switches use []). One source followed by up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates it. Values must be plain printable ASCII, at most 200 characters each; a count is 1 to 100; properties are plain names. For a name with other characters, send an ordinary script instead; a technician approves it. Catalog: '.json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
     }
     // Server-written planner guidance is an instruction; the device facts beside it stay data.
     foreach($adaptive['instructions']??[] as $line)$instructions[]=$line;
@@ -473,6 +497,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     if($booked!==null)[$corrected,$note]=[$booked['corrected'],$booked['note']];
     // Only calls of an AI are counted for the budget. In a threat investigation the steps between them have their own name.
     $step=$threat===null?'assistant_diag':'assistant_diag_note';
+    $checksSpent=static fn():bool=>!isset($adaptive['turn'])&&westy_diag_cap_reached($adaptive['reasoning_count']??westy_diag_probe_count($pdo,$sid,true));
     for ($attempt = $booked['attempt'] ?? 0; $attempt < 2; $attempt++) {
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
             return 'This diagnostic session stopped or changed. No new command was sent.';
@@ -510,7 +535,15 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                     return $guideBlock = westy_alert_guide_block($guide['rule'],$bytes);
                 };
             }
-            $turn = westy_autonomy_actor_turn($session, westy_diag_probes_for($pdo,$sid), $device, $note,
+            $told=$note;
+            if($threat===null){
+                $answerStep=westy_diag_probe_count($pdo,$sid);
+                $correction=westy_diag_correction($pdo,$sid,$agentId,$answerStep);
+                // With no checks left, the corrected try is the final report.
+                if($correction!==null&&$attempt===0&&$checksSpent()){$attempt=1;$note=WESTY_DIAG_FINAL_NOTE;}
+                if($correction!==null)$told=trim(($note??'')."\nYour last answer could not be used, so nothing ran: ".$correction.'. Send a corrected answer.');
+            }
+            $turn = westy_autonomy_actor_turn($session, westy_diag_probes_for($pdo,$sid), $device, $told,
                 $instructions, $recall, $adaptive['context'] ?? '', $guides, $guide['instruction'], $case);
             if($cases)audit($uid,$agentId,'assistant_diag_recall','session='.$sid.' cases='.json_encode(
                 array_map(static fn(array $case):array=>['id'=>$case['case_id'],'sha256'=>$case['case_sha256']],$cases),JSON_THROW_ON_ERROR));
@@ -556,8 +589,12 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         }
         $norm ??= $threat !== null ? diag_threat_turn($r['data'] ?? null, $case['files'] ?? []) : westy_diag_turn_normalize($r['data'] ?? null);
         if (empty($norm['ok'])) {
-            $wait=westy_diag_provider_failure($pdo,$session,$uid,$canRetryProvider,'malformed');
-            audit($uid, $agentId, $step, 'session=' . $sid . ' error: malformed turn (' . mb_substr((string)$norm['error'], 0, 200) . ')');
+            // The next turn is told what was wrong. A person's own case goes on with the next check-in; an automatic one waits its minute.
+            $again=$threat===null&&$asked&&$correction===null
+                &&westy_diag_correction_save($pdo,$sid,$agentId,$uid,$answerStep,(string)$norm['error']);
+            $wait=$again&&!$canRetryProvider?'Westy is correcting its last answer. Nothing was sent.'
+                :westy_diag_provider_failure($pdo,$session,$uid,$canRetryProvider,'malformed');
+            audit($uid, $agentId, $step, 'session=' . $sid . ' error: malformed turn (' . mb_substr((string)$norm['error'], 0, 300) . ')');
             if($wait!==null)return $wait;
             return 'Westy returned something unusable — the session was closed rather than guess. Start a new one.';
         }
@@ -586,14 +623,14 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:start_unacknowledged');
             return 'The command did not start and the case has reached its diagnostic limit.';
         }
-        if (!isset($adaptive['turn'])&&westy_diag_cap_reached($adaptive['reasoning_count']??westy_diag_probe_count($pdo,$sid,true))) {
+        if ($checksSpent()) {
             if ($attempt === 1) {
                 // The forced final turn ALSO proposed a probe — the loop is over, honestly.
                 westy_diag_session_close($pdo, $tid, $sid, 'error', null);
                 audit($uid, $agentId, $step, 'session=' . $sid . ' error: probe budget exhausted without a final report');
                 return 'Westy did not settle on a root cause within the 8-probe limit. The transcript stays above; a human can take it from here.';
             }
-            $note = 'ADAPTIVE DIAGNOSIS BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.';
+            $note = WESTY_DIAG_FINAL_NOTE;
             continue;
         }
 

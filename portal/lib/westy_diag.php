@@ -197,7 +197,7 @@ function westy_diag_turn_normalize($data): array
     if(str_starts_with($script,'[')){
         require_once __DIR__.'/endpoint_shell_policy.php';
         try{$script=endpoint_shell_compile(json_decode($script,true,16,JSON_THROW_ON_ERROR));}
-        catch(Throwable){return ['ok'=>false,'error'=>'invalid diagnostic command pipeline','turn'=>null];}
+        catch(Throwable $e){return ['ok'=>false,'error'=>'invalid diagnostic command pipeline: '.endpoint_shell_rule($e),'turn'=>null];}
         if(strlen($script)>8192)return ['ok'=>false,'error'=>'compiled diagnostic pipeline exceeded the limit','turn'=>null];
     }
     if ($hyp === '') return ['ok' => false, 'error' => 'a probe without a stated hypothesis is never run (spec §1 audit trail)', 'turn' => null];

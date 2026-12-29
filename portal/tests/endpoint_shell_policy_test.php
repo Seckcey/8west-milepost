@@ -69,6 +69,27 @@ foreach($outside as $part)foreach([$part.'ab','a'.$part.'b','ab'.$part] as $valu
 }
 $dup=$stage('Get-Process',['Id'=>['1']]);$dup['parameters'][]=$dup['parameters'][0];
 try{endpoint_shell_compile([$dup]);shell_check(false,'duplicate parameters');}catch(InvalidArgumentException){shell_check(true,'duplicate parameters refused');}
+// What is said back about a broken rule names the place and the rule, and never repeats what was sent.
+$rule=static function(array $plan):string{try{endpoint_shell_compile($plan);}catch(InvalidArgumentException $e){return endpoint_shell_rule($e);}return '';};
+$secret='evil-text';
+foreach([
+    [[],['one to six commands']],
+    [[$stage($secret)],['command 1','not in the catalog']],
+    [[$stage('Get-Process'),$stage('Get-Service')],['command 2','only the first command']],
+    [[$stage('Get-Process',[$secret=>['x']])],['command 1 (Get-Process)','parameter is not in the catalog']],
+    [[$stage('Get-Process',['Name'=>[]])],['Get-Process -Name','1 to 20 values']],
+    [[$stage('Get-Process',['Name'=>[str_repeat($secret,30)]])],['Get-Process -Name','at most 200']],
+    [[$stage('Get-WinEvent',['LogName'=>['System'],'MaxEvents'=>['500']])],['Get-WinEvent -MaxEvents','whole number from 1 to 100']],
+    [[$stage('Get-WinEvent',['LogName'=>[$secret],'MaxEvents'=>['5']])],['Get-WinEvent -LogName','listed in the catalog']],
+    [[$stage('Get-WinEvent',['LogName'=>['System']])],['Get-WinEvent','LogName, MaxEvents']],
+    [[$stage('Get-Process'),$stage('Select-Object',['Property'=>['@{n='.$secret.'}']])],['command 2 (Select-Object -Property)','no expressions']],
+    [[$stage('Get-Process'),$stage('Where-Object',['Property'=>['Id'],'Value'=>['1']])],['command 2 (Where-Object)','exactly one comparison']],
+] as [$plan,$parts]){
+    $said=$rule($plan);
+    foreach($parts as $part)shell_check(str_contains($said,$part),'broken rule is named: '.$part.' in '.$said);
+    shell_check(!str_contains($said,$secret)&&strlen($said)<=200,'the words are the server\'s and fit the record');
+}
+shell_check(str_contains(endpoint_shell_rule(new JsonException('x')),'not valid JSON'),'broken JSON is named');
 $text="password=synthetic-secret\nordinary observation\n".str_repeat('é',10000);
 $scrub=endpoint_shell_scrub($text);shell_check(!str_contains($scrub,'synthetic-secret')&&str_contains($scrub,'ordinary observation')&&strlen($scrub)<=16384&&mb_check_encoding($scrub,'UTF-8'),'bounded UTF8 redaction');
 if(in_array('--fixtures',$argv,true)){echo json_encode(array_map(static fn(array $plan):array=>['plan'=>$plan,'script'=>endpoint_shell_compile($plan)],$plans),JSON_THROW_ON_ERROR);exit;}

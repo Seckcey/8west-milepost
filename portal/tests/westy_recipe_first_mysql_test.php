@@ -266,6 +266,12 @@ $ageRetry($s);$propose(westy_workflow_checks()['storage'],power:'no');westy_queu
 $grant=$system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']??null;
 check($grant && count($GLOBALS['queue_provider_requests'])===3 && westy_diag_probe_count($p,(int)$s['id'])===2,'ordinary retry runs both planner and independent reviewer and reserves a fresh command');
 [$q,$s,$w]=$failed('malformed');$ageRetry($s);
+check($audits($s,'westy_answer_correction')===['session='.$s['id'].' step=1 reason=done was missing or not a boolean'],'the automatic retry keeps the reason');
+$GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['done'=>'invalid']];westy_queue_tick($p);
+check(str_contains(json_encode($GLOBALS['queue_provider_requests'][1]),'could not be used, so nothing ran: done was missing or not a boolean')
+    && count($audits($s,'westy_answer_correction'))===1 && $audits($s,'westy_session_closed')===['session='.$s['id'].' cause=escalation:provider_failed'],
+    'the automatic retry is told the reason, and a second unusable answer closes it once');
+[$q,$s,$w]=$failed('malformed');$ageRetry($s);
 $GLOBALS['queue_provider_reply']=['ok'=>false,'error'=>'second synthetic outage'];westy_queue_tick($p);
 check(count($audits($s,'westy_infra_retry'))===1 && $audits($s,'westy_session_closed')===['session='.$s['id'].' cause=escalation:provider_failed']
     && westy_diag_session_get($p,1,(int)$s['id'])['status']==='error','second failure closes once with the provider cause');

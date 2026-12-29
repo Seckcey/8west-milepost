@@ -186,7 +186,7 @@ function westy_workflow_can_work(PDO $pdo, int $sid): bool {
 function westy_diag_user_turn(array $session, array $probes, string $context, ?string $note): string { return 'Synthetic context'; }
 function westy_diag_device_context(array $agent, array $alerts): string { return 'Synthetic device'; }
 function westy_diag_probes_for(PDO $pdo, int $sid): array { return $GLOBALS['fixture']['evidence']??[]; }
-function westy_diag_probe_count(PDO $pdo, int $sid): int { return 0; }
+function westy_diag_probe_count(PDO $pdo, int $sid): int { return $GLOBALS['fixture']['probe_count']??0; }
 function westy_diag_cap_reached(int $count): bool { return $count >= 8; }
 function westy_diag_schema(): array { return []; }
 function westy_diag_turn_normalize(mixed $data): array { return $data===null?['ok'=>false,'error'=>'missing turn']:['ok'=>true,'turn'=>$data]; }
@@ -233,7 +233,7 @@ function driver_run(array $overrides=[]): array {
         'terminal'=>false,'review'=>'ordinary','unattended'=>true,'evidence'=>[]], $overrides);
     $s1SponsorPdo->exec('UPDATE westy_diag_sessions SET workflow_key='.($fixture['unattended']?"'fixture'":'NULL'));
     s1_fixture_sponsor($s1SponsorPdo,9);
-    $fixture['error']=diag_advance(!empty($fixture['automatic_queue'])?$s1SponsorPdo:db(),7,9,
+    $fixture['error']=diag_advance(!empty($fixture['automatic_queue'])||!empty($fixture['saved'])?$s1SponsorPdo:db(),7,9,
         ['id'=>10,'tenant_id'=>7,'user_id'=>9,'agent_id'=>71,'status'=>$fixture['state'],'problem'=>'Synthetic alert'],['id'=>71,'os_name'=>'Windows 11'],null);
     return $fixture;
 }
@@ -275,11 +275,31 @@ foreach (['wuauserv','BITS'] as $name) {
         "a pending $name undo goes to the repair controller after the alert clears");
 }
 function mp_westy_failure_scrub_detail(string $detail):string{return 'scrubbed fixture detail';}
-foreach([['ok'=>false,'error'=>'synthetic outage'],['ok'=>true,'data'=>null]] as $reply){
-    $attended=driver_run(['unattended'=>false,'terminal'=>true,'provider_reply'=>$reply]);
-    driver_check($attended['state']==='error' && $attended['close_cause']===null && $attended['provider_calls']===1
-        && !$attended['dispatches'],'attended provider and malformed failures still close immediately');
-}
+$attended=driver_run(['unattended'=>false,'terminal'=>true,'provider_reply'=>['ok'=>false,'error'=>'synthetic outage']]);
+driver_check($attended['state']==='error' && $attended['close_cause']===null && $attended['provider_calls']===1
+    && !$attended['dispatches'],'an attended provider failure still closes immediately');
+// An unusable answer gets one corrected try at each step. The reason is saved first and told to the next turn.
+$staff=['unattended'=>false,'terminal'=>true,'saved'=>true];$unusable=$staff+['provider_reply'=>['ok'=>true,'data'=>null]];
+$marks=static fn():array=>$s1SponsorPdo->query("SELECT detail FROM audit_log WHERE action='westy_answer_correction' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$told=static fn(array $run):bool=>str_contains(implode(' ',json_decode($run['wire'],true,32,JSON_THROW_ON_ERROR)['instructions']),'Your last answer could not be used, so nothing ran: missing turn.');
+$first=driver_run($unusable);
+driver_check($first['state']==='active' && $first['provider_calls']===1 && !$first['closes'] && !$first['proposals'] && !$first['dispatches']
+    && !$told($first) && $marks()===['session=10 step=0 reason=missing turn'],'an unusable answer keeps the attended case open and saves the reason');
+$second=driver_run($unusable);
+driver_check($told($second) && $second['provider_calls']===1 && $second['state']==='error' && $second['close_cause']===null && !$second['dispatches']
+    && count($marks())===1,'the next turn is told what was wrong, and a second unusable answer closes the case');
+$fixed=driver_run($staff+['done'=>true]);
+driver_check($told($fixed) && $fixed['state']==='done','a corrected answer goes on as usual');
+$later=driver_run($unusable+['probe_count'=>1]);
+driver_check(!$told($later) && $later['state']==='active' && $marks()[1]==='session=10 step=1 reason=missing turn','a later step has its own corrected try');
+$limit=driver_run($unusable+['probe_count'=>8]);
+$last=driver_run($staff+['probe_count'=>8]);
+driver_check($limit['state']==='active' && $last['provider_calls']===1 && $last['state']==='error' && !$last['proposals'] && !$last['dispatches']
+    && $told($last) && str_contains($last['wire'],'DIAGNOSIS BUDGET EXHAUSTED'),'at the check limit the corrected try is the final report and nothing else');
+$s1SponsorPdo->exec("DELETE FROM audit_log WHERE detail LIKE 'session=10 step=8 %'");
+$gone=driver_run($unusable+['probe_count'=>2,'on_provider_response'=>static function():void{$GLOBALS['fixture']['state']='aborted';}]);
+driver_check($gone['state']==='aborted' && count($marks())===2,'a stopped case saves no correction');
+$s1SponsorPdo->exec("DELETE FROM audit_log");
 driver_check(westy_workflow_escalation_valid('escalation:provider_failed'),'provider failure is an allowed local escalation cause');
 $auto=['automatic_queue'=>true,'terminal'=>true,'done'=>true];
 $s1SponsorPdo->prepare('INSERT INTO audit_log(tenant_id,agent_id,action,detail) VALUES(?,?,?,?)')
