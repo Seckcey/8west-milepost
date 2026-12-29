@@ -38,7 +38,7 @@ test('S0 reviewer cannot independently grant staff automation; other products st
 
 test('S0 actor passes one JSON data envelope and preserves exact scripts', () => {
   const source = read('portal/lib/westy_diag_driver.php');
-  assert.doesNotMatch(source, /\$turn\s*\.=/);
+  assert.doesNotMatch(source, /\$turn\s*\.=|westy_diag_user_turn\(/);
   assert.match(source, /westy_autonomy_actor_turn\(/);
   // The driver gates, stores and dispatches the one normalized string; nothing re-trims it later.
   assert.equal((source.match(/\(string\)\$t\['probe_script'\]/g) || []).length >= 4, true);
