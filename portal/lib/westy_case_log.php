@@ -532,14 +532,14 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
         foreach ($steps as [$at,$key,$kind,$summary,$opts]) {
             if (isset($logged[$key])) continue;
             if ($kind==='probe' && count($logged)<500) {
-                $probe=tenant_query($pdo,'SELECT p.hypothesis,p.result_excerpt,j.output,al.rule_key FROM westy_diag_sessions s
+                $probe=tenant_query($pdo,'SELECT p.hypothesis,p.result_excerpt,j.output,j.payload,al.rule_key FROM westy_diag_sessions s
                     JOIN agents ag ON ag.id=s.agent_id AND ag.tenant_id=s.tenant_id
                     JOIN westy_diag_probes p ON p.session_id=s.id JOIN jobs j ON j.id=p.job_id AND j.agent_id=s.agent_id
                     LEFT JOIN alerts al ON al.agent_id=s.agent_id AND al.id=?
                     WHERE s.tenant_id=? AND s.workflow_key=? AND s.agent_id=? AND p.id=? AND j.id=?',
                     [$w['alert_id'],$tid,$w['id'],$w['agent_id'],$opts['evidence_ref']['probe'],$opts['evidence_ref']['job']])->fetch(PDO::FETCH_ASSOC);
                 if (!$probe) return false;
-                $summary=$probe['hypothesis'].' '.($probe['result_excerpt']??$probe['output']);
+                $summary=$probe['hypothesis'].' '.westy_case_step_result($probe['result_excerpt'],$probe['output'],$probe['payload']);
                 if ((westy_repair_recipe($probe['rule_key']??'')['value_kind']??null)==='service_startable') {
                     $parsed=westy_case_check_parse('update_service',$probe['rule_key'],$probe['output']);
                     $summary=$parsed['state']==='captured'?'Reviewed service check. '.$parsed['json']:'The service check returned no usable evidence.';

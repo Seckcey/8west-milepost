@@ -236,7 +236,12 @@ function westy_crash_answer(string $output, ?string $script = null): string
                 + (isset($row['changed']) ? ['driver_files_changed_since' => str_replace('|', ', ', $row['changed'])] : []), $got['crashes'] ?? [])];
     if (isset($got['full_file']['code'])) $out['full_crash_file'] = $time($got['full_file']) + $words($got['full_file']);
     $out['only_in_the_log'] = array_map(static fn(array $row): array => ['logged_utc' => $row['logged'] ?? null] + $words($row), $got['only_in_log'] ?? []);
-    $out['drivers_now'] = $got['drivers'] ?? [];
+    // Who made a driver is what its file claims, so it is told as a claim.
+    $out['drivers_now'] = array_map(static function (array $row): array {
+        $company = $row['company'] ?? null;
+        unset($row['company']);
+        return $row + ($company === null ? [] : ['says_it_is_from' => $company]);
+    }, $got['drivers'] ?? []);
     $out['not_read'] = array_map(westy_crash_note(...), $notes);
     if ($dropped > 0) $out['dropped_by_milepost'] = $dropped;
     $left = array_filter($got['left_out'] ?? []);

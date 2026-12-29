@@ -1,7 +1,8 @@
 <?php
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
-$s5ExtraFiles = ['westy_lessons.php','westy_runbook_read.php','automation_approval.php','automation_standing.php','self_healing.php'];
+$s5ExtraFiles = ['westy_lessons.php','westy_runbook_read.php','automation_approval.php','automation_standing.php','self_healing.php',
+    'westy_crash_checks.php','westy_threat_checks.php','westy_threat_describe.php'];
 require __DIR__.'/westy_case_log_fixture.php';
 require_once __DIR__.'/../lib/westy_untrusted.php';
 tenant_bind(1);
@@ -84,6 +85,14 @@ $pdo->prepare('UPDATE jobs SET finished_at=? WHERE id=?')->execute([gmdate('Y-m-
 $pdo->exec("UPDATE westy_diag_probes SET decision='denied' WHERE session_id=$good");
 $denied=array_column(westy_workflow_lessons($pdo,$current),null,'workflow_key')['good'];
 learn_check($denied['steps'][0]['execution']==='not_executed'&&$denied['steps'][0]['observed_result']===''&&$denied['outcome']!=='recovery_verified','denial is never rewritten into an action or a successful lesson');
+// A technician stopped Westy while the blue screen check ran, so its answer was never stored with the case. What is read from the job goes
+// through the form, like an answer that arrived in time.
+require_once $s5Root.'/lib/westy_crash_checks.php';
+$stopped=$add('stopped',[],['output'=>'{"check":"crash_dumps","crashes":[{"code":"d1","named":"contoso.sys"}],"memory":"PRIVATE MEMORY"}']);
+$pdo->prepare('UPDATE westy_diag_probes SET result_excerpt=NULL,script=? WHERE id=?')->execute([westy_crash_check_script(),$stopped]);
+$pdo->prepare("UPDATE westy_diag_sessions SET status='aborted' WHERE id=?")->execute([$stopped]);
+$recalled=array_column(westy_workflow_lessons($pdo,$current),null,'workflow_key')['stopped']['steps'][0]['observed_result']??'';
+learn_check(str_contains($recalled,'DRIVER_IRQL_NOT_LESS_OR_EQUAL')&&!str_contains($recalled,'PRIVATE'),'the answer of a stopped blue screen check is read by its form: '.$recalled);
 $pdo->exec("UPDATE westy_diag_probes SET decision='auto' WHERE session_id=$good");
 $pdo->exec("INSERT INTO westy_hardware_issues VALUES(1,'failed','memory_capacity','component_upgrade','technician_assessment','Measured sustained memory pressure; upgrade RAM, no software workaround.',CURRENT_TIMESTAMP)");
 $hardware=array_column(westy_workflow_lessons($pdo,$current),null,'workflow_key')['failed'];

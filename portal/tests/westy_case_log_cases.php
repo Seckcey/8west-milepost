@@ -41,7 +41,7 @@ function s5_cases(PDO $p):void
         $outputReads=0;
         if ($p instanceof S5Sqlite) {
             $p->sqliteCreateFunction('s5_job_output',static function($output)use(&$outputReads){++$outputReads;return $output;},1);
-            $p->exec('CREATE TEMP VIEW jobs AS SELECT id,agent_id,status,finished_at,s5_job_output(output) AS output FROM main.jobs');
+            $p->exec('CREATE TEMP VIEW jobs AS SELECT id,agent_id,payload,status,finished_at,s5_job_output(output) AS output FROM main.jobs');
         }
         s5_check(westy_case_log_sync($p,$pulled)===true,'M2 source sync succeeds');
         if ($p instanceof S5Sqlite) {

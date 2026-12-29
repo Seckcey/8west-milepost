@@ -18,7 +18,7 @@ if (($argv[1] ?? '') === '--answers') {
     $said = array_map(static fn(array $one): string => ($one['driver'] ?? '-') . ': ' . $one['how'], $got['drivers']['crashes']);
     wcc_check($said === ['contoso.sys: named by Windows', 'fabrikam.sys: found at the crash address', 'contoso.sys, fabrikam.sys: only seen on the stack, a hint', '-: no driver can be told',
         'contoso.sys: only seen on the stack, a hint', '-: a part of Windows, seldom the cause'], 'what each crash says about its driver: ' . implode(' / ', $said));
-    wcc_check($got['drivers']['crashes'][0]['driver_files_changed_since'] === 'contoso.sys' && $got['drivers']['drivers_now'][0]['company'] === 'Contoso, Inc.', 'the driver was replaced since, and who made it');
+    wcc_check($got['drivers']['crashes'][0]['driver_files_changed_since'] === 'contoso.sys' && $got['drivers']['drivers_now'][0]['says_it_is_from'] === 'Contoso, Inc.', 'the driver was replaced since, and who made it');
     wcc_check($got['drivers']['crashes'][0]['stop_code'] === '0x9f DRIVER_POWER_STATE_FAILURE' && $got['drivers']['full_crash_file']['stop_code'] === '0x124 WHEA_UNCORRECTABLE_ERROR', 'the stop codes in words');
     wcc_check(in_array('One crash file: not a 64 bit crash file', $got['damaged']['not_read'], true) && !str_contains(json_encode($got['damaged']), 'another error'), 'damaged files are told in our own words');
     echo "westy_crash_checks_test --answers: $checks checks OK\n";
